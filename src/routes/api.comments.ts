@@ -759,6 +759,10 @@ comments.post("/", async (c) => {
 		});
 	}
 
+	// The one status every branch below keys on (notifications, analytics,
+	// response), so nothing downstream can drift back to the verdict's.
+	const finalStatus: CommentStatus = verdict.status;
+
 	const body_html = renderMarkdown(bodyCheck.body);
 	const inserted = await insertComment(c.env.DB, {
 		post_slug: slug,
@@ -767,7 +771,7 @@ comments.post("/", async (c) => {
 		body_md: bodyCheck.body,
 		body_html,
 		renderer_version: CURRENT_RENDERER_VERSION,
-		status: verdict.status,
+		status: finalStatus,
 		ip_hash: ipHash,
 		user_agent: userAgent,
 		depth,
@@ -795,7 +799,7 @@ comments.post("/", async (c) => {
 	writeEvent(c.env.ANALYTICS, "comment.posted", {
 		post_slug: slug,
 		provider: author.provider,
-		outcome: verdict.status,
+		outcome: finalStatus,
 	});
 	fireWebhook(c.env, c.executionCtx, {
 		event: "comment.posted",
@@ -806,7 +810,7 @@ comments.post("/", async (c) => {
 	});
 
 	// Pending comments don't notify subscribers — admins approve first.
-	if (verdict.status === "approved") {
+	if (finalStatus === "approved") {
 		const fanout = (async () => {
 			const count = await enqueueNotificationsForPost(
 				c.env.DB,
