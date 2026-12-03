@@ -71,7 +71,7 @@ Or `GET /admin/api/users/:id/export` directly. Admin-only; the file downloads as
 You get one JSON object: `export_version`, `exported_at`, then `user`,
 `comments`, `reports_filed`, `subscriptions`, `telegram_links`, `discord_links`, `votes`,
 `reactions`, `page_votes`, `page_reactions`, `spam_verdicts`,
-`moderation_actions`, and `moderator_notes`.
+`moderation_actions`, `moderator_notes` and `uploads` (`export_version` 3; the ledger rows for images they stored, which are metadata only: the image files themselves are in your R2 bucket, so send those separately if you run image uploads).
 
 **Before you send it:**
 

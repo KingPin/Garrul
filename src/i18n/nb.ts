@@ -56,6 +56,9 @@ export const nb = {
 	"err.staff.forbidden":
 		"Bare innlogget personale kan merke en kommentar som fra personalet.",
 	"err.thread_closed": "Kommentarfeltet er stengt for dette innlegget.",
+	"err.images.too_many": "En kommentar kan inneholde høyst {max} bilder.",
+	"err.images.not_yours": "Et bilde i denne kommentaren er ikke blant dine opplastinger, eller det er utløpt. Last det opp på nytt.",
+	"err.images.conflict": "Et bilde i denne kommentaren ble nettopp brukt i en annen kommentar. Last det opp på nytt.",
 	"err.internal": "Noe gikk galt. Prøv igjen.",
 
 	// Server-rendered UI strings

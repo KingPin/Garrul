@@ -2,7 +2,7 @@
   "version": "2.49.0",
   "minPreviousVersion": "1.0.0",
   "renderer": {
-    "version": 3,
+    "version": 4,
     "eagerRerender": true
   },
   "secrets": [
@@ -365,6 +365,11 @@
       "name": "AUDIT_LOG_RETENTION_DAYS",
       "required": false,
       "addedIn": "2.6.0"
+    },
+    {
+      "name": "IMAGE_PUBLIC_URL",
+      "required": false,
+      "addedIn": "2.50.0"
     }
   ],
   "kvNamespaces": [
@@ -438,7 +443,9 @@
     "0030_thread_and_retention_indexes.sql",
     "0031_admin_list_indexes.sql",
     "0032_page_engagement_totals.sql",
-    "0033_discord_links.sql"
+    "0033_discord_links.sql",
+    "0034_uploads.sql",
+    "0035_uploads_release_on_delete.sql"
   ],
   "breakingChanges": [
     {

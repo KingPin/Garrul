@@ -3,6 +3,7 @@ import { health } from "./routes/health";
 import { bootstrap } from "./routes/api.bootstrap";
 import { comments } from "./routes/api.comments";
 import { reports } from "./routes/api.reports";
+import { uploads } from "./routes/api.uploads";
 import { config } from "./routes/api.config";
 import { preview } from "./routes/api.preview";
 import { pageEngagement } from "./routes/api.page-engagement";
@@ -27,6 +28,7 @@ import { runTelegramDigest } from "./lib/telegram-digest";
 import { runWebhookRetries } from "./lib/webhook";
 import { runIpRetention } from "./db/ip-retention";
 import { runAuditRetention } from "./db/audit-retention";
+import { runImageSweep } from "./lib/image-sweep";
 import { log, requestLogger } from "./lib/log";
 import { corsAndCsrf, isSelfOriginFormPath } from "./lib/cors";
 import { jsonBodyLimit } from "./lib/body-limit";
@@ -47,6 +49,10 @@ export type Bindings = {
 	SESSIONS: KVNamespace;
 	TREE_CACHE: KVNamespace;
 	ANALYTICS?: AnalyticsEngineDataset;
+	// Optional R2 bucket for comment image uploads, plus the public custom
+	// domain it is served from. Both are needed; see lib/uploads.ts.
+	IMAGES?: R2Bucket;
+	IMAGE_PUBLIC_URL?: string;
 	ENV: string;
 	ALLOWED_ORIGINS: string;
 	ADMIN_EMAILS: string;
@@ -357,6 +363,7 @@ app.route("/api/v1/health", health);
 app.route("/api/v1/bootstrap", bootstrap);
 app.route("/api/v1/comments", comments);
 app.route("/api/v1/comments", reports);
+app.route("/api/v1/uploads", uploads);
 app.route("/api/v1/reactions", reactions);
 app.route("/api/v1/page-engagement", pageEngagement);
 app.route("/api/v1/votes", votes);
@@ -451,6 +458,12 @@ export default {
 		ctx.waitUntil(
 			runIpRetention(env).catch((err) => {
 				log.error("scheduled.ip_retention", { error: String(err) });
+			}),
+		);
+		// Files of deleted comments and orphaned uploads; no-op without IMAGES.
+		ctx.waitUntil(
+			runImageSweep(env).catch((err) => {
+				log.error("scheduled.image_sweep", { error: String(err) });
 			}),
 		);
 		// Same deal for the audit log, and for the same reason it's separate:

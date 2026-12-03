@@ -154,12 +154,12 @@ const erasePanel = (): string => `
   </div>
 </details>`;
 
-const commentRow = (c: AdminComment): string => `
+const commentRow = (c: AdminComment, imageOrigin: string | undefined): string => `
 <tr>
   <td><span class="pill ${c.status}">${c.status}</span></td>
   <td class="muted">${formatTs(c.created_at)}</td>
   <td><code>${escapeHtml(c.post_slug)}</code></td>
-  <td class="row-body"><div class="md">${resanitizeBodyHtml(c.body_html)}</div></td>
+  <td class="row-body"><div class="md">${resanitizeBodyHtml(c.body_html, imageOrigin)}</div></td>
   <td><a href="/admin/comments/${escapeHtml(c.id)}">open →</a></td>
 </tr>`;
 
@@ -191,10 +191,12 @@ export const renderUserDetail = (
 	viewer: User,
 	/** Internal notes about this user, newest first. */
 	notes: ModeratorNoteWithAuthor[] = [],
+	/** imageOriginFor(env): bucket images in bodies stay visible. */
+	imageOrigin?: string,
 ): string => {
 	const u = d.user;
 	const commentsHtml = d.comments.length
-		? d.comments.map(commentRow).join("")
+		? d.comments.map((c) => commentRow(c, imageOrigin)).join("")
 		: `<tr><td colspan="5" class="muted">No comments yet.</td></tr>`;
 	const nextHref = d.next_cursor
 		? `/admin/users/${escapeHtml(u.id)}?before=${encodeURIComponent(d.next_cursor)}`

@@ -189,3 +189,17 @@ describe("runDigest — locale", () => {
 		expect(html).not.toContain("//c/");
 	});
 });
+
+describe("runDigest — images", () => {
+	it("sends images as links, never as <img>", async () => {
+		queue(1);
+		sqlite.prepare("UPDATE comments SET body_html = ? WHERE id = 'c0'").run(`<p><img src="https://img.example.com/i/AAAAAAAAAAAAAAAAAAAAAA.webp" alt="a" loading="lazy" decoding="async"> <img src="https://img.example.com/i/BBBBBBBBBBBBBBBBBBBBBB.png" alt="" loading="lazy" decoding="async"></p>`);
+		await runDigest(env(), NOW);
+
+		const html = (sent[0] as { html: string }).html;
+		expect(html).not.toContain("<img");
+		expect(html).toContain(
+			'<a href="https://img.example.com/i/AAAAAAAAAAAAAAAAAAAAAA.webp" rel="nofollow ugc noopener" target="_blank">a</a>',
+		);
+	});
+});

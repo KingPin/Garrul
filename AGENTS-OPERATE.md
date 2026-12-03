@@ -28,7 +28,7 @@ session cookie).
 
 Do not self-host when the user wants **drop-in, hands-off** comments
 and won't manage secrets, DNS, or `wrangler` (Garrul does not ship a
-multi-tenant SaaS in v1); needs **real-time updates, image uploads,
+multi-tenant SaaS in v1); needs **real-time updates,
 @mentions, in-comment search, or generic OIDC** (all v2 backlog); or
 is already on **Disqus / Giscus / utterances** and that works —
 migration rarely wins.
@@ -268,6 +268,7 @@ between the two is a build error, not a silent misclassification.
 | `COMMUNITY_COLLAPSE_RATIO` | var | Percent of downvotes/total that collapses a comment in the widget. Cosmetic and reversible — the reader can expand it. `0` = off, range `[0, 100]`. Requires `DOWNVOTES_ENABLED`. | `0` | `wrangler.toml` |
 | `IP_HASH_RETENTION_DAYS` | var | Clear `comments.ip_hash` + `comments.user_agent` and `reports.reporter_ip_hash` once the row is this many days old, swept by the cron. `0` = off (the default — an upgrade never starts deleting data on its own). Range `[0, 3650]`, and the sweep refuses to run below **7** days so a fat-fingered `1` can't purge nearly everything. **Irreversible**: nothing reconstructs a cleared hash. Does *not* touch anonymous ghost `users.provider_id` — that column is the identity itself, so expiring it would delete the account rather than a hash. See `docs/ip-hashing.md`. | `0` | `wrangler.toml` |
 | `AUDIT_LOG_RETENTION_DAYS` | var | Delete `audit_log` rows once they are this many days old, swept by the cron. `0` = off (the default — an upgrade never starts deleting an operator's moderation history on its own). Range `[0, 3650]`, and the sweep refuses to run below **30** days, a higher floor than the IP sweep's because a moderation record stays operationally useful far longer than a hashed IP. **Irreversible** — a pruned audit row is gone, and with it the answer to "why is this user banned". Whole rows are deleted rather than redacted: an audit entry with the actor removed reads as evidence while proving nothing. See `docs/compliance/data-inventory.md`. | `0` | `wrangler.toml` |
+| `IMAGE_PUBLIC_URL` | var | Public origin the IMAGES R2 bucket is served from. Use a custom domain, not r2.dev. Pick it once: old comments keep the domain they were rendered with. Image uploads also need the `IMAGES` R2 binding and the Image uploads panel setting. | `https://img.example.com` | `wrangler.toml` |
 <!-- END:config-table -->
 
 Bindings (D1, KV, Analytics) live in `wrangler.toml` outside `[vars]`
@@ -309,6 +310,32 @@ picks the change up within 60 seconds, as does a `wrangler deploy` that edits
 a `[vars]` value.
 
 **Code highlighting** is panel-only too: `code_highlight_enabled` (Admin → Settings → Features, label "Code highlighting", default on, no env var). Turning it off stops the widget from loading `/embed-highlight.js`. A change reaches each reader on their next mount; the settings memo lags up to 60 seconds, and open tabs keep their state.
+
+### Image uploads (optional)
+
+Signed-in commenters can attach up to four images (2 MiB each; JPEG, PNG, WebP, GIF) to a comment. Files live in an R2 bucket you own and are hotlinked from a custom domain on it. The Worker never proxies image bytes. Full setup, limits and caveats: `docs/images.md`.
+
+Turn-on checklist:
+
+1. `npm run migrate -- --remote` (migrations `0034_uploads.sql`, the `uploads` ledger, and `0035_uploads_release_on_delete.sql`, a trigger that detaches a comment's files when it is deleted).
+2. `npx wrangler r2 bucket create garrul-images`.
+3. Attach a custom domain: `npx wrangler r2 bucket domain add garrul-images --domain img.example.com --zone-id <id>`. Not `r2.dev`.
+4. Add the `[[r2_buckets]]` block with `binding = "IMAGES"` to `wrangler.toml`.
+5. Set `IMAGE_PUBLIC_URL` to the bare origin (scheme, host, optional port; any path is dropped).
+6. Deploy.
+7. Admin → Settings → Features → **Image uploads** (`image_uploads_enabled`, default off). Optional: Moderation → **Hold image comments** (`hold_image_comments`, default off; admins are exempt).
+
+Rules that surprise operators:
+
+- Rendering and ownership depend on the binding plus `IMAGE_PUBLIC_URL` only. The setting gates uploading only, so turning it off keeps existing images visible.
+- Upload errors: `413 too_large`, `415 bad_type`, `429 rate_limited` (3 per 10 s and 20 per hour per user), `500 storage_failed`, `404 disabled`.
+- Each object is served with `Cache-Control: public, max-age=900`. A deleted image stops being served within 15 minutes of its R2 delete, only if no Cache Rule or Browser Cache TTL override applies to the image domain. Garrul does not purge.
+- Unattached uploads go after 24 hours (the cron sweep). Deleting a comment deletes its files; an R2 failure never fails the moderation action and the sweep retries it.
+- Restoring a deleted comment restores text only. Deleting it released the files, and the sweep removes any that an R2 failure left behind, restored or not.
+- Erasing a user without **redact bodies** keeps their attached images. With it, the comments become `deleted` and the files go. Their unattached uploads go within 24 hours either way.
+- Pick the domain once. Changing `IMAGE_PUBLIC_URL` leaves old comments on the old domain (rerender skips current-version rows), and editing such a comment detaches its images (the sweep deletes the files 24 h later).
+- On an install with uploads, `npm run rerender` stops before writing unless `IMAGE_PUBLIC_URL` is exported in the shell, `--image-origin <url>` is passed, or `--no-images` is passed. `npm run upgrade` takes neither flag. It runs the rerender only when the release marks the renderer `eagerRerender` or `--rerender` is passed; that step warns on failure and carries on. Export `IMAGE_PUBLIC_URL` before `npm run upgrade` to avoid the warning (the child process inherits the environment), or fix it afterwards with `npm run rerender -- --remote --image-origin <url>` or `--no-images`.
+- Strict-CSP host pages need the image domain in `img-src`.
 
 ### Display & pagination: numeric settings (since v1.11.0)
 
@@ -476,7 +503,7 @@ outside the `/api/*` gate entirely, not because of a carve-out:
 `GET /feed` (site-wide recent comments, Atom or `?format=json`),
 `GET /feed/:slug` (Atom), `GET /c/:id` (comment permalinks),
 `GET /embed/:slug` (the iframe variant), `GET /embed.js` (the widget
-bundle) and `GET /embed-highlight.js` (the lazy code highlighter). Each is meant to be fetched by readers, feed readers and
+bundle) `GET /embed-highlight.js` (the lazy code highlighter) and `GET /embed-upload.js` (the lazy image compressor). Each is meant to be fetched by readers, feed readers and
 crawlers, so none of them can require one.
 
 **Build-time fetchers get 403s.** A static-site generator that reads
@@ -1007,6 +1034,8 @@ tracked by the `_migrations` table. Current set:
 - `0031_admin_list_indexes.sql` — indexes for the moderation queue, dashboard windows and admin list pages
 - `0032_page_engagement_totals.sql` — `posts.page_votes_up` / `page_votes_down` plus `page_reaction_totals`, kept on write so bootstrap no longer counts page reactions and votes on every pageview
 - `0033_discord_links.sql` — `discord_links` (Discord user id ↔ Garrul user id; no digest column, the Discord digest goes to a channel)
+- `0034_uploads.sql` — `uploads` ledger (one row per image in R2; `comment_id` NULL until a comment claims it)
+- `0035_uploads_release_on_delete.sql` — trigger: a comment turning `deleted` detaches its `uploads` rows with `created_at = 0`, so the orphan sweep takes them next; backfills rows already on deleted comments
 
 Run with `npm run migrate` (local Miniflare) or
 `npm run migrate -- --remote` (production D1). Idempotent. Never edit a
@@ -1854,7 +1883,7 @@ each browser-cache miss is one billed request. Add the `[assets]` block from
 `/embed.js` loads no longer appear in `wrangler tail` or request logs because
 they never reach the Worker; that is expected, not a traffic loss.
 
-`/embed-highlight.js` follows the same rules. Static Assets serves it when `[assets]` is configured, and `public/_headers` gives it the same `Cache-Control` and `nosniff` headers as `/embed.js`. Without `[assets]`, each browser-cache miss is one request, and only on pages with tagged code blocks.
+`/embed-highlight.js` and `/embed-upload.js` follow the same rules. Static Assets serves it when `[assets]` is configured, and `public/_headers` gives it the same `Cache-Control` and `nosniff` headers as `/embed.js`. Without `[assets]`, each browser-cache miss is one request, and only on pages with tagged code blocks.
 
 The iframe embed's static page, `/embed/?slug=…`, works the same way and
 has one more input: `npm run build:embed` (run by `predeploy`) reads
@@ -1909,7 +1938,7 @@ upgrade, with a tail from readers still running a cached older bundle.
 
 ## 11. Backups and data export
 
-D1 is the only durable store. KV holds sessions (30-day TTL), widget
+D1 is the only durable database. If you enabled image uploads, the R2 bucket holds the image files: back it up alongside `npm run db:export` (the dump has no image files), restore the bucket before D1, and expect objects stored after the D1 backup point to stay in the bucket untracked. KV holds sessions (30-day TTL), widget
 OAuth handoff tokens (60-second TTL), and rebuildable caches (resolved
 settings, version check, optional Workers-AI spam verdicts). Rate-limit
 counters and the comment first-page and counts caches live in the edge
@@ -2326,14 +2355,14 @@ before you say yes.
 
 **Verifying a release asset by hand.** If you take `embed.js` from the
 release page rather than building it, each release attaches `SHA256SUMS`
-covering `embed.js`, `embed.js.map`, `embed-highlight.js` and `release-manifest.json`:
+covering `embed.js`, `embed.js.map`, `embed-highlight.js`, `embed-upload.js` and `release-manifest.json`:
 
 ```bash
 # in a directory holding the downloaded assets and SHA256SUMS
 sha256sum -c SHA256SUMS
 ```
 
-If you take `embed.js` from the release page, also serve `embed-highlight.js` from the same origin as `embed.js`. Without it, tagged code blocks stay plain.
+If you take `embed.js` from the release page, also serve `embed-highlight.js` and `embed-upload.js` from the same origin as `embed.js`. Without them, tagged code blocks stay plain and image attach is unavailable.
 
 That file is uploaded by the same publishing step that uploads the
 artifacts, so on its own it proves only internal consistency. The
@@ -2381,6 +2410,7 @@ npm run deploy
 # for each migration you just applied that has a file in src/db/post-deploy/:
 npx wrangler d1 execute DB --remote --file src/db/post-deploy/<name>.sql
 npm run rerender -- --remote   # only if the renderer version bumped
+# with image uploads: export IMAGE_PUBLIC_URL first, or add --image-origin <url> / --no-images to this rerender command
 ```
 
 Back up first — see §11.

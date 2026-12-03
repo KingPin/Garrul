@@ -41,6 +41,9 @@ export const es = {
 	"err.staff.forbidden":
 		"Solo el personal con sesión iniciada puede marcar un comentario como del personal.",
 	"err.thread_closed": "Los comentarios están cerrados en esta entrada.",
+	"err.images.too_many": "Un comentario puede incluir como máximo {max} imágenes.",
+	"err.images.not_yours": "Una imagen de este comentario no es una de tus subidas o ha caducado. Vuelve a subirla.",
+	"err.images.conflict": "Una imagen de este comentario se acaba de usar en otro comentario. Vuelve a subirla.",
 	"err.internal": "Algo ha salido mal. Inténtalo de nuevo.",
 
 	// Server-rendered UI strings

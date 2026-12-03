@@ -35,6 +35,7 @@ short-TTL token.
 | `telegram_links` | `tg_user_id`, `tg_chat_id`, `user_id` | Operator notifications to a linked chat | Consent (the operator's own) | Until unlinked or erased | **Yes** — deleted | Yes |
 | `moderator_notes` | `target_id`, `author_id`, `body` (free text) | Internal moderator context on a comment or a user | Legitimate interests | Indefinite; no sweep | **Partly** — notes *about* the erased user are deleted; notes they *authored* about other people are kept, like their audit rows | Yes, as `moderator_notes`, with `author_id` removed and comment-level notes excluded |
 | `audit_log` | `admin_id`, `target_id`, `reason` (free text) | Accountability for moderation acts | Legitimate interests / legal obligation | Indefinite by default; bounded by `AUDIT_LOG_RETENTION_DAYS` if set | **No, by design** — see below | Yes, as `moderation_actions`, with `admin_id` removed |
+| `uploads` | `user_id`, `key`, `comment_id`, `content_type`, `bytes`, `created_at` | Ledger for uploaded images: ownership, deletion and the orphan sweep | Legitimate interests | Until its comment is deleted; unattached rows are removed after 24 hours | **Partly** — an erased user's unattached rows go within 24 hours; attached rows stay unless *redact bodies* is ticked, which deletes the comment and its files | Yes, rows they stored (metadata only; see *R2* below) |
 | `webhook_deliveries` | `payload` — rendered comment body + author name | Outbound delivery + retry | Legitimate interests | **30 days, always on** (`src/lib/webhook.ts:360`) | **No** — see *Known limitations* | No |
 
 `audit_log` is deliberately outside erasure. An audit row is a record of *the
@@ -72,6 +73,12 @@ writing a name in it.
 OAuth *state* is a signed cookie, not a KV row, despite the namespace name
 (`src/lib/oauth.ts`). The namespace is reused for the two short-lived tokens
 above.
+
+---
+
+## R2 — uploaded images (optional)
+
+Only if you enable image uploads. The `IMAGES` bucket holds the image files that signed-in commenters attach, under keys `i/<random>.<ext>`. The key carries no user id; the `uploads` table links a key to a user. Files are served from the custom domain in `IMAGE_PUBLIC_URL` with `Cache-Control: public, max-age=900`. A photo can contain personal data, such as faces or embedded location. The widget re-encodes stills in the browser before upload, but the Worker does not strip metadata or scan content, and GIFs upload unchanged. Files are deleted with their comment, or by the sweep 24 hours after upload if no comment claims them. Back the bucket up with D1 ([`../images.md`](../images.md)).
 
 ---
 

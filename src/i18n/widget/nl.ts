@@ -193,4 +193,12 @@ export const nl = {
 	// ── Attribution ─────────────────────────────────────────────────────────
 	// "Garrul" is a product name and stays untranslated inside {link}.
 	"w.powered_by": "Reacties door {link}",
+	// Image uploads
+	"upload.attach": "Afbeelding bijvoegen",
+	"upload.uploading": "Afbeelding uploaden…",
+	"upload.too_large": "Die afbeelding is groter dan {max} MB.",
+	"upload.bad_type": "Alleen JPEG-, PNG-, WebP- en GIF-afbeeldingen kunnen worden bijgevoegd.",
+	"upload.too_many": "Een reactie kan maximaal {max} afbeeldingen bevatten.",
+	"upload.rate_limited": "Te veel uploads. Probeer het later opnieuw.",
+	"upload.failed": "De afbeelding kon niet worden geüpload.",
 } satisfies WidgetTable;

@@ -55,6 +55,9 @@ export const it = {
 	"err.staff.forbidden":
 		"Solo lo staff con sessione avviata può contrassegnare un commento come dello staff.",
 	"err.thread_closed": "I commenti sono chiusi per questo articolo.",
+	"err.images.too_many": "Un commento può includere al massimo {max} immagini.",
+	"err.images.not_yours": "Un'immagine di questo commento non è tra i tuoi caricamenti o è scaduta. Caricala di nuovo.",
+	"err.images.conflict": "Un'immagine di questo commento è appena stata usata in un altro commento. Caricala di nuovo.",
 	"err.internal": "Si è verificato un errore. Riprova.",
 
 	// Server-rendered UI strings

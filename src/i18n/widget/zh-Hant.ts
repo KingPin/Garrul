@@ -148,4 +148,12 @@ export const zhHant = {
 
 	// ── Attribution ─────────────────────────────────────────────────────────
 	"w.powered_by": "留言由 {link} 提供",
+	// Image uploads
+	"upload.attach": "附加圖片",
+	"upload.uploading": "正在上傳圖片…",
+	"upload.too_large": "圖片超過 {max} MB。",
+	"upload.bad_type": "只能附加 JPEG、PNG、WebP 和 GIF 圖片。",
+	"upload.too_many": "一則留言最多可包含 {max} 張圖片。",
+	"upload.rate_limited": "上傳次數過多，請稍後再試。",
+	"upload.failed": "無法上傳圖片。",
 } satisfies WidgetTable;

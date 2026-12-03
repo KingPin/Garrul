@@ -992,6 +992,17 @@ export const CONFIG_REGISTRY: ConfigEntry[] = [
 		example: "0",
 		addedIn: "2.6.0",
 	},
+	{
+		name: "IMAGE_PUBLIC_URL",
+		kind: "var",
+		required: false,
+		group: "Images",
+		hint: "public custom domain of the IMAGES R2 bucket",
+		description:
+			"Public origin the IMAGES R2 bucket is served from. Use a custom domain, not r2.dev. Pick it once: old comments keep the domain they were rendered with. Image uploads also need the `IMAGES` R2 binding and the Image uploads panel setting.",
+		example: "https://img.example.com",
+		addedIn: "2.50.0",
+	},
 ];
 
 /** Secrets, in registry order. */

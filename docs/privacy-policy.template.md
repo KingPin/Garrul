@@ -53,6 +53,17 @@ If you opted in to **email notifications**:
 
 - Your **email address** and an opaque **unsubscribe token**.
 
+<!-- Image uploads are OFF in a default deployment. Delete the next block if
+     you have not enabled them. Replace [YOUR IMAGE DOMAIN] with the host of
+     IMAGE_PUBLIC_URL. -->
+If you attached an **image** to a comment, we store the image file and a
+record of which account uploaded it. When you view a comment with an image,
+your browser requests the image from `[YOUR IMAGE DOMAIN]`, which is served
+from our Cloudflare R2 storage. That request reveals your IP address and
+browser details to Cloudflare, as for any web request. An image can contain
+personal data, such as faces or location metadata, so remove anything you do
+not want published before you upload it.
+
 If you reacted to a comment, we store the **(your-user-id,
 comment-id, reaction-kind)** tuple.
 
@@ -247,6 +258,10 @@ timeframe. Concretely, that means:
   `[deleted]` with no author.
 - The hashed IP and browser user-agent stored against every comment you
   wrote, and against any abuse report you filed, are removed.
+- <!-- Delete this bullet if image uploads are off. -->Images you uploaded
+  that are not part of a comment are deleted within 24 hours. Images attached
+  to a comment stay with that comment unless we also remove the comment text;
+  ask us to do so if you want the images gone.
 - Your email notification subscriptions are deleted, along with any
   linked chat account, and you are signed out everywhere.
 - If you sign in again afterwards, you get a **new** account. The erased

@@ -33,7 +33,7 @@ anonymous-with-Turnstile** covers.
 
 Not a fit: high-volume **forums** (sub-forums, pinned megathreads,
 thousands of concurrent posters); sites that need **real-time updates**
-(v1 is poll-on-mount); sites that need **image uploads, `@mentions`,
+(v1 is poll-on-mount); sites that need **`@mentions`,
 in-comment search, or generic OIDC** (all v2 backlog); sites already
 on **Disqus / Giscus / utterances** where that integration works — the
 migration cost rarely beats the status quo.
@@ -797,6 +797,17 @@ signed-in caller who is not the author still gets `403`. So an editor or
 a Delete from a session lost in another tab reloads with the sign-in-again
 notice instead of reading as "not your comment".
 
+### Image uploads (optional)
+
+When the operator enables uploads, a signed-in reader (never an anonymous one) can attach up to four images to a comment, by the attach button or by paste. The widget compresses stills in the browser (1600 px long edge, WebP 0.85, JPEG fallback) and loads that code lazily from `/embed-upload.js` (own 8 KB gzipped budget). GIFs upload as they are. Each file is at most 2 MiB; JPEG, PNG, WebP and GIF only.
+
+- `GET /api/v1/config` reports `image_uploads_enabled`, `image_origin`, `max_images_per_comment` and `max_image_bytes`. There is no extra request at mount.
+- `POST /api/v1/uploads` stores one image in the operator's R2 bucket. Errors: `413 too_large`, `415 bad_type`, `429 rate_limited`, `500 storage_failed`, `404 disabled`.
+- Images render as `<img src alt loading decoding>`, and only from the configured `IMAGE_PUBLIC_URL` origin. Any other markdown image is dropped.
+- Images are hotlinked from the bucket's custom domain, with `Cache-Control: public, max-age=900`. The Worker does not proxy them.
+- If the operator turns on "Hold image comments", a comment with an image is held for approval. Admin comments are exempt.
+- Deleting a comment deletes its files. Editing a comment can remove images from it by deleting their markdown.
+
 ### Markdown preview (since v1.10.0)
 
 The composer (and the reply/edit forms) include a **Write | Preview** tab
@@ -1516,7 +1527,11 @@ If the host site sets a CSP, allow the Worker origin in:
   `frame-src https://challenges.cloudflare.com`.
 - `img-src` and `style-src` are fine as-is; the widget uses its
   Shadow DOM stylesheet and renders avatars inline as SVG or via the
-  OAuth provider's CDN (covered by `img-src https:` or similar).
+  OAuth provider's CDN (covered by `img-src https:` or similar). If the
+  instance has image uploads on, a strict `img-src` must also list the
+  image domain (`image_origin` in `/api/v1/config`). `embed-upload.js`
+  loads from the same origin as `embed.js`; if `script-src` pins the
+  exact `/embed.js` path, allow `/embed-upload.js` too.
 
 The Worker enforces the mirror image of that last bullet: both `/embed/*`
 pages send their own CSP `frame-ancestors` built from `ALLOWED_ORIGINS`,

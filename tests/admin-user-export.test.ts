@@ -240,12 +240,13 @@ describe("GET /admin/api/users/:id/export", () => {
 		expect(res.status).toBe(200);
 		const body = (await res.json()) as UserDataExport;
 		expect(body).toMatchObject({
-			export_version: 2,
+			export_version: 3,
 			user: { id: SUBJECT_ID, email: "subject@example.com" },
 		});
 		expect(body.comments).toHaveLength(1);
 		expect(body.reports_filed).toHaveLength(1);
 		expect(body.subscriptions).toHaveLength(1);
+		expect(body.uploads).toEqual([]);
 		expect(body.votes).toHaveLength(1);
 		expect(body.spam_verdicts).toHaveLength(1);
 		expect(body.moderation_actions).toHaveLength(1);

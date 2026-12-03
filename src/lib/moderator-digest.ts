@@ -35,7 +35,7 @@ import {
 import { sendEmail } from "./email";
 import { reserveSend, type SendBudget } from "./email-budget";
 import { log } from "./log";
-import { sanitizeForEmail } from "./markdown";
+import { imagesToLinks, sanitizeForEmail } from "./markdown";
 import { publicBaseUrl } from "./public-base";
 import { loadFlags } from "./settings";
 import type { Bindings } from "../index";
@@ -137,7 +137,7 @@ const renderHtml = (params: {
     <a href="${params.adminBase}/admin/comments/${encodeURIComponent(it.comment_id)}">review</a>
   </div>
   <div style="font-size:12px;color:#9ca3af;margin-top:2px;">${escapeHtml(it.post_slug)}</div>
-  <div style="margin-top:6px;font-size:14px;color:#111827;">${sanitizeForEmail(it.body_html)}</div>
+  <div style="margin-top:6px;font-size:14px;color:#111827;">${sanitizeForEmail(imagesToLinks(it.body_html))}</div>
 </td></tr>`,
 		)
 		.join("");

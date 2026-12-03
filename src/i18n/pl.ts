@@ -52,6 +52,9 @@ export const pl = {
 	"err.staff.forbidden":
 		"Tylko zalogowany personel może oznaczyć komentarz jako pochodzący od personelu.",
 	"err.thread_closed": "Komentarze do tego wpisu są zamknięte.",
+	"err.images.too_many": "Komentarz może zawierać najwyżej {max} obrazy.",
+	"err.images.not_yours": "Obraz w tym komentarzu nie pochodzi z własnych przesłanych plików lub wygasł. Prześlij go ponownie.",
+	"err.images.conflict": "Obraz w tym komentarzu został właśnie użyty w innym komentarzu. Prześlij go ponownie.",
 	"err.internal": "Coś poszło nie tak. Spróbuj ponownie.",
 
 	// Server-rendered UI strings

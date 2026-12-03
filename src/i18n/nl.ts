@@ -52,6 +52,9 @@ export const nl = {
 	"err.staff.forbidden":
 		"Alleen ingelogde medewerkers kunnen een reactie als medewerker markeren.",
 	"err.thread_closed": "Reacties zijn gesloten voor dit bericht.",
+	"err.images.too_many": "Een reactie kan maximaal {max} afbeeldingen bevatten.",
+	"err.images.not_yours": "Een afbeelding in deze reactie is geen eigen upload of is verlopen. Upload deze opnieuw.",
+	"err.images.conflict": "Een afbeelding in deze reactie is zojuist in een andere reactie gebruikt. Upload deze opnieuw.",
 	"err.internal": "Er is iets misgegaan. Probeer het opnieuw.",
 
 	// Server-rendered UI strings

@@ -196,7 +196,7 @@ PR for it.
 ## Out of scope
 
 The v2 backlog in [`CLAUDE.md`](CLAUDE.md) lists features we've
-explicitly deferred (multi-site, real-time, image upload, WordPress
+explicitly deferred (multi-site, real-time, WordPress
 importer, self-serve account-delete, @mentions, in-comment search,
 generic OIDC). PRs for these will be closed unless there's been prior
 discussion.

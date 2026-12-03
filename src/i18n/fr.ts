@@ -40,6 +40,9 @@ export const fr = {
 	"err.staff.forbidden":
 		"Seul le personnel connecté peut marquer un commentaire comme provenant du personnel.",
 	"err.thread_closed": "Les commentaires sont fermés pour cet article.",
+	"err.images.too_many": "Un commentaire peut contenir au maximum {max} images.",
+	"err.images.not_yours": "Une image de ce commentaire ne fait pas partie de vos envois ou a expiré. Envoyez-la à nouveau.",
+	"err.images.conflict": "Une image de ce commentaire vient d'être utilisée dans un autre commentaire. Envoyez-la à nouveau.",
 	"err.internal": "Une erreur s'est produite. Réessayez.",
 
 	// Server-rendered UI strings

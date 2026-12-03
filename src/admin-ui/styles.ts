@@ -165,6 +165,7 @@ tbody tr:hover { background: var(--accent-weak); }
    scroll container and a percentage max-width — so take the block's inline size
    out of that calculation and let it scroll in place instead. */
 .md pre { contain: inline-size; overflow-x: auto; }
+.md img { display: block; max-width: 100%; max-height: 480px; height: auto; }
 .meta-cell { max-width: 200px; }
 .meta-cell code { overflow-wrap: anywhere; }
 .meta-cell a { color: inherit; text-decoration: none; }

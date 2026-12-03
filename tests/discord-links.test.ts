@@ -10,6 +10,7 @@ import {
 	getDiscordLinkByUser,
 	upsertDiscordLink,
 } from "../src/db/queries";
+import { insertUpload } from "../src/db/uploads";
 import { makeD1 } from "./helpers/admin-sqlite";
 
 const MIGRATIONS_DIR = join(__dirname, "../src/db/migrations");
@@ -62,6 +63,18 @@ describe("discord_links queries", () => {
 		const out = await exportUserData(db, "u1");
 		expect(out?.discord_links).toEqual([
 			expect.objectContaining({ discord_user_id: D1, user_id: "u1" }),
+		]);
+	});
+
+	it("exportUserData is v3 and carries only the subject's uploads", async () => {
+		const db = seed();
+		const row = { content_type: "image/png", bytes: 10, created_at: 5 };
+		await insertUpload(db, { id: "up1", key: `i/${"a".repeat(22)}.png`, user_id: "u1", ...row });
+		await insertUpload(db, { id: "up2", key: `i/${"b".repeat(22)}.png`, user_id: "u2", ...row });
+		const out = await exportUserData(db, "u1");
+		expect(out?.export_version).toBe(3);
+		expect(out?.uploads).toEqual([
+			{ id: "up1", key: `i/${"a".repeat(22)}.png`, user_id: "u1", comment_id: null, ...row },
 		]);
 	});
 });

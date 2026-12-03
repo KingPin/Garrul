@@ -69,6 +69,12 @@ const seed = (n: number) => {
 	);
 	addSub.run("s1", SLUG, "yes@example.com", "TOKEN_A", null, T0, T0);
 	addSub.run("s2", SLUG, "no@example.com", "TOKEN_B", "CONFIRM_B", null, T0);
+	sqlite
+		.prepare(
+			`INSERT INTO uploads (id, key, user_id, comment_id, content_type, bytes, created_at)
+			 VALUES ('up1', ?, ?, ?, 'image/png', 10, ?)`,
+		)
+		.run(`i/${"a".repeat(22)}.png`, "01HUSER000000000000000000A", cid, T0);
 	return h;
 };
 
@@ -120,7 +126,7 @@ describe("siteExportJson", () => {
 		expect(doc.exported_at).toBe(new Date(T0).toISOString());
 		expect(Object.keys(doc.tables)).toEqual([
 			"posts", "comments", "users", "votes", "reactions",
-			"page_votes", "page_reactions", "subscriptions",
+			"page_votes", "page_reactions", "subscriptions", "uploads",
 		]);
 
 		const comments = doc.tables.comments as Record<string, unknown>[];
@@ -157,6 +163,17 @@ describe("siteExportJson", () => {
 
 		const subs = doc.tables.subscriptions as Record<string, unknown>[];
 		expect(subs.map((s) => s.email)).toEqual(["yes@example.com"]);
+		expect(doc.tables.uploads).toEqual([
+			{
+				id: "up1",
+				key: `i/${"a".repeat(22)}.png`,
+				user_id: "01HUSER000000000000000000A",
+				comment_id: "01HC0000000000000000000000",
+				content_type: "image/png",
+				bytes: 10,
+				created_at: T0,
+			},
+		]);
 		expect(doc.tables.votes).toHaveLength(1);
 		expect(doc.tables.reactions).toHaveLength(1);
 		expect(counts).toMatchObject({ posts: 1, votes: 1, subscriptions: 1 });
@@ -178,7 +195,7 @@ describe("exportQueryCost", () => {
 		const cost = await exportQueryCost(env.DB, format);
 		await drain(format === "json" ? siteExportJson(db, {}) : siteExportCsv(db, {}));
 		expect(cost).toBe(issued);
-		expect(cost).toBe(format === "json" ? 3 + 7 : 3);
+		expect(cost).toBe(format === "json" ? 3 + 8 : 3);
 	});
 });
 

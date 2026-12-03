@@ -230,6 +230,14 @@ export const EN = {
 	// "Garrul" is the product name and is never translated; it renders inside
 	// the {link} slot.
 	"w.powered_by": "Comments by {link}",
+	// Image uploads
+	"upload.attach": "Attach image",
+	"upload.uploading": "Uploading image…",
+	"upload.too_large": "That image is over {max} MB.",
+	"upload.bad_type": "Only JPEG, PNG, WebP and GIF images can be attached.",
+	"upload.too_many": "A comment can hold at most {max} images.",
+	"upload.rate_limited": "Too many uploads. Try again later.",
+	"upload.failed": "The image could not be uploaded.",
 } satisfies StringTable;
 
 export type WidgetKey = keyof typeof EN;

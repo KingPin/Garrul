@@ -8,7 +8,7 @@ assignees: ''
 
 <!--
 Check "Out of scope (v2 backlog)" in CLAUDE.md before filing — multi-tenant
-per Worker, real-time updates, image uploads, a WordPress importer,
+per Worker, real-time updates, a WordPress importer,
 self-serve account delete, @mentions, in-comment search, generic OIDC,
 per-post auto-close schedules, and community hide-and-hold are explicitly
 deferred.

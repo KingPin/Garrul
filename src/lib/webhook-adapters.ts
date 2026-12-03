@@ -33,6 +33,7 @@
  */
 import type { CommentStatus } from "../db/queries";
 import { getComment, getPost, getUser } from "../db/queries";
+import { countImages } from "./markdown";
 import { buttonsFor, type OpButton } from "./opbot/cards";
 import { encodePayload } from "./opbot/codec";
 import { moderationKeyboard } from "./telegram";
@@ -91,7 +92,13 @@ type Ctx = {
 	avatar_url: string | null;
 	/** Comment's current status, or null when the row was unavailable. */
 	status: CommentStatus | null;
+	/** "(N images)" when the comment has rendered images, else "". */
+	images_note: string;
 };
+
+// The snippet is body_md, so an image shows there as its markdown at best, cut
+// off at worst. The count rides next to the links, outside the truncation.
+const imagesNote = (n: number): string => (n > 0 ? `(${n} image${n === 1 ? "" : "s"})` : "");
 
 const truncate = (s: string, max: number): string =>
 	s.length <= max ? s : `${s.slice(0, max)}…`;
@@ -157,6 +164,7 @@ const loadContext = async (
 		page_url,
 		avatar_url,
 		status: comment?.status ?? null,
+		images_note: imagesNote(countImages(comment?.body_html ?? "")),
 	};
 };
 
@@ -238,6 +246,7 @@ export const renderSlackBody = async (
 	if (ctx.page_url && slackSafeUrl(ctx.page_url)) {
 		links.push(`<${ctx.page_url}|🌐 View page>`);
 	}
+	if (ctx.images_note) links.push(ctx.images_note);
 
 	let text =
 		`*${EVENT_VERB[payload.event]}* by *${escapeSlackText(ctx.author)}* ` +
@@ -259,6 +268,7 @@ const discordEmbed = (
 	const links: string[] = [];
 	if (ctx.admin_url) links.push(`[🔍 Open in admin](<${ctx.admin_url}>)`);
 	if (ctx.page_url) links.push(`[🌐 View page](<${ctx.page_url}>)`);
+	if (ctx.images_note) links.push(ctx.images_note);
 
 	const embed: Record<string, unknown> = {
 		author: {
@@ -387,6 +397,9 @@ export const renderTelegramBody = async (
 	const links: string[] = [];
 	if (ctx.admin_url) links.push(telegramLink(ctx.admin_url, "🔍 Open in admin"));
 	if (ctx.page_url) links.push(telegramLink(ctx.page_url, "🌐 View page"));
+	if (ctx.images_note) links.push(ctx.images_note);
+	// Kept even when the links are dropped for room (no markup to escape).
+	const noteLine = ctx.images_note ? `\n${ctx.images_note}` : "";
 
 	const header =
 		`<b>${escapeTelegramHtml(EVENT_VERB[payload.event])}</b> by ` +
@@ -409,9 +422,9 @@ export const renderTelegramBody = async (
 	} else {
 		snippet = clipEscaped(
 			escapedSnippet,
-			Math.max(0, TELEGRAM_TEXT_CAP - header.length - wrapper),
+			Math.max(0, TELEGRAM_TEXT_CAP - header.length - wrapper - noteLine.length),
 		);
-		tail = "";
+		tail = noteLine;
 	}
 	const text = `${header}<blockquote>${snippet}</blockquote>${tail}`;
 

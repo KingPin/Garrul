@@ -57,6 +57,7 @@ describe("GET /admin/api/export", () => {
 				page_votes: 0,
 				page_reactions: 0,
 				subscriptions: 0,
+				uploads: 0,
 			},
 		});
 		expect(rows[0]?.meta).not.toContain("private words");

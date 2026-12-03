@@ -31,6 +31,7 @@ const PUBLIC_DIR = join(ROOT, "public");
 const BUNDLES = [
 	{ name: "embed.js", limitKb: 30 },
 	{ name: "embed-highlight.js", limitKb: 40 },
+	{ name: "embed-upload.js", limitKb: 8 },
 ];
 
 const kb = (n: number) => (n / 1024).toFixed(2);

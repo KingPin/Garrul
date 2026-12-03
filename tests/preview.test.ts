@@ -16,6 +16,7 @@ import type { TestApp, } from "./helpers/app";
 import { preview } from "../src/routes/api.preview";
 import { renderMarkdown } from "../src/lib/markdown";
 import { installMockCaches, uninstallMockCaches } from "./helpers/mock-caches";
+import { adminHarness } from "./helpers/admin-sqlite";
 
 // The limiter fails OPEN when the cache is unavailable, so without this the
 // rate-limit assertion below would silently pass through and test nothing.
@@ -133,5 +134,36 @@ describe("POST /preview — rate limit", () => {
 			last = res.status;
 		}
 		expect(last).toBe(429);
+	});
+});
+
+describe("POST /preview — images", () => {
+	const O = "https://img.example.com";
+	const body = "![a cat](https://img.example.com/i/AAAAAAAAAAAAAAAAAAAAAA.webp)";
+
+	it("renders bucket images when the image origin is configured", async () => {
+		const { app, env } = mkApp();
+		const withImages = { ...env, IMAGES: {}, IMAGE_PUBLIC_URL: O };
+		const data = (await (await post(app, withImages, { body })).json()) as { html: string };
+		expect(data.html).toBe(renderMarkdown(body, { imageOrigin: O }));
+		expect(data.html).toContain("<img");
+	});
+
+	it("renders none without the binding", async () => {
+		const { app, env } = mkApp();
+		const data = (await (await post(app, { ...env, IMAGE_PUBLIC_URL: O }, { body })).json()) as { html: string };
+		expect(data.html).not.toContain("<img");
+	});
+});
+
+describe("POST /admin/api/preview — images", () => {
+	it("passes no image origin, matching postModeratorReply", async () => {
+		const h = adminHarness({ IMAGES: {}, IMAGE_PUBLIC_URL: "https://img.example.com" });
+		const res = await h.request("/admin/api/preview", {
+			method: "POST",
+			body: { body_md: "![a cat](https://img.example.com/i/AAAAAAAAAAAAAAAAAAAAAA.webp)" },
+		});
+		expect(res.status).toBe(200);
+		expect(((await res.json()) as { html: string }).html).not.toContain("<img");
 	});
 });

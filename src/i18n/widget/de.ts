@@ -157,4 +157,12 @@ export const de = {
 	// ── Attribution ─────────────────────────────────────────────────────────
 	// "Garrul" is a product name and stays untranslated inside {link}.
 	"w.powered_by": "Kommentare von {link}",
+	// Image uploads
+	"upload.attach": "Bild anhängen",
+	"upload.uploading": "Bild wird hochgeladen…",
+	"upload.too_large": "Das Bild ist größer als {max} MB.",
+	"upload.bad_type": "Nur JPEG-, PNG-, WebP- und GIF-Bilder können angehängt werden.",
+	"upload.too_many": "Ein Kommentar kann höchstens {max} Bilder enthalten.",
+	"upload.rate_limited": "Zu viele Uploads. Bitte versuche es später erneut.",
+	"upload.failed": "Das Bild konnte nicht hochgeladen werden.",
 } satisfies WidgetTable;

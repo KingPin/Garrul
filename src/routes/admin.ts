@@ -185,6 +185,7 @@ import {
 	renderMarkdown,
 	validateBody,
 } from "../lib/markdown";
+import { imageOriginFor } from "../lib/uploads";
 import {
 	ImportTooLargeError,
 	MAX_IMPORT_BYTES,
@@ -211,6 +212,7 @@ import {
 import { runSeedDemo } from "../db/seed-demo";
 import { renderConfirmEmailHtml } from "../lib/digest";
 import { sendEmail } from "../lib/email";
+import { releaseDeletedImages } from "../lib/image-sweep";
 import { log } from "../lib/log";
 import { postModeratorReply } from "../lib/opbot/reply";
 import { fillSubject, subjectTitle } from "../lib/post-title";
@@ -527,6 +529,7 @@ admin.get("/queue", async (c) => {
 				reportCounts,
 				user.name,
 				{ comment: commentNoteCounts, user: userNoteCounts },
+				imageOriginFor(c.env),
 			),
 			user,
 			updateInfo,
@@ -557,6 +560,7 @@ admin.get("/comments/:id", async (c) => {
 				user.name,
 				notes,
 				user.id,
+				imageOriginFor(c.env),
 			),
 			user,
 			updateInfo,
@@ -633,7 +637,7 @@ admin.get("/users/:id", async (c) => {
 		renderPage(
 			c,
 			detail.user.name,
-			renderUserDetail(detail, user, notes),
+			renderUserDetail(detail, user, notes, imageOriginFor(c.env)),
 			user,
 			updateInfo,
 		),
@@ -1980,6 +1984,11 @@ admin.post("/api/comments/bulk", async (c) => {
 		await bustTreeCache(c.env, c.req.url, slug, undefined, { siteFeeds: false });
 	}
 	if (rows.length) await bustSiteFeeds(c.env, c.req.url);
+	if (newStatus === "deleted" && touched.length) {
+		const release = releaseDeletedImages(c.env);
+		if (c.executionCtx) c.executionCtx.waitUntil(release);
+		else await release;
+	}
 	const webhookEvent: WebhookEvent | null =
 		newStatus === "approved"
 			? "comment.approved"
@@ -2099,6 +2108,8 @@ admin.post("/api/preview", async (c) => {
 			400,
 		);
 	}
+	// No image origin: this previews a moderator reply, and postModeratorReply
+	// renders those without images.
 	return c.json({ html: renderMarkdown(valid.body) });
 });
 
@@ -2607,7 +2618,7 @@ admin.post("/api/ops/rerender", async (c) => {
 			? body.cursor
 			: null;
 
-	const result = await rerenderBatch(c.env.DB, batch, cursor);
+	const result = await rerenderBatch(c.env.DB, batch, cursor, imageOriginFor(c.env));
 	if (result.processed > 0) {
 		await adminInsertAudit(c.env.DB, {
 			admin_id: user.id,

@@ -37,7 +37,7 @@ const authorBlock = (c: AdminComment): string => {
 </div>`;
 };
 
-const commentCard = (c: AdminComment, heading: string): string => `
+const commentCard = (c: AdminComment, heading: string, imageOrigin: string | undefined): string => `
 <div class="comment-card">
   <div class="muted" style="font-size:0.75rem">${heading}</div>
   <div class="comment-card-head">
@@ -48,7 +48,7 @@ const commentCard = (c: AdminComment, heading: string): string => `
     ${formatTs(c.created_at)} · <code>${escapeHtml(c.post_slug)}</code>
     · <a href="/admin/comments/${escapeHtml(c.id)}">${escapeHtml(c.id)}</a>
   </div>
-  <div class="md">${resanitizeBodyHtml(c.body_html)}</div>
+  <div class="md">${resanitizeBodyHtml(c.body_html, imageOrigin)}</div>
 </div>`;
 
 const verdictPill = (v: SpamVerdictRow): string => {
@@ -240,15 +240,17 @@ export const renderCommentDetail = (
 	notes: ModeratorNoteWithAuthor[] = [],
 	/** Signed-in moderator's id — decides which notes offer a Delete. */
 	viewerId = "",
+	/** imageOriginFor(env): bucket images in bodies stay visible. */
+	imageOrigin?: string,
 ): string => {
 	const { comment, parent, replies, ip_siblings, user_recent, verdicts, reports, audit } = d;
 	const parentSection = parent
-		? `<div class="card">${commentCard(parent, "Parent")}</div>`
+		? `<div class="card">${commentCard(parent, "Parent", imageOrigin)}</div>`
 		: "";
 	const repliesSection = replies.length
 		? `<div class="card">
 		     <h3>Replies (${replies.length})</h3>
-		     ${replies.map((r) => commentCard(r, `Reply`)).join("")}
+		     ${replies.map((r) => commentCard(r, `Reply`, imageOrigin)).join("")}
 		   </div>`
 		: "";
 	const siblingsSection = ip_siblings.length
@@ -258,14 +260,14 @@ export const renderCommentDetail = (
 		       <span class="muted" x-text="open ? '▼' : '▶'"></span>
 		     </h3>
 		     <div x-show="open" x-cloak>
-		       ${ip_siblings.map((s) => commentCard(s, `Same IP-hash`)).join("")}
+		       ${ip_siblings.map((s) => commentCard(s, `Same IP-hash`, imageOrigin)).join("")}
 		     </div>
 		   </div>`
 		: "";
 	const userRecentSection = user_recent.length
 		? `<div class="card">
 		     <h3>Other comments by this author (latest 5)</h3>
-		     ${user_recent.map((s) => commentCard(s, `Recent`)).join("")}
+		     ${user_recent.map((s) => commentCard(s, `Recent`, imageOrigin)).join("")}
 		   </div>`
 		: "";
 	// Same gate the action buttons use: there is nothing to answer on a deleted
@@ -314,7 +316,7 @@ export const renderCommentDetail = (
   }
 }">
   <h2>Comment${replyHint(comment)}</h2>
-  ${commentCard(comment, "Selected")}
+  ${commentCard(comment, "Selected", imageOrigin)}
   <div class="actions" style="margin-top:0.5rem">${actionsFor(comment)}</div>
   ${banAuthorAction(comment, isAdmin)}
 </div>

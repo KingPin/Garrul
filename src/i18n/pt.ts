@@ -61,6 +61,9 @@ export const pt = {
 	"err.staff.forbidden":
 		"Apenas equipe com sessão iniciada pode marcar um comentário como da equipe.",
 	"err.thread_closed": "Os comentários estão fechados nesta publicação.",
+	"err.images.too_many": "Um comentário pode incluir no máximo {max} imagens.",
+	"err.images.not_yours": "Uma imagem deste comentário não é um dos seus envios ou expirou. Envie-a novamente.",
+	"err.images.conflict": "Uma imagem deste comentário acabou de ser usada em outro comentário. Envie-a novamente.",
 	// Brazilian "deu errado", not European "correu mal".
 	"err.internal": "Algo deu errado. Tente novamente.",
 

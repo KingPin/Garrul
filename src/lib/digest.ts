@@ -27,7 +27,7 @@ import {
 } from "../db/queries";
 import { FALLBACK_LOCALE, type Translator, tFor } from "../i18n";
 import { sendEmail } from "./email";
-import { sanitizeForEmail } from "./markdown";
+import { imagesToLinks, sanitizeForEmail } from "./markdown";
 import { publicBaseUrl } from "./public-base";
 import { fillSubject, subjectTitle, substituteTitle } from "./post-title";
 
@@ -164,7 +164,8 @@ export const runDigest = async (env: DigestEnv, now: number = Date.now()): Promi
 				// browser rendering, but email clients have a different threat
 				// model (some strip scripts, others execute attribute handlers).
 				// Strip everything except inline text formatting + safe anchors.
-				html: sanitizeForEmail(comment.body_html),
+				// Images become links first; sanitizeForEmail with no origin drops <img>.
+				html: sanitizeForEmail(imagesToLinks(comment.body_html)),
 				createdAt: comment.created_at,
 			});
 		}

@@ -140,6 +140,8 @@ describe("loadFlags — defaults", () => {
 			spam_first_comment_moderate: false,
 			spam_provider_enabled: true,
 			code_highlight_enabled: true,
+			image_uploads_enabled: false,
+			hold_image_comments: false,
 			moderator_email_enabled: false,
 			turnstile_always: false,
 		});

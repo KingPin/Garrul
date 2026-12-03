@@ -43,6 +43,14 @@ hosts the Turnstile anti-spam challenge.
 
 Code highlighting adds one more script. `embed-highlight.js` loads from the same origin as `embed.js`, and only when the flag is on and a comment has a tagged code block. If your CSP pins the exact `/embed.js` path instead of the origin, allow `/embed-highlight.js` too. Otherwise tagged code stays plain and nothing else breaks.
 
+Image uploads add two things. `embed-upload.js` is a lazy bundle that loads from the same origin as `embed.js`, only when a signed-in reader attaches an image. If your CSP pins the exact `/embed.js` path, allow `/embed-upload.js` too. Uploaded images load from your image domain (`IMAGE_PUBLIC_URL`), so a strict-CSP host must add that domain to `img-src`:
+
+```
+img-src ... https://img.example.com;
+```
+
+See [`images.md`](images.md).
+
 You do **not** need `*.cloudflare.com` in your CSP. The challenge frame is
 nested inside ours and governed by its CSP, not yours.
 

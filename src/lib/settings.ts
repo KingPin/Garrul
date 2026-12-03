@@ -38,6 +38,8 @@ export type FlagKey =
 	| "page_votes_enabled"
 	| "show_deleted_placeholders"
 	| "code_highlight_enabled"
+	| "image_uploads_enabled"
+	| "hold_image_comments"
 	| "spam_first_comment_moderate"
 	| "spam_provider_enabled"
 	| "moderator_email_enabled"
@@ -124,6 +126,13 @@ const FLAGS: Record<FlagKey, { env?: keyof Bindings; default: boolean }> = {
 	// display choice with no deploy-time meaning. Default ON because it changes
 	// no stored data, and turning it off takes effect on the next mount.
 	code_highlight_enabled: { default: true },
+	// Let signed-in commenters attach images. Default OFF: it also needs the
+	// IMAGES R2 binding and IMAGE_PUBLIC_URL, so an upgrade must not start
+	// accepting uploads (and storing files) before the operator opts in.
+	image_uploads_enabled: { default: false },
+	// Hold every comment that contains an image for approval. Default OFF so
+	// enabling uploads does not also change the moderation queue.
+	hold_image_comments: { default: false },
 	// Email the operator when a comment lands in the queue or gets reported
 	// (src/lib/moderator-digest.ts). Default OFF for the usual upgrade reason,
 	// with an extra one behind it: this is *outbound mail*, so an install that
