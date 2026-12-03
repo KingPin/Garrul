@@ -65,7 +65,7 @@ jobs:
           # Basenames, so the entries match the asset filenames on the release
           # page and `sha256sum -c SHA256SUMS` works in a directory of
           # downloaded assets.
-          ( cd dist && sha256sum embed.js embed.js.map embed-highlight.js ) > SHA256SUMS
+          ( cd dist && sha256sum embed.js embed.js.map embed-highlight.js embed-upload.js ) > SHA256SUMS
           sha256sum release-manifest.json >> SHA256SUMS
           echo "::group::SHA256SUMS (compare release assets against this)"
           cat SHA256SUMS
@@ -84,5 +84,6 @@ jobs:
             dist/embed.js
             dist/embed.js.map
             dist/embed-highlight.js
+            dist/embed-upload.js
             release-manifest.json
             SHA256SUMS
