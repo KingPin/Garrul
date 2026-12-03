@@ -71,6 +71,9 @@ dashboard page); every other integration is optional.
   comments and on the page bar, in any order
 - **Reactions-only mount** — `data-mode="reactions"` renders just the page
   reaction/vote bar, in one request
+- **Image uploads** (optional) — signed-in commenters attach up to four
+  images, stored in your own R2 bucket and served from a custom domain
+  (`IMAGE_PUBLIC_URL`); see [`docs/images.md`](docs/images.md)
 - **Full-site export** — admins download every post, comment and user as
   JSON, or comments as CSV
 - **One-command install** — `npm run setup` asks two questions, then creates
@@ -182,6 +185,8 @@ an AI assistant at your instance:
   Cloudflare keeps point-in-time backups of D1 as well.
   `/admin/operator` → **Export site data** downloads a portable JSON backup
   or a comments CSV.
+- **Image backups**: the dump has no image files; back up the R2 bucket too
+  ([`docs/images.md`](docs/images.md)).
 - **Re-render**: bumped the markdown sanitizer? `npm run rerender`
   rewrites stored comment HTML in place.
 
@@ -190,7 +195,7 @@ Day-to-day operation in full: [`AGENTS-OPERATE.md`](AGENTS-OPERATE.md).
 ## Anti-spam
 
 Always on, with no configuration at all: a sliding-window rate limit on
-the edge Cache API, a strict markdown sanitizer (no raw HTML, no images,
+the edge Cache API, a strict markdown sanitizer (no raw HTML, no images except uploads from your own bucket,
 every link `nofollow ugc noopener`), and a hidden-field honeypot.
 Turnstile covers anonymous posts once the Turnstile keys are set, and
 `TURNSTILE_ALWAYS` challenges signed-in authors too.
@@ -238,6 +243,7 @@ Garrul stores:
 - Email addresses (OAuth users, and subscribers who opted in to digests)
 - HMAC-SHA-256 hashed IP addresses (never the raw IP) and user-agent strings
 - Provider IDs and avatar URLs for OAuth users
+- Uploaded images, if you enable them: files in your R2 bucket plus an `uploads` ledger row per image
 
 No analytics, no tracking pixels, no advertising, no Gravatar. One
 strictly-necessary cookie. Data-subject requests are served by a per-user

@@ -5,11 +5,12 @@ Self-hosted comment system on Cloudflare Workers + D1 + KV + Turnstile. Conventi
 ## Stack
 
 - **Runtime**: Cloudflare Workers (not Pages Functions). **Framework**: Hono (TypeScript). **Database**: D1 (SQLite).
+- **R2**: optional `IMAGES` bucket for comment image uploads, hotlinked from the custom domain in `IMAGE_PUBLIC_URL` (no proxy); `uploads` in D1 is the ledger. Operator guide: `docs/images.md`.
 - **KV**: sessions, OAuth state, version checks, CF usage snapshots, optional Workers-AI spam verdict cache. **Never put a per-request write on KV** — the free tier allows 1000 writes/day *account-wide*, so an unauthenticated endpoint that writes KV per request is an account-wide outage primitive. Counters and response caches belong on the Cache API.
 - **Edge cache**: the comment-tree response cache and the rate limiter use the Cache API (`caches.default`) — `src/lib/response-cache.ts`, `src/lib/ratelimit.ts`. The `TREE_CACHE` / `RATE_LIMITS` KV namespaces are still bound for historical reasons only.
 - **Anti-spam**: Turnstile, plus `src/lib/spam/` (heuristics, blocklist, Akismet, Workers AI).
 - **Email**: Resend is the sole adapter (`src/lib/email.ts`). `EMAIL_PROVIDER` leaves room for more; none exist yet.
-- **Widget**: vanilla TypeScript, no framework, esbuild. Budget: `embed.js` ≤ 30 KB gzipped. A second bundle, `embed-highlight.js` (the lazy code highlighter), has its own 40 KB gzipped budget and loads only for tagged code blocks. CSS lives in `src/widget/styles.css` and is minified into `styles.gen.ts` at build time, so comments there are free.
+- **Widget**: vanilla TypeScript, no framework, esbuild. Budget: `embed.js` ≤ 30 KB gzipped. A second bundle, `embed-highlight.js` (the lazy code highlighter), has its own 40 KB gzipped budget and loads only for tagged code blocks. A third, `embed-upload.js` (lazy image compression), has an 8 KB budget and loads only when a reader attaches an image. CSS lives in `src/widget/styles.css` and is minified into `styles.gen.ts` at build time, so comments there are free.
 - **Admin UI**: server-rendered HTML (Hono JSX) + Alpine.js. English-only by design, as is the Telegram bot.
 - **Tests**: Vitest, plain `node` pool. D1/KV are hand-rolled in-memory stubs in `tests/helpers/`, *not* Miniflare. `@cloudflare/vitest-pool-workers` is deliberately not a dependency until integration tests move to the Workers pool (see the header of `vitest.config.ts`).
 
@@ -66,7 +67,7 @@ Session cookies are `SameSite=None; Secure; HttpOnly; Partitioned`. Cross-site e
 Browser CSRF defense is the `Origin` allowlist (`ALLOWED_ORIGINS`); every `POST/PATCH/DELETE` goes through the origin-check middleware. Three deliberately narrow relaxations live in `src/lib/cors.ts`: `CARVE_OUT_PATHS` (GET only), `SELF_ORIGIN_POST_PATHS` (POST that still requires our own Origin), and `NO_ORIGIN_POST_PATHS` (POST with **no** Origin, for RFC 8058 one-click unsubscribe called from a mail provider's backend). The last is safe only because the path is gated by an unguessable single-use token — add to it only when the same is true.
 
 ### Markdown
-Server-side render via `marked` with a strict allowlist renderer in `src/lib/markdown.ts`. Tags: `p br em strong del code pre a blockquote ul ol li`. Attributes: `href`/`rel`/`target`/`title` on `<a>`, `class="language-…"` on `<code>` (clamped to `CODE_LANG_RE`) — nothing else. No raw HTML, images or tables; task-list checkboxes render as literal `[ ]`/`[x]`. Links get `rel="nofollow ugc noopener" target="_blank"`; URLs must match `^(https?:|mailto:)`. Every comment stores `body_md`, `body_html`, `renderer_version`. `body_html` is served verbatim, so when emitted HTML changes, bump `CURRENT_RENDERER_VERSION` and re-render (`npm run rerender` or `/admin/operator` → Rerender).
+Server-side render via `marked` with a strict allowlist renderer in `src/lib/markdown.ts`. Tags: `p br em strong del code pre a blockquote ul ol li img` (`img`: bucket origin only, `src alt loading decoding`). Attributes: `href`/`rel`/`target`/`title` on `<a>`, `class="language-…"` on `<code>` (clamped to `CODE_LANG_RE`) — nothing else. An `<img>` renders only for a key under `IMAGE_PUBLIC_URL` that the comment owns; any other image is dropped. No raw HTML or tables; task-list checkboxes render as literal `[ ]`/`[x]`. Links get `rel="nofollow ugc noopener" target="_blank"`; URLs must match `^(https?:|mailto:)`. Every comment stores `body_md`, `body_html`, `renderer_version`. `body_html` is served verbatim, so when emitted HTML changes, bump `CURRENT_RENDERER_VERSION` and re-render (`npm run rerender` or `/admin/operator` → Rerender).
 
 ### Sessions
 Random 32-byte session ID in an HttpOnly cookie, looked up in the `SESSIONS` KV namespace. 30-day TTL, refreshed on use. No JWT.
@@ -135,7 +136,7 @@ Locale is a property of the **site**, not the reader: `data-lang` → operator `
 
 ## Out of scope (v2 backlog)
 
-Multi-tenant per Worker, real-time updates, image uploads, WordPress importer, self-serve account delete, @mentions, in-comment search, generic OIDC, per-post custom auto-close schedules (global rule + per-post manual override only), community hide-and-hold (reader reporting + auto-collapse already cover the moderation value without suppressing legit content).
+Multi-tenant per Worker, real-time updates, WordPress importer, self-serve account delete, @mentions, in-comment search, generic OIDC, per-post custom auto-close schedules (global rule + per-post manual override only), community hide-and-hold (reader reporting + auto-collapse already cover the moderation value without suppressing legit content).
 
 ## Domain layout (maintainer's instance)
 

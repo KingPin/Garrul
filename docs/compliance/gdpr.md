@@ -63,8 +63,9 @@ Two consequences worth writing down:
 page in the admin UI (`/admin/users/:id`). Returns one JSON file covering every
 store that holds their data: the account row, comments, reports they filed,
 subscriptions matching their address, votes, reactions, page engagement,
-Telegram links, spam verdicts recorded against their comments, and moderation
-actions targeting them.
+Telegram links, spam verdicts recorded against their comments, moderation
+actions targeting them, and the image-upload ledger rows for images they stored
+(`export_version` 3; the files are in your R2 bucket).
 
 Two shaping decisions, both deliberate:
 

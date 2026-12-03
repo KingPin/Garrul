@@ -164,6 +164,16 @@ effect as soon as it is stored; no redeploy is needed. A new OAuth
 provider appears in the widget once both its client ID and client secret
 are set.
 
+### Image uploads (optional)
+
+Signed-in commenters can attach images, stored in an R2 bucket you own. It
+needs the `IMAGES` R2 binding, a custom domain on the bucket, the
+`IMAGE_PUBLIC_URL` var set to that domain, and the **Image uploads**
+setting turned on. The steps are in [`docs/images.md`](docs/images.md).
+Pick the domain once. After you enable uploads, `npm run rerender` and
+`npm run upgrade` need `IMAGE_PUBLIC_URL` exported in the shell,
+`--image-origin <url>`, or `--no-images`.
+
 ### Bulk or one at a time
 
 `npm run setup -- --secrets` offers both. Nothing is lost by picking
