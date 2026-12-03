@@ -667,14 +667,18 @@ type InsertCommentInput = {
 	as_staff?: boolean;
 };
 
-export const insertComment = async (
+/**
+ * The INSERT as an unrun statement plus the row it will create, so a caller can
+ * put it in a batch with other writes (the image ledger) as one transaction.
+ */
+export const insertCommentStmt = (
 	db: D1Database,
 	input: InsertCommentInput,
-): Promise<Comment> => {
+): { stmt: D1PreparedStatement; comment: Comment } => {
 	const id = ulid();
 	const now = Date.now();
 	const status: CommentStatus = input.status ?? "approved";
-	await db
+	const stmt = db
 		.prepare(
 			`INSERT INTO comments (
 			   id, post_slug, parent_id, user_id, body_md, body_html,
@@ -696,9 +700,8 @@ export const insertComment = async (
 			now,
 			input.depth,
 			input.as_staff ? 1 : 0,
-		)
-		.run();
-	return {
+		);
+	const comment: Comment = {
 		id,
 		post_slug: input.post_slug,
 		parent_id: input.parent_id,
@@ -719,6 +722,16 @@ export const insertComment = async (
 		pinned_at: null,
 		as_staff: input.as_staff ? 1 : 0,
 	};
+	return { stmt, comment };
+};
+
+export const insertComment = async (
+	db: D1Database,
+	input: InsertCommentInput,
+): Promise<Comment> => {
+	const { stmt, comment } = insertCommentStmt(db, input);
+	await stmt.run();
+	return comment;
 };
 
 /** Number of direct replies to a comment, any status. */
@@ -1385,6 +1398,34 @@ export const deleteSettings = async (
  * it into this one UPDATE keeps an edit at a single D1 row-write, and leaves the
  * common case (no status change) byte-identical to before.
  */
+export const updateCommentBodyStmt = (
+	db: D1Database,
+	id: string,
+	body_md: string,
+	body_html: string,
+	renderer_version: number,
+	status?: CommentStatus,
+): D1PreparedStatement => {
+	const now = Date.now();
+	return status === undefined
+		? db
+				.prepare(
+					`UPDATE comments
+					    SET body_md = ?, body_html = ?, renderer_version = ?,
+					        edited_at = ?
+					  WHERE id = ?`,
+				)
+				.bind(body_md, body_html, renderer_version, now, id)
+		: db
+				.prepare(
+					`UPDATE comments
+					    SET body_md = ?, body_html = ?, renderer_version = ?,
+					        edited_at = ?, status = ?
+					  WHERE id = ?`,
+				)
+				.bind(body_md, body_html, renderer_version, now, status, id);
+};
+
 export const updateCommentBody = async (
 	db: D1Database,
 	id: string,
@@ -1393,27 +1434,21 @@ export const updateCommentBody = async (
 	renderer_version: number,
 	status?: CommentStatus,
 ): Promise<void> => {
-	const now = Date.now();
-	const stmt =
-		status === undefined
-			? db
-					.prepare(
-						`UPDATE comments
-						    SET body_md = ?, body_html = ?, renderer_version = ?,
-						        edited_at = ?
-						  WHERE id = ?`,
-					)
-					.bind(body_md, body_html, renderer_version, now, id)
-			: db
-					.prepare(
-						`UPDATE comments
-						    SET body_md = ?, body_html = ?, renderer_version = ?,
-						        edited_at = ?, status = ?
-						  WHERE id = ?`,
-					)
-					.bind(body_md, body_html, renderer_version, now, status, id);
-	await stmt.run();
+	await updateCommentBodyStmt(db, id, body_md, body_html, renderer_version, status).run();
 };
+
+/**
+ * Run first in an edit's batch. Raises "malformed JSON" (the same json('')
+ * trick as attachGuardStmt) unless the comment is still approved or pending,
+ * so a moderator delete or spam that lands between the edit's read and its
+ * batch rolls the whole edit back instead of rewriting a removed comment.
+ */
+export const editGuardStmt = (db: D1Database, id: string): D1PreparedStatement =>
+	db
+		.prepare(
+			"SELECT CASE WHEN IFNULL((SELECT status FROM comments WHERE id = ?), '') NOT IN ('approved', 'pending') THEN json('') END",
+		)
+		.bind(id);
 
 /**
  * Toggle a (comment_id, user_id, kind) reaction. Returns the new state:
