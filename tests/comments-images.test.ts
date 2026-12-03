@@ -22,8 +22,10 @@ const MIGRATIONS_DIR = join(__dirname, "../src/db/migrations");
 
 const SID = "a".repeat(64);
 const SID2 = "b".repeat(64);
+const SID_ADMIN = "c".repeat(64);
 const USER = "01HU000000000000000000";
 const OTHER = "01HU000000000000000001";
+const ADMIN = "01HU0000000000000000AD";
 const SLUG = "pics";
 const ORIGIN = "https://img.example.com";
 
@@ -32,7 +34,14 @@ const img = (...keys: string[]): string => keys.map((k) => `![pic](${ORIGIN}/${k
 
 const makeSessions = () => ({
 	async get(key: string) {
-		const userId = key === `sess:${SID}` ? USER : key === `sess:${SID2}` ? OTHER : null;
+		const userId =
+			key === `sess:${SID}`
+				? USER
+				: key === `sess:${SID2}`
+					? OTHER
+					: key === `sess:${SID_ADMIN}`
+						? ADMIN
+						: null;
 		return userId ? JSON.stringify({ user_id: userId, expires_at: 4_102_444_800_000 }) : null;
 	},
 	async put() {},
@@ -65,6 +74,12 @@ beforeEach(async () => {
 	);
 	user.run(USER, "1", "Ann", "ann@example.com", 1_700_000_000_000);
 	user.run(OTHER, "2", "Bob", "bob@example.com", 1_700_000_000_000);
+	sqlite
+		.prepare(
+			`INSERT INTO users (id, provider, provider_id, name, email, is_admin, role, created_at)
+			 VALUES (?, 'github', '3', 'Op', 'op@example.com', 1, 'admin', ?)`,
+		)
+		.run(ADMIN, 1_700_000_000_000);
 	sqlite
 		.prepare("INSERT INTO posts (slug, title, url, created_at) VALUES (?, ?, ?, ?)")
 		.run(SLUG, "Pics", "https://blog.example/pics", 1_700_000_000_000);
@@ -146,7 +161,7 @@ const seedUpload = (key: string, userId = USER, createdAt = Date.now()) =>
 
 let seq = 0;
 /** A live comment by USER with `keys` already attached in the ledger. */
-const seedComment = (keys: string[] = [], status = "approved"): string => {
+const seedComment = (keys: string[] = [], status = "approved", userId = USER): string => {
 	const id = `01HC00000000000000000000${String(seq++).padStart(2, "0")}`;
 	sqlite
 		.prepare(
@@ -154,14 +169,14 @@ const seedComment = (keys: string[] = [], status = "approved"): string => {
 			   renderer_version, status, created_at, depth)
 			 VALUES (?, ?, NULL, ?, ?, '', 4, ?, ?, 1)`,
 		)
-		.run(id, SLUG, USER, img(...keys) || "text", status, Date.now());
+		.run(id, SLUG, userId, img(...keys) || "text", status, Date.now());
 	for (const k of keys) {
 		sqlite
 			.prepare(
 				`INSERT INTO uploads (id, key, user_id, comment_id, content_type, bytes, created_at)
 				 VALUES (?, ?, ?, ?, 'image/png', 10, ?)`,
 			)
-			.run(`u-${k}`, k, USER, id, Date.now() - 2 * ATTACH_WINDOW_MS);
+			.run(`u-${k}`, k, userId, id, Date.now() - 2 * ATTACH_WINDOW_MS);
 	}
 	return id;
 };
@@ -291,6 +306,16 @@ describe("POST /comments with images", () => {
 			expect(count("moderator_notifications")).toBe(1);
 		});
 
+		it("publishes an admin's image comment and notifies subscribers", async () => {
+			await setFlag("hold_image_comments", true);
+			await seedUpload(K(1), ADMIN);
+			const res = await post(img(K(1)), { sid: SID_ADMIN });
+			expect(res.status).toBe(201);
+			expect(commentRows().map((r) => r.status)).toEqual(["approved"]);
+			expect(count("notifications")).toBe(1);
+			expect(count("moderator_notifications")).toBe(0);
+		});
+
 		it("publishes a text-only comment and notifies subscribers (control)", async () => {
 			await setFlag("hold_image_comments", true);
 			const res = await post("just words");
@@ -396,6 +421,17 @@ describe("PATCH /comments/:id with images", () => {
 			expect(res.status).toBe(200);
 			expect(commentRows()[0]?.status).toBe("pending");
 			expect(count("moderator_notifications")).toBe(1);
+		});
+
+		it("keeps an admin's comment approved when an edit adds an image", async () => {
+			const id = seedComment([], "approved", ADMIN);
+			await seedUpload(K(1), ADMIN);
+			await setFlag("hold_image_comments", true);
+			const res = await patch(id, img(K(1)), { sid: SID_ADMIN });
+			expect(res.status).toBe(200);
+			expect(commentRows()[0]?.status).toBe("approved");
+			expect(attached(id)).toEqual([K(1)]);
+			expect(count("moderator_notifications")).toBe(0);
 		});
 
 		it.each([

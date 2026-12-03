@@ -813,7 +813,7 @@ comments.post("/", async (c) => {
 	// The one status every branch below keys on (notifications, analytics,
 	// response), so nothing downstream can drift back to the verdict's.
 	const finalStatus: CommentStatus =
-		keys.length > 0 && flags.hold_image_comments ? "pending" : verdict.status;
+		keys.length > 0 && flags.hold_image_comments && !author.is_admin ? "pending" : verdict.status;
 
 	const insert = insertCommentStmt(c.env.DB, {
 		post_slug: slug,
@@ -1542,11 +1542,11 @@ comments.patch("/:id", async (c) => {
 	// An edit can send a comment back to the queue but never pull one out of it:
 	// approving is a moderator's call.
 	// A new image goes back to the queue under the hold; keeping or removing
-	// one changes nothing.
+	// one changes nothing. Admins are exempt, as in evaluateSpam.
 	const nextStatus: CommentStatus =
 		verdict.status === "pending" ||
 		existing.status === "pending" ||
-		(addsImage && flags.hold_image_comments)
+		(addsImage && flags.hold_image_comments && !author.is_admin)
 			? "pending"
 			: "approved";
 	if (verdict.reasons.length > 0) {
