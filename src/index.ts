@@ -47,6 +47,10 @@ export type Bindings = {
 	SESSIONS: KVNamespace;
 	TREE_CACHE: KVNamespace;
 	ANALYTICS?: AnalyticsEngineDataset;
+	// Optional R2 bucket for comment image uploads, plus the public custom
+	// domain it is served from. Both are needed; see lib/uploads.ts.
+	IMAGES?: R2Bucket;
+	IMAGE_PUBLIC_URL?: string;
 	ENV: string;
 	ALLOWED_ORIGINS: string;
 	ADMIN_EMAILS: string;

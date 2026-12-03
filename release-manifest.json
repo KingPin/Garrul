@@ -365,6 +365,11 @@
       "name": "AUDIT_LOG_RETENTION_DAYS",
       "required": false,
       "addedIn": "2.6.0"
+    },
+    {
+      "name": "IMAGE_PUBLIC_URL",
+      "required": false,
+      "addedIn": "2.50.0"
     }
   ],
   "kvNamespaces": [

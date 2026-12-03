@@ -85,6 +85,10 @@ PUBLIC_BASE_URL = "https://comments.example.com"
 # inbound `Host` header doesn't match your canonical address. Used by the
 # /AGENTS.md route to produce ready-to-paste embed snippets for AI assistants.
 # CANONICAL_URL = "https://comments.example.com"
+# Optional. Public custom domain of the IMAGES R2 bucket (see the commented
+# [[r2_buckets]] block below); image uploads need both. Not r2.dev. Pick it
+# once: comments already posted keep the domain they were rendered with.
+# IMAGE_PUBLIC_URL = "https://img.example.com"
 # Optional. Vulnerability-disclosure contact published at
 # /.well-known/security.txt (RFC 9116): an email address, or an https:// or
 # mailto: URI. Unset, the route answers 404. Editable at runtime from the
@@ -351,6 +355,13 @@ id = "PASTE_FROM_WRANGLER_KV_CREATE"
 binding = "TREE_CACHE"
 id = "PASTE_FROM_WRANGLER_KV_CREATE"
 # END:kv-namespaces
+
+# Optional: image uploads for signed-in commenters. Create the bucket, attach a
+# custom domain to it (not r2.dev), then uncomment both pieces and turn on
+# "Image uploads" in the admin Settings page. Also set IMAGE_PUBLIC_URL above.
+# [[r2_buckets]]
+# binding = "IMAGES"
+# bucket_name = "garrul-images"
 
 # Workers Analytics Engine — optional write-side metrics (comment-posted,
 # rate-limit-hit, etc.). Off by default: a new account must enable the product

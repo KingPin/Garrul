@@ -61,6 +61,10 @@ export type ConfigResponse = {
 	page_reactions_enabled?: boolean;
 	page_votes_enabled?: boolean;
 	code_highlight_enabled?: boolean;
+	image_uploads_enabled?: boolean;
+	image_origin?: string | null;
+	max_images_per_comment?: number;
+	max_image_bytes?: number;
 	reaction_kinds?: string[];
 	page_reaction_kinds?: string[];
 	subscriptions_enabled?: boolean;

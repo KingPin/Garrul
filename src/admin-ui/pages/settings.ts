@@ -127,6 +127,16 @@ const FLAG_META: { key: FlagKey; label: string; help: string }[] = [
 		label: "Code highlighting",
 		help: "Color fenced code blocks that name a language (js, python, …) in the widget. The colors load as a separate file, only on pages that have such a block. Off leaves code plain; it takes effect on each reader's next page load, within about a minute. Cost: no Worker CPU; one cached script per reader with Static Assets.",
 	},
+	{
+		key: "image_uploads_enabled",
+		label: "Image uploads",
+		help: "Let signed-in commenters attach images. Needs the IMAGES binding and IMAGE_PUBLIC_URL.",
+	},
+	{
+		key: "hold_image_comments",
+		label: "Hold image comments",
+		help: "Hold every comment that contains an image for approval.",
+	},
 ];
 
 // Moderation-tab flags. Split from FLAG_META so the Features tab stays a list

@@ -56,6 +56,11 @@ import type { Bindings } from "../index";
 import { PROVIDERS, type ProviderId } from "../lib/oauth";
 import { MAX_BODY_CHARS } from "../lib/markdown";
 import {
+	imageOriginFor,
+	MAX_IMAGE_BYTES,
+	MAX_IMAGES_PER_COMMENT,
+} from "../lib/uploads";
+import {
 	loadSettings,
 	reactionKinds,
 	type ResolvedSettings,
@@ -109,6 +114,7 @@ export const buildConfigPayload = (
 	locale: string,
 ): Record<string, unknown> => {
 	const { flags, numbers, texts } = resolved;
+	const imageOrigin = imageOriginFor(env);
 	// Provider client-id/secret env-var names are typed as plain strings on
 	// ProviderConfig, so index the bindings through a string-keyed view.
 	const envRecord = env as unknown as Record<string, string | undefined>;
@@ -157,6 +163,12 @@ export const buildConfigPayload = (
 		page_reactions_enabled: flags.page_reactions_enabled,
 		page_votes_enabled: flags.page_votes_enabled,
 		code_highlight_enabled: flags.code_highlight_enabled,
+		// Uploading needs the origin (binding + URL) and the panel flag;
+		// rendering needs the origin only, so image_origin ignores the flag.
+		image_uploads_enabled: !!imageOrigin && flags.image_uploads_enabled,
+		image_origin: imageOrigin ?? null,
+		max_images_per_comment: MAX_IMAGES_PER_COMMENT,
+		max_image_bytes: MAX_IMAGE_BYTES,
 		// Enabled kinds per surface, in render order. Always sent, even with the
 		// surface off, so the shape doesn't vary with a flag.
 		reaction_kinds: reactionKinds(texts, "comment_reaction_kinds"),
