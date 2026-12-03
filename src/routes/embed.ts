@@ -29,6 +29,7 @@ import { Hono } from "hono";
 import type { Bindings } from "../index";
 import { EMBED_JS } from "../widget/embed.bundled";
 import { EMBED_HIGHLIGHT_JS } from "../widget/embed-highlight.bundled";
+import { EMBED_UPLOAD_JS } from "../widget/embed-upload.bundled";
 
 const embed = new Hono<{ Bindings: Bindings }>();
 
@@ -44,6 +45,13 @@ embed.get("/embed-highlight.js", (c) => {
 	c.header("cache-control", "public, max-age=3600, s-maxage=86400");
 	c.header("x-content-type-options", "nosniff");
 	return c.body(EMBED_HIGHLIGHT_JS);
+});
+
+embed.get("/embed-upload.js", (c) => {
+	c.header("content-type", "application/javascript; charset=utf-8");
+	c.header("cache-control", "public, max-age=3600, s-maxage=86400");
+	c.header("x-content-type-options", "nosniff");
+	return c.body(EMBED_UPLOAD_JS);
 });
 
 export { embed };
