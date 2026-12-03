@@ -2612,7 +2612,7 @@ admin.post("/api/ops/rerender", async (c) => {
 			? body.cursor
 			: null;
 
-	const result = await rerenderBatch(c.env.DB, batch, cursor);
+	const result = await rerenderBatch(c.env.DB, batch, cursor, imageOriginFor(c.env));
 	if (result.processed > 0) {
 		await adminInsertAudit(c.env.DB, {
 			admin_id: user.id,

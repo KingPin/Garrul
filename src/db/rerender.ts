@@ -1,4 +1,5 @@
 import { CURRENT_RENDERER_VERSION, renderMarkdown } from "../lib/markdown";
+import { listUploadsForComments } from "./uploads";
 
 export type RerenderCursor = { created_at: number; id: string };
 
@@ -44,10 +45,30 @@ export const rerenderStats = async (
 	};
 };
 
+/** Ledger rows → each comment's own keys. Rows with no comment are skipped. */
+export const groupKeysByComment = (
+	rows: ReadonlyArray<{ comment_id: string | null; key: string }>,
+): Map<string, Set<string>> => {
+	const out = new Map<string, Set<string>>();
+	for (const r of rows) {
+		if (!r.comment_id) continue;
+		const keys = out.get(r.comment_id) ?? new Set<string>();
+		keys.add(r.key);
+		out.set(r.comment_id, keys);
+	}
+	return out;
+};
+
+/**
+ * Re-render one page of stale comments. With `imageOrigin`, each comment may
+ * render only the keys the ledger attaches to it, so an imported or feature-off
+ * body that names a bucket URL (or another comment's key) gains no <img>.
+ */
 export const rerenderBatch = async (
 	db: D1Database,
 	batchSize: number,
 	cursor: RerenderCursor | null,
+	imageOrigin?: string,
 ): Promise<RerenderBatchResult> => {
 	const where = cursor
 		? `renderer_version < ? AND (created_at, id) > (?, ?)`
@@ -69,15 +90,23 @@ export const rerenderBatch = async (
 	const rows = result.results ?? [];
 	if (rows.length === 0) return { processed: 0, next_cursor: null };
 
+	const owned = imageOrigin
+		? groupKeysByComment(await listUploadsForComments(db, rows.map((r) => r.id)))
+		: new Map<string, Set<string>>();
+	// The version guard keeps an edit committed after the SELECT above: that
+	// edit already stored current-version HTML, which this must not overwrite.
 	const stmts = rows.map((r) => {
-		const html = renderMarkdown(r.body_md);
+		const html = renderMarkdown(r.body_md, {
+			imageOrigin,
+			allowKeys: owned.get(r.id) ?? new Set(),
+		});
 		return db
 			.prepare(
 				`UPDATE comments
             SET body_html = ?, renderer_version = ?
-          WHERE id = ?`,
+          WHERE id = ? AND renderer_version < ?`,
 			)
-			.bind(html, CURRENT_RENDERER_VERSION, r.id);
+			.bind(html, CURRENT_RENDERER_VERSION, r.id, CURRENT_RENDERER_VERSION);
 	});
 	await db.batch(stmts);
 
