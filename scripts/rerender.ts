@@ -9,8 +9,11 @@
  * Image uploads: pass the image origin with `--image-origin <url>` or the
  * IMAGE_PUBLIC_URL environment variable, so each comment keeps the images the
  * ledger attaches to it. Without an origin no image renders, so the run
- * stops before its first write if any stale comment contains `![`, unless
- * `--no-images` says that is intended (it also ignores any origin given).
+ * stops before its first write if any stale comment has a ledger row in
+ * `uploads`, unless `--no-images` says that is intended (it also ignores any
+ * origin given). A stale comment with no ledger row renders the same with or
+ * without an origin, so `![` in old bodies alone never stops the run (and so
+ * never stops the rerender step of `npm run upgrade`).
  *
  * Pages through comments whose `renderer_version` is below the current
  * value, re-renders body_md → body_html, and writes back via UPDATE.
@@ -100,12 +103,12 @@ export const resolveImageOrigin = (
 
 /** Why the run must stop before writing, or null to go ahead. */
 export const imagePreflightError = (
-	staleWithImages: number,
+	staleWithUploads: number,
 	origin: string | undefined,
 	noImages: boolean,
 ): string | null =>
-	staleWithImages > 0 && !origin && !noImages
-		? `${staleWithImages} stale comment(s) contain "![" but no image origin was given. ` +
+	staleWithUploads > 0 && !origin && !noImages
+		? `${staleWithUploads} stale comment(s) have uploaded images but no image origin was given. ` +
 			"Pass --image-origin <url> or set IMAGE_PUBLIC_URL so their uploaded images keep " +
 			"rendering, or pass --no-images to render them without images."
 		: null;
@@ -131,11 +134,15 @@ const fetchPage = (
 	             LIMIT ${PAGE_SIZE}`);
 };
 
-const countStaleWithImages = (): number =>
-	d1Rows<{ n: number }>(
-		`SELECT COUNT(*) AS n FROM comments
-		  WHERE renderer_version < ${CURRENT_RENDERER_VERSION} AND body_md LIKE '%![%'`,
-	)[0]?.n ?? 0;
+/**
+ * Stale comments that own at least one ledger row. Only these can render an
+ * image (allowKeys is the comment's own ledger keys), so only these need an origin.
+ */
+export const STALE_WITH_UPLOADS_SQL = `SELECT COUNT(*) AS n FROM comments
+  WHERE renderer_version < ${CURRENT_RENDERER_VERSION}
+    AND EXISTS (SELECT 1 FROM uploads u WHERE u.comment_id = comments.id)`;
+
+const countStaleWithUploads = (): number => d1Rows<{ n: number }>(STALE_WITH_UPLOADS_SQL)[0]?.n ?? 0;
 
 const fetchOwnedKeys = (ids: string[]): Map<string, Set<string>> =>
 	groupKeysByComment(
@@ -154,7 +161,7 @@ const main = () => {
 	}
 	const { origin, noImages, error } = resolveImageOrigin(process.argv, process.env);
 	if (error) throw new Error(error);
-	const stop = imagePreflightError(origin || noImages ? 0 : countStaleWithImages(), origin, noImages);
+	const stop = imagePreflightError(origin || noImages ? 0 : countStaleWithUploads(), origin, noImages);
 	if (stop) throw new Error(stop);
 	console.log(
 		`[rerender] target ${remoteFlag}, version → ${CURRENT_RENDERER_VERSION}, images ${origin ?? "off"}`,
@@ -182,7 +189,7 @@ const main = () => {
 	console.log(`[rerender] done (${total} rendered)`);
 };
 
-// Guarded so tests/rerender-images.test.ts can import the pure helpers without
+// Guarded so tests/rerender-images-realdb.test.ts can import the pure helpers without
 // shelling out to wrangler.
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
 	try {

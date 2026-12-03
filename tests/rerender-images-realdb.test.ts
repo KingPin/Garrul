@@ -7,7 +7,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { groupKeysByComment, rerenderBatch } from "../src/db/rerender";
 import { CURRENT_RENDERER_VERSION } from "../src/lib/markdown";
-import { imagePreflightError, resolveImageOrigin, updateSql } from "../scripts/rerender";
+import { STALE_WITH_UPLOADS_SQL, imagePreflightError, resolveImageOrigin, updateSql } from "../scripts/rerender";
 import { ADMIN_ID, adminHarness } from "./helpers/admin-sqlite";
 import { installMockCaches, uninstallMockCaches } from "./helpers/mock-caches";
 
@@ -135,7 +135,24 @@ describe("scripts/rerender.ts helpers", () => {
 		expect(resolveImageOrigin(["--no-images"], { IMAGE_PUBLIC_URL: O })).toEqual({ origin: undefined, noImages: true });
 	});
 
-	it("stops before writing when stale bodies contain images and no origin was given", () => {
+	it("counts only stale comments that own a ledger row, not bodies that merely contain ![", () => {
+		const h = adminHarness();
+		seed(h);
+		const count = () => (h.sqlite.prepare(STALE_WITH_UPLOADS_SQL).get() as { n: number }).n;
+		// owner has an uploads row; copycat and imported contain "![" but have none.
+		expect(count()).toBe(1);
+		expect(imagePreflightError(count(), undefined, false)).not.toBeNull();
+		// Already current: not stale, so not counted.
+		h.sqlite.prepare("UPDATE comments SET renderer_version = ? WHERE id = 'owner'").run(CURRENT_RENDERER_VERSION);
+		expect(count()).toBe(0);
+		// Stale again but with no ledger row: "![" alone never stops the run.
+		h.sqlite.prepare("UPDATE comments SET renderer_version = 3 WHERE id = 'owner'").run();
+		h.sqlite.prepare("DELETE FROM uploads").run();
+		expect(count()).toBe(0);
+		expect(imagePreflightError(count(), undefined, false)).toBeNull();
+	});
+
+	it("stops before writing when stale comments own uploads and no origin was given", () => {
 		const msg = imagePreflightError(2, undefined, false);
 		expect(msg).toContain("--image-origin");
 		expect(msg).toContain("IMAGE_PUBLIC_URL");
