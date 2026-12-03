@@ -24,6 +24,9 @@ export const en = {
 	"err.banned": "Your account is banned.",
 	"err.staff.forbidden": "Only signed-in staff can mark a comment as staff.",
 	"err.thread_closed": "Comments are closed on this post.",
+	"err.images.too_many": "A comment can include at most {max} images.",
+	"err.images.not_yours": "An image in this comment isn't one of your uploads, or it has expired. Upload it again.",
+	"err.images.conflict": "An image in this comment was just used in another comment. Upload it again.",
 	"err.internal": "Something went wrong. Try again.",
 
 	// Server-rendered UI strings.

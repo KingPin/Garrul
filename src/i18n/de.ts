@@ -42,6 +42,9 @@ export const de = {
 	"err.staff.forbidden":
 		"Nur angemeldetes Team-Personal kann einen Kommentar als Team-Personal kennzeichnen.",
 	"err.thread_closed": "Kommentare sind für diesen Beitrag geschlossen.",
+	"err.images.too_many": "Ein Kommentar kann höchstens {max} Bilder enthalten.",
+	"err.images.not_yours": "Ein Bild in diesem Kommentar stammt nicht aus eigenen Uploads oder ist abgelaufen. Bitte erneut hochladen.",
+	"err.images.conflict": "Ein Bild in diesem Kommentar wurde gerade in einem anderen Kommentar verwendet. Bitte erneut hochladen.",
 	"err.internal": "Etwas ist schiefgelaufen. Bitte erneut versuchen.",
 
 	// Server-rendered UI strings

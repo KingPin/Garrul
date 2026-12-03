@@ -34,7 +34,8 @@ import {
 	getThreadRootId,
 	getUser,
 	getUserVotesOnComments,
-	insertComment,
+	editGuardStmt,
+	insertCommentStmt,
 	isIpHashBarred,
 	isNameClaimed,
 	isUserRole,
@@ -45,7 +46,7 @@ import {
 	softDeleteComment,
 	TREE_ROW_LIMIT,
 	TREE_SCAN_LIMIT,
-	updateCommentBody,
+	updateCommentBodyStmt,
 	upsertPost,
 	COMMENT_SORTS,
 	type Comment,
@@ -55,18 +56,26 @@ import {
 	type TreeComment,
 	type User,
 } from "../db/queries";
+import {
+	attachGuardStmt,
+	attachStmts,
+	detachStmt,
+	findOwnedAttachable,
+	listCommentUploads,
+} from "../db/uploads";
 import { allowedPostUrl } from "../lib/cors";
 import { isReservedName, MAX_NAME, nameKey, sanitizeDisplayName } from "../lib/display-name";
 import { identiconSvg } from "../lib/identicon";
 import { sanitizePostTitle } from "../lib/post-title";
 import { clientIp, requireIpHash } from "../lib/ip-hash";
-import { CURRENT_RENDERER_VERSION, renderMarkdown, validateBody } from "../lib/markdown";
+import { CURRENT_RENDERER_VERSION, renderMarkdownWithImages, validateBody } from "../lib/markdown";
 import { checkRateLimit } from "../lib/ratelimit";
 import { isActiveUser, requireActiveUser } from "../lib/active-user";
 import { readSession } from "../lib/session";
 import { turnstileAlwaysOn, verifyTurnstile } from "../lib/turnstile";
 import { writeEvent } from "../lib/analytics";
 import { fireWebhook } from "../lib/webhook";
+import { imageOriginFor, MAX_IMAGES_PER_COMMENT } from "../lib/uploads";
 import {
 	loadNumbers,
 	loadSettings,
@@ -449,6 +458,40 @@ const persistVerdicts = async (
 	}
 };
 
+/** A D1 batch aborted by one of the json('') guard statements. */
+const isGuardError = (err: unknown): boolean => String(err).includes("malformed JSON");
+
+type ImageCheck =
+	| { error: null; body_html: string; keys: string[] }
+	| { error: "err.images.too_many" | "err.images.not_yours"; args?: { max: number } };
+
+/**
+ * Render a comment body and check the bucket images it carries: at most
+ * MAX_IMAGES_PER_COMMENT, each one the author's own and claimable for
+ * `commentId` (null for a new comment). Rendering and ownership depend on the
+ * env's image origin only, never on the upload flag.
+ */
+const checkImages = async (
+	env: Bindings,
+	userId: string,
+	body: string,
+	commentId: string | null,
+	now: number,
+): Promise<ImageCheck> => {
+	const { html, keys } = renderMarkdownWithImages(body, { imageOrigin: imageOriginFor(env) });
+	// Before the lookup, which would otherwise overrun D1's bound-parameter cap.
+	if (keys.length > MAX_IMAGES_PER_COMMENT) {
+		return { error: "err.images.too_many", args: { max: MAX_IMAGES_PER_COMMENT } };
+	}
+	if (
+		keys.length > 0 &&
+		(await findOwnedAttachable(env.DB, userId, keys, commentId, now)).length !== keys.length
+	) {
+		return { error: "err.images.not_yours" };
+	}
+	return { error: null, body_html: html, keys };
+};
+
 comments.post("/", async (c) => {
 	// Shadows the module-level English `t` for the whole handler. Every error
 	// below is rendered verbatim by the widget, so without this a German reader
@@ -723,6 +766,14 @@ comments.post("/", async (c) => {
 		}
 	}
 
+	// Rendered before upsertPost so a body refused for its images leaves no
+	// trace, like the parent checks above. Ownership is checked on the keys the
+	// renderer emitted, never a separate scan of the markdown.
+	const now = Date.now();
+	const images = await checkImages(c.env, author.id, bodyCheck.body, null, now);
+	if (images.error) return c.json({ error: t(images.error, images.args) }, 400);
+	const { body_html, keys } = images;
+
 	// Make sure the post row exists so the FK on comments resolves. published_at
 	// is INSERT-only in upsertPost, so this can establish a fresh thread's anchor
 	// but can never move an existing row's — see the comment there for why
@@ -761,10 +812,10 @@ comments.post("/", async (c) => {
 
 	// The one status every branch below keys on (notifications, analytics,
 	// response), so nothing downstream can drift back to the verdict's.
-	const finalStatus: CommentStatus = verdict.status;
+	const finalStatus: CommentStatus =
+		keys.length > 0 && flags.hold_image_comments ? "pending" : verdict.status;
 
-	const body_html = renderMarkdown(bodyCheck.body);
-	const inserted = await insertComment(c.env.DB, {
+	const insert = insertCommentStmt(c.env.DB, {
 		post_slug: slug,
 		parent_id,
 		user_id: author.id,
@@ -777,6 +828,25 @@ comments.post("/", async (c) => {
 		depth,
 		as_staff: asStaff,
 	});
+	const inserted = insert.comment;
+	// The insert, the attach and the guard are one transaction: a lost race for
+	// a key rolls the comment back with it. Null guard means no images.
+	const guard = attachGuardStmt(c.env.DB, inserted.id, keys);
+	if (!guard) {
+		await insert.stmt.run();
+	} else {
+		try {
+			await c.env.DB.batch([
+				insert.stmt,
+				...attachStmts(c.env.DB, author.id, inserted.id, keys, now),
+				guard,
+			]);
+		} catch (err) {
+			if (!isGuardError(err)) throw err;
+			log.info("comment.images.conflict", { post_slug: slug, images: keys.length });
+			return c.json({ error: t("err.images.conflict") }, 409);
+		}
+	}
 
 	// Bust the cached first page. Older pages bypass cache, so there's
 	// nothing else to invalidate. Pending comments don't appear in the
@@ -1439,6 +1509,18 @@ comments.patch("/:id", async (c) => {
 		return c.json({ error: t(bodyCheck.key, args) }, 400);
 	}
 
+	// Same checks as POST, with this comment's own attachments claimable. With
+	// no origin the renderer emits no images and the edit does no ledger work:
+	// rows stay attached rather than being detached by a missing binding.
+	const now = Date.now();
+	const images = await checkImages(c.env, author.id, bodyCheck.body, id, now);
+	if (images.error) return c.json({ error: t(images.error, images.args) }, 400);
+	const { body_html, keys } = images;
+	const current = imageOriginFor(c.env)
+		? (await listCommentUploads(c.env.DB, id)).map((u) => u.key)
+		: [];
+	const addsImage = keys.some((k) => !current.includes(k));
+
 	// Re-run the spam pass on the new text. Without this, "post something benign,
 	// get approved, then rewrite it inside the edit window" published arbitrary
 	// content straight past moderation — bustTreeCache below makes it live
@@ -1459,8 +1541,12 @@ comments.patch("/:id", async (c) => {
 	);
 	// An edit can send a comment back to the queue but never pull one out of it:
 	// approving is a moderator's call.
+	// A new image goes back to the queue under the hold; keeping or removing
+	// one changes nothing.
 	const nextStatus: CommentStatus =
-		verdict.status === "pending" || existing.status === "pending"
+		verdict.status === "pending" ||
+		existing.status === "pending" ||
+		(addsImage && flags.hold_image_comments)
 			? "pending"
 			: "approved";
 	if (verdict.reasons.length > 0) {
@@ -1472,8 +1558,7 @@ comments.patch("/:id", async (c) => {
 		});
 	}
 
-	const body_html = renderMarkdown(bodyCheck.body);
-	await updateCommentBody(
+	const update = updateCommentBodyStmt(
 		c.env.DB,
 		id,
 		bodyCheck.body,
@@ -1481,6 +1566,32 @@ comments.patch("/:id", async (c) => {
 		CURRENT_RENDERER_VERSION,
 		nextStatus === existing.status ? undefined : nextStatus,
 	);
+	if (keys.length === 0 && current.length === 0) {
+		// No ledger work: today's single UPDATE.
+		await update.run();
+	} else {
+		// One transaction. The status guard rolls the edit back if a moderator
+		// deleted or spammed the comment since the read above; the attach guard
+		// does the same when another comment claimed one of the keys first.
+		const guard = attachGuardStmt(c.env.DB, id, keys);
+		try {
+			await c.env.DB.batch([
+				editGuardStmt(c.env.DB, id),
+				update,
+				...attachStmts(c.env.DB, author.id, id, keys, now),
+				detachStmt(c.env.DB, id, keys, now),
+				...(guard ? [guard] : []),
+			]);
+		} catch (err) {
+			const after = await getComment(c.env.DB, id);
+			if (!after || (after.status !== "approved" && after.status !== "pending")) {
+				return c.json({ error: t("err.not_found") }, 404);
+			}
+			if (!isGuardError(err)) throw err;
+			log.info("comment.images.conflict", { comment_id: id, images: keys.length });
+			return c.json({ error: t("err.images.conflict") }, 409);
+		}
+	}
 	await bustTreeCache(c.env, c.req.url, existing.post_slug, numbers);
 
 	// An edit that sends a comment back to the queue hides it, and its replies
@@ -1493,6 +1604,13 @@ comments.patch("/:id", async (c) => {
 			post_slug: existing.post_slug,
 			replies: await countDirectReplies(c.env.DB, id),
 		});
+		// An edit only ever moves a comment into the queue, so tell moderators the
+		// same way POST does for a pending comment.
+		if (flags.moderator_email_enabled) {
+			const notify = enqueueModeratorNotification(c.env.DB, id, "pending");
+			if (c.executionCtx) c.executionCtx.waitUntil(notify);
+			else await notify;
+		}
 	}
 
 	// Same fire-and-forget shape as POST, so the moderator sees why the edit was

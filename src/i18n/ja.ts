@@ -58,6 +58,9 @@ export const ja = {
 	"err.staff.forbidden":
 		"スタッフとしてサインインしている場合のみ、コメントにスタッフの印を付けられます。",
 	"err.thread_closed": "この投稿へのコメントは締め切られています。",
+	"err.images.too_many": "1件のコメントに含められる画像は{max}枚までです。",
+	"err.images.not_yours": "このコメントの画像に、自分がアップロードしたものではない、または期限切れのものがあります。もう一度アップロードしてください。",
+	"err.images.conflict": "このコメントの画像が、別のコメントで使用されたところです。もう一度アップロードしてください。",
 	"err.internal": "問題が発生しました。もう一度お試しください。",
 
 	// Server-rendered UI strings
