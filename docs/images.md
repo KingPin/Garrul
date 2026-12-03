@@ -51,7 +51,7 @@ Garrul serves comments with `<img>` tags that point only at your `IMAGE_PUBLIC_U
 Garrul sets `Cache-Control: public, max-age=900` on each object. A deleted image stops being served within 15 minutes of its R2 delete. This holds only if no Cache Rule or Browser Cache TTL override applies to the image domain. If you have one, the image can stay cached for as long as that rule says. Garrul does not purge the cache.
 
 - Deleting a comment (by its author, a moderator or a bulk action) deletes its files from R2. An R2 failure never fails the moderation action. The failure is logged by id and the sweep retries it.
-- Restoring a deleted comment restores its text. It normally does not bring the images back, because the files are gone. It can, if the R2 delete failed and the sweep has not run yet.
+- Restoring a deleted comment restores its text, not its images. Deleting the comment released its files. If the R2 delete failed, the images still show until the next sweep removes them, whether or not the comment was restored.
 - Erasing a user without **redact bodies** keeps their attached images, because the comments stay. Erasing with redact bodies marks the comments deleted, and the files go.
 - An erased user's unattached uploads go within 24 hours either way.
 

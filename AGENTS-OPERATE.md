@@ -317,7 +317,7 @@ Signed-in commenters can attach up to four images (2 MiB each; JPEG, PNG, WebP, 
 
 Turn-on checklist:
 
-1. `npm run migrate -- --remote` (migration `0034_uploads.sql`, the `uploads` ledger).
+1. `npm run migrate -- --remote` (migrations `0034_uploads.sql`, the `uploads` ledger, and `0035_uploads_release_on_delete.sql`, a trigger that detaches a comment's files when it is deleted).
 2. `npx wrangler r2 bucket create garrul-images`.
 3. Attach a custom domain: `npx wrangler r2 bucket domain add garrul-images --domain img.example.com --zone-id <id>`. Not `r2.dev`.
 4. Add the `[[r2_buckets]]` block with `binding = "IMAGES"` to `wrangler.toml`.
@@ -331,7 +331,7 @@ Rules that surprise operators:
 - Upload errors: `413 too_large`, `415 bad_type`, `429 rate_limited` (3 per 10 s and 20 per hour per user), `500 storage_failed`, `404 disabled`.
 - Each object is served with `Cache-Control: public, max-age=900`. A deleted image stops being served within 15 minutes of its R2 delete, only if no Cache Rule or Browser Cache TTL override applies to the image domain. Garrul does not purge.
 - Unattached uploads go after 24 hours (the cron sweep). Deleting a comment deletes its files; an R2 failure never fails the moderation action and the sweep retries it.
-- Restoring a deleted comment restores text only. Its files are normally gone. They survive only if the R2 delete failed and the sweep has not run.
+- Restoring a deleted comment restores text only. Deleting it released the files, and the sweep removes any that an R2 failure left behind, restored or not.
 - Erasing a user without **redact bodies** keeps their attached images. With it, the comments become `deleted` and the files go. Their unattached uploads go within 24 hours either way.
 - Pick the domain once. Changing `IMAGE_PUBLIC_URL` leaves old comments on the old domain (rerender skips current-version rows), and editing such a comment detaches its images (the sweep deletes the files 24 h later).
 - On an install with uploads, `npm run rerender` stops before writing unless `IMAGE_PUBLIC_URL` is exported in the shell, `--image-origin <url>` is passed, or `--no-images` is passed. `npm run upgrade` takes neither flag. It runs the rerender only when the release marks the renderer `eagerRerender` or `--rerender` is passed; that step warns on failure and carries on. Export `IMAGE_PUBLIC_URL` before `npm run upgrade` to avoid the warning (the child process inherits the environment), or fix it afterwards with `npm run rerender -- --remote --image-origin <url>` or `--no-images`.
@@ -1034,6 +1034,8 @@ tracked by the `_migrations` table. Current set:
 - `0031_admin_list_indexes.sql` — indexes for the moderation queue, dashboard windows and admin list pages
 - `0032_page_engagement_totals.sql` — `posts.page_votes_up` / `page_votes_down` plus `page_reaction_totals`, kept on write so bootstrap no longer counts page reactions and votes on every pageview
 - `0033_discord_links.sql` — `discord_links` (Discord user id ↔ Garrul user id; no digest column, the Discord digest goes to a channel)
+- `0034_uploads.sql` — `uploads` ledger (one row per image in R2; `comment_id` NULL until a comment claims it)
+- `0035_uploads_release_on_delete.sql` — trigger: a comment turning `deleted` detaches its `uploads` rows with `created_at = 0`, so the orphan sweep takes them next; backfills rows already on deleted comments
 
 Run with `npm run migrate` (local Miniflare) or
 `npm run migrate -- --remote` (production D1). Idempotent. Never edit a
