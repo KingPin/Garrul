@@ -438,7 +438,8 @@
     "0030_thread_and_retention_indexes.sql",
     "0031_admin_list_indexes.sql",
     "0032_page_engagement_totals.sql",
-    "0033_discord_links.sql"
+    "0033_discord_links.sql",
+    "0034_uploads.sql"
   ],
   "breakingChanges": [
     {
