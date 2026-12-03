@@ -57,7 +57,7 @@ Garrul sets `Cache-Control: public, max-age=900` on each object. A deleted image
 
 ## Pick the domain once
 
-Pick `IMAGE_PUBLIC_URL` before the first upload and do not change it. Changing it leaves existing comments pointing at the old domain. `npm run rerender` skips comments that already carry the current renderer version, so it does not rewrite them. Editing such a comment drops its images, because the old origin no longer matches. If you must move domains, keep the old domain attached to the bucket.
+Pick `IMAGE_PUBLIC_URL` before the first upload and do not change it. Changing it leaves existing comments pointing at the old domain. `npm run rerender` skips comments that already carry the current renderer version, so it does not rewrite them. Editing such a comment detaches its images, because the old origin no longer matches. The sweep then deletes those files 24 hours later. If you must move domains, keep the old domain attached to the bucket.
 
 ## Rerender and upgrade
 
@@ -67,7 +67,7 @@ Pick `IMAGE_PUBLIC_URL` before the first upload and do not change it. Changing i
 - Pass `--image-origin https://img.example.com`.
 - Pass `--no-images` to render without images. This is intended only if you are removing the feature.
 
-`npm run upgrade` accepts neither flag. It runs `npm run rerender -- --remote` itself when the renderer version bumped. If that rerender fails, upgrade prints a warning and carries on. To avoid the warning, export `IMAGE_PUBLIC_URL` before `npm run upgrade`; the rerender step inherits the environment. To fix it afterwards, run `npm run rerender -- --remote --image-origin https://img.example.com` (or with `IMAGE_PUBLIC_URL` exported), or add `--no-images`.
+`npm run upgrade` accepts neither flag. It runs `npm run rerender -- --remote` itself only when the release marks the renderer `eagerRerender` or you pass `--rerender` to upgrade. Otherwise run the rerender yourself. If the upgrade's rerender fails, upgrade prints a warning and carries on. To avoid the warning, export `IMAGE_PUBLIC_URL` before `npm run upgrade`; the rerender step inherits the environment. To fix it afterwards, run `npm run rerender -- --remote --image-origin https://img.example.com` (or with `IMAGE_PUBLIC_URL` exported), or add `--no-images`.
 
 ## Backup
 

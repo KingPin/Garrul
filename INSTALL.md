@@ -172,8 +172,9 @@ needs the `IMAGES` R2 binding, a custom domain on the bucket, the
 setting turned on. The steps are in [`docs/images.md`](docs/images.md).
 Pick the domain once. After you enable uploads, `npm run rerender` stops before it writes unless
 `IMAGE_PUBLIC_URL` is exported in the shell, or you pass
-`--image-origin <url>` or `--no-images`. `npm run upgrade` takes neither flag:
-if its rerender step fails, it warns and carries on. Export `IMAGE_PUBLIC_URL`
+`--image-origin <url>` or `--no-images`. `npm run upgrade` takes neither flag. It runs
+the rerender only when the release marks the renderer `eagerRerender` or you pass
+`--rerender`; if that step fails, it warns and carries on. Export `IMAGE_PUBLIC_URL`
 before `npm run upgrade` to avoid the warning, or run the rerender yourself
 afterwards.
 

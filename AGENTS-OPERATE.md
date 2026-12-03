@@ -333,8 +333,8 @@ Rules that surprise operators:
 - Unattached uploads go after 24 hours (the cron sweep). Deleting a comment deletes its files; an R2 failure never fails the moderation action and the sweep retries it.
 - Restoring a deleted comment restores text only. Its files are normally gone. They survive only if the R2 delete failed and the sweep has not run.
 - Erasing a user without **redact bodies** keeps their attached images. With it, the comments become `deleted` and the files go. Their unattached uploads go within 24 hours either way.
-- Pick the domain once. Changing `IMAGE_PUBLIC_URL` leaves old comments on the old domain (rerender skips current-version rows), and editing such a comment drops its images.
-- On an install with uploads, `npm run rerender` stops before writing unless `IMAGE_PUBLIC_URL` is exported in the shell, `--image-origin <url>` is passed, or `--no-images` is passed. `npm run upgrade` takes neither flag. Its rerender step warns on failure and carries on. Export `IMAGE_PUBLIC_URL` before `npm run upgrade` to avoid the warning (the child process inherits the environment), or fix it afterwards with `npm run rerender -- --remote --image-origin <url>` or `--no-images`.
+- Pick the domain once. Changing `IMAGE_PUBLIC_URL` leaves old comments on the old domain (rerender skips current-version rows), and editing such a comment detaches its images (the sweep deletes the files 24 h later).
+- On an install with uploads, `npm run rerender` stops before writing unless `IMAGE_PUBLIC_URL` is exported in the shell, `--image-origin <url>` is passed, or `--no-images` is passed. `npm run upgrade` takes neither flag. It runs the rerender only when the release marks the renderer `eagerRerender` or `--rerender` is passed; that step warns on failure and carries on. Export `IMAGE_PUBLIC_URL` before `npm run upgrade` to avoid the warning (the child process inherits the environment), or fix it afterwards with `npm run rerender -- --remote --image-origin <url>` or `--no-images`.
 - Strict-CSP host pages need the image domain in `img-src`.
 
 ### Display & pagination: numeric settings (since v1.11.0)
