@@ -170,4 +170,12 @@ export const ar = {
 
 	// ── Attribution ─────────────────────────────────────────────────────────
 	"w.powered_by": "التعليقات بواسطة {link}",
+	// Image uploads
+	"upload.attach": "إرفاق صورة",
+	"upload.uploading": "جارٍ رفع الصورة…",
+	"upload.too_large": "حجم الصورة أكبر من {max} ميغابايت.",
+	"upload.bad_type": "يمكن إرفاق صور JPEG وPNG وWebP وGIF فقط.",
+	"upload.too_many": "يمكن أن يحتوي التعليق على {max} صور على الأكثر.",
+	"upload.rate_limited": "عمليات رفع كثيرة جدًا. حاول لاحقًا.",
+	"upload.failed": "تعذّر رفع الصورة.",
 } satisfies WidgetTable;

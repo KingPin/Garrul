@@ -113,6 +113,7 @@ import {
 } from "./boot";
 import { highlightCode, setCodeHighlight } from "./code-highlight";
 import { createFormTokenCache } from "./form-token";
+import { attachImageControls, imageUploadsOn, setImageUploads } from "./image-upload";
 // Generated from styles.css by scripts/build-styles.ts (gitignored, rebuilt by
 // build:assets). Edit styles.css, never the .gen file.
 import { STYLE_CSS } from "./styles.gen";
@@ -672,6 +673,10 @@ const bindComposerKeys = (
 // the posts themselves: loadOnce waits them out before tearing the tree down.
 const busyKeys = new Set<string>();
 const inflight = new Set<Promise<void>>();
+// Composers with an image upload in flight; postOnce refuses to send meanwhile.
+const uploadBusy = new WeakMap<HTMLTextAreaElement, () => boolean>();
+// Attach and paste are for signed-in readers only; set on every mount.
+let uploadsSignedIn = false;
 // Handed-off forms, locked until the reload replaces them. A reload that fails
 // keeps the tree (and so these forms): loadFailed unlocks them, loadOnce's
 // teardown drops them.
@@ -697,7 +702,8 @@ const postOnce = (
 	cancel?: HTMLButtonElement,
 ): void => {
 	const ta = form.querySelector("textarea");
-	if (busyKeys.has(key) || ta?.readOnly) return;
+	// A pick or paste still uploading: its image has to land before the text goes.
+	if (busyKeys.has(key) || ta?.readOnly || (ta && uploadBusy.get(ta)?.())) return;
 	const locked = [...form.querySelectorAll<HTMLButtonElement>(".gr-toolbar-btn")];
 	if (cancel) locked.push(cancel);
 	const lock = (on: boolean): void => {
@@ -812,6 +818,42 @@ const buildWritePreview = (
 		counter,
 		el("span", "gr-kbd-hint", s("w.kbd_hint")),
 	);
+	if (uploadsSignedIn && imageUploadsOn()) {
+		const status = el("span", "gr-upload-status");
+		status.setAttribute("role", "status");
+		status.hidden = true;
+		const { busy } = attachImageControls(
+			textarea,
+			toolbar,
+			async (blob) => {
+				try {
+					const res = await apiFetch(apiBase, "/api/v1/uploads", {
+						method: "POST",
+						headers: { "content-type": blob.type },
+						body: blob,
+					});
+					const j = res.status === 201 ? ((await res.json().catch(() => null)) as { url?: string } | null) : null;
+					return { status: res.status, url: j?.url };
+				} catch {
+					return { status: 0 };
+				}
+			},
+			(msg) => {
+				status.textContent = msg ?? "";
+				status.hidden = msg === null;
+			},
+			(p) => {
+				const q = p.then(
+					() => {},
+					() => {},
+				);
+				inflight.add(q);
+				void q.then(() => inflight.delete(q));
+			},
+		);
+		uploadBusy.set(textarea, busy);
+		hint.append(status);
+	}
 	textarea.setAttribute("aria-describedby", hintId);
 	const pane = el("div", "gr-preview");
 	pane.hidden = true;
@@ -4554,6 +4596,14 @@ const loadOnce = async (
 			siteKey = cfg.turnstile_site_key ?? null;
 			// First call per page wins; the highlighter loads only when the flag is on.
 			setCodeHighlight(cfg.code_highlight_enabled === true ? (SCRIPT_ORIGIN ?? apiBase) : null);
+			setImageUploads({
+				base: SCRIPT_ORIGIN ?? apiBase,
+				enabled: cfg.image_uploads_enabled === true,
+				origin: typeof cfg.image_origin === "string" && cfg.image_origin ? cfg.image_origin : null,
+				maxImages: cfg.max_images_per_comment ?? 4,
+				maxBytes: cfg.max_image_bytes ?? 2 * 1024 * 1024,
+				t: (key, vars) => s(key, vars),
+			});
 			// Absent on an older server, which is the same as off — that server
 			// won't demand a token from a signed-in post either.
 			turnstileAlways = cfg.turnstile_always === true;
@@ -4704,6 +4754,7 @@ const loadOnce = async (
 		me = meResult;
 		data = dataResult as ListResponse;
 	}
+	uploadsSignedIn = me !== null;
 
 	// The order this page is actually in, which is only the same as `sort` once
 	// the reader has chosen one: until then `sort` is null and the server picked.

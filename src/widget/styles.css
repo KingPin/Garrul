@@ -599,6 +599,8 @@ button:active:not([disabled]) { opacity: 0.75; }
 .gr-body { margin: 0.25rem 0 0; unicode-bidi: plaintext; }
 .gr-body p { margin: 0.3em 0; }
 .gr-body a { color: var(--gr-link); }
+.gr-body img { max-width: 100%; max-height: 480px; height: auto; display: block; }
+.gr-upload-status { margin-inline-start: 0.5rem; }
 /* Fenced code blocks. A UA-default <pre> neither wraps nor scrolls, so one long
    line grew the widget past its column and pushed the *host page* into
    horizontal scroll on narrow viewports. Scroll inside the block instead.
