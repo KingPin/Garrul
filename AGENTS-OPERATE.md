@@ -334,7 +334,7 @@ Rules that surprise operators:
 - Restoring a deleted comment restores text only. Its files are normally gone. They survive only if the R2 delete failed and the sweep has not run.
 - Erasing a user without **redact bodies** keeps their attached images. With it, the comments become `deleted` and the files go. Their unattached uploads go within 24 hours either way.
 - Pick the domain once. Changing `IMAGE_PUBLIC_URL` leaves old comments on the old domain (rerender skips current-version rows), and editing such a comment drops its images.
-- On an install with uploads, `npm run rerender` (and `npm run upgrade`, which runs it) stops before writing unless `IMAGE_PUBLIC_URL` is exported in the shell, `--image-origin <url>` is passed, or `--no-images` is passed.
+- On an install with uploads, `npm run rerender` stops before writing unless `IMAGE_PUBLIC_URL` is exported in the shell, `--image-origin <url>` is passed, or `--no-images` is passed. `npm run upgrade` takes neither flag. Its rerender step warns on failure and carries on. Export `IMAGE_PUBLIC_URL` before `npm run upgrade` to avoid the warning (the child process inherits the environment), or fix it afterwards with `npm run rerender -- --remote --image-origin <url>` or `--no-images`.
 - Strict-CSP host pages need the image domain in `img-src`.
 
 ### Display & pagination: numeric settings (since v1.11.0)
@@ -2408,7 +2408,7 @@ npm run deploy
 # for each migration you just applied that has a file in src/db/post-deploy/:
 npx wrangler d1 execute DB --remote --file src/db/post-deploy/<name>.sql
 npm run rerender -- --remote   # only if the renderer version bumped
-# with image uploads: export IMAGE_PUBLIC_URL first, or pass --image-origin <url> / --no-images
+# with image uploads: export IMAGE_PUBLIC_URL first, or add --image-origin <url> / --no-images to this rerender command
 ```
 
 Back up first — see §11.

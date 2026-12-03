@@ -170,9 +170,12 @@ Signed-in commenters can attach images, stored in an R2 bucket you own. It
 needs the `IMAGES` R2 binding, a custom domain on the bucket, the
 `IMAGE_PUBLIC_URL` var set to that domain, and the **Image uploads**
 setting turned on. The steps are in [`docs/images.md`](docs/images.md).
-Pick the domain once. After you enable uploads, `npm run rerender` and
-`npm run upgrade` need `IMAGE_PUBLIC_URL` exported in the shell,
-`--image-origin <url>`, or `--no-images`.
+Pick the domain once. After you enable uploads, `npm run rerender` stops before it writes unless
+`IMAGE_PUBLIC_URL` is exported in the shell, or you pass
+`--image-origin <url>` or `--no-images`. `npm run upgrade` takes neither flag:
+if its rerender step fails, it warns and carries on. Export `IMAGE_PUBLIC_URL`
+before `npm run upgrade` to avoid the warning, or run the rerender yourself
+afterwards.
 
 ### Bulk or one at a time
 

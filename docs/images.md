@@ -61,11 +61,13 @@ Pick `IMAGE_PUBLIC_URL` before the first upload and do not change it. Changing i
 
 ## Rerender and upgrade
 
-`npm run rerender` and `npm run upgrade` render the images that the ledger attached to each comment. On an install that has uploads, a rerender with no image origin stops before it writes anything. Choose one of these:
+`npm run rerender` renders the images that the ledger attached to each comment. On an install that has uploads, a rerender with no image origin stops before it writes anything. Choose one of these:
 
 - Export `IMAGE_PUBLIC_URL` in the shell that runs the command.
 - Pass `--image-origin https://img.example.com`.
 - Pass `--no-images` to render without images. This is intended only if you are removing the feature.
+
+`npm run upgrade` accepts neither flag. It runs `npm run rerender -- --remote` itself when the renderer version bumped. If that rerender fails, upgrade prints a warning and carries on. To avoid the warning, export `IMAGE_PUBLIC_URL` before `npm run upgrade`; the rerender step inherits the environment. To fix it afterwards, run `npm run rerender -- --remote --image-origin https://img.example.com` (or with `IMAGE_PUBLIC_URL` exported), or add `--no-images`.
 
 ## Backup
 
