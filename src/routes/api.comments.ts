@@ -1567,8 +1567,11 @@ comments.patch("/:id", async (c) => {
 		// the status as it is in the row.
 		holds ? "pending" : undefined,
 	);
-	if (keys.length === 0 && current.length === 0) {
-		// No ledger work: today's single UPDATE.
+	if (!imageOriginFor(c.env)) {
+		// No origin, no ledger work: today's single UPDATE. With an origin even a
+		// text-only edit takes the batch, because `current` may be stale: a
+		// concurrent edit can attach a key after the read, and only detachStmt
+		// in the same transaction releases it.
 		await update.run();
 	} else {
 		// One transaction. The status guard rolls the edit back if a moderator

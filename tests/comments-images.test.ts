@@ -346,13 +346,26 @@ describe("PATCH /comments/:id with images", () => {
 		expect(attached(id)).toEqual([K(2)]);
 	});
 
-	it("takes the single-UPDATE path when there is no ledger work", async () => {
+	it("runs a text-only edit as guard, update and detach in one batch", async () => {
 		const id = seedComment();
 		const calls = hookBatch();
 		const res = await patch(id, "still no pictures");
 		expect(res.status).toBe(200);
-		expect(calls).toEqual([]);
+		expect(calls).toEqual([3]);
 		expect(commentRows()[0]?.body_md).toBe("still no pictures");
+	});
+
+	it("detaches a key a concurrent edit attached after a text-only edit's read", async () => {
+		const id = seedComment();
+		await seedUpload(K(1));
+		// Edit A reads no attachments; edit B attaches K(1) before A's batch runs.
+		const calls = hookBatch(async () => {
+			expect((await patch(id, img(K(1)))).status).toBe(200);
+		});
+		expect((await patch(id, "text only")).status).toBe(200);
+		expect(calls).toHaveLength(2);
+		expect(commentRows()[0]?.body_md).toBe("text only");
+		expect(attached(id)).toEqual([]);
 	});
 
 	it("refuses another user's key and keeps the old body", async () => {
