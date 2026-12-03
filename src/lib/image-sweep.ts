@@ -1,4 +1,4 @@
-import { deleteUploadRows, listSweepable, listUploadsForComments, type UploadRow } from "../db/uploads";
+import { deleteUploadRows, listSweepable, type UploadRow } from "../db/uploads";
 import type { Bindings } from "../index";
 import { log } from "./log";
 import { SWEEP_BATCH } from "./uploads";
@@ -34,21 +34,26 @@ export const releaseUploads = async (
 	return retired;
 };
 
-/** Release every file attached to these comments (single, author and bulk delete). */
-export const releaseCommentImages = async (env: Env, commentIds: string[]): Promise<number> => {
-	if (!env.IMAGES || commentIds.length === 0) return 0;
+/**
+ * Release the files of comments just deleted (single, author and bulk delete),
+ * without waiting for the cron. The status write already detached their rows
+ * with created_at = 0 (0035's trigger), so they lead the orphan listing; any
+ * past one R2 batch go on the next sweep.
+ */
+export const releaseDeletedImages = async (env: Env): Promise<number> => {
+	if (!env.IMAGES) return 0;
 	try {
-		return await releaseUploads(env, await listUploadsForComments(env.DB, commentIds));
+		return await releaseUploads(env, await listSweepable(env.DB, Date.now(), R2_DELETE_BATCH));
 	} catch (err) {
-		log.warn("images.release_failed", { count: commentIds.length, error: err instanceof Error ? err.message : String(err) });
+		log.warn("images.release_failed", { error: err instanceof Error ? err.message : String(err) });
 		return 0;
 	}
 };
 
 /**
- * Cron pass: orphans past the TTL and files of deleted comments. No claim step:
- * rows past 24 h are outside the 23 h attach window, and deleted comments take
- * no attach.
+ * Cron pass: orphans past the TTL, which includes the files of deleted
+ * comments. No claim step: rows past 24 h are outside the 23 h attach window,
+ * and a released row's created_at = 0 is too.
  */
 export const runImageSweep = async (env: Env, now = Date.now()): Promise<number> => {
 	if (!env.IMAGES) return 0;

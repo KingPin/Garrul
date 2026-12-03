@@ -2,7 +2,8 @@
 import { Hono } from "hono";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { findOwnedAttachable, insertUpload } from "../src/db/uploads";
-import { releaseCommentImages, runImageSweep } from "../src/lib/image-sweep";
+import { eraseUserData } from "../src/db/queries";
+import { releaseDeletedImages, runImageSweep } from "../src/lib/image-sweep";
 import { moderateComment, moderateThread } from "../src/lib/moderation";
 import { ORPHAN_TTL_MS } from "../src/lib/uploads";
 import { comments } from "../src/routes/api.comments";
@@ -48,7 +49,11 @@ const setup = () => {
 	};
 	const rows = () =>
 		(h.sqlite.prepare("SELECT id FROM uploads ORDER BY id").all() as { id: string }[]).map((r) => r.id);
-	return { r2, h, addComment, addUpload, rows };
+	// Delete the way every app path does, with an UPDATE, so the trigger fires.
+	const del = (id: string) => h.sqlite.prepare("UPDATE comments SET status = 'deleted' WHERE id = ?").run(id);
+	const attachedTo = (id: string) =>
+		(h.sqlite.prepare("SELECT COUNT(*) AS n FROM uploads WHERE comment_id = ?").get(id) as { n: number }).n;
+	return { r2, h, addComment, addUpload, rows, del, attachedTo };
 };
 
 type S = ReturnType<typeof setup>;
@@ -152,7 +157,7 @@ describe("bulk delete", () => {
 		expect(res.status).toBe(200);
 		await vi.waitFor(() => expect(s.rows()).toEqual(["id3"]));
 		expect([...s.r2.objects.keys()]).toEqual([K(3)]);
-		const listings = prep.mock.calls.filter(([sql]) => /FROM uploads WHERE comment_id IN/.test(String(sql)));
+		const listings = prep.mock.calls.filter(([sql]) => /FROM uploads\s+WHERE comment_id IS NULL/.test(String(sql)));
 		expect(listings).toHaveLength(1);
 	});
 
@@ -165,31 +170,68 @@ describe("bulk delete", () => {
 	});
 });
 
-describe("releaseCommentImages / runImageSweep", () => {
-	it("chunks id lists over 90", async () => {
+describe("uploads_release_on_delete trigger", () => {
+	it("detaches a deleted comment's rows with a zero clock, so they can't be re-claimed", async () => {
 		const s = setup();
-		const ids = Array.from({ length: 120 }, (_, i) => `c${i}`);
-		for (const id of ids) s.addComment(id);
-		await s.addUpload(1, "c0");
-		await s.addUpload(2, "c119");
-		expect(await releaseCommentImages(s.h.env, ids)).toBe(2);
+		s.addComment("c1");
+		await s.addUpload(1, "c1");
+		s.del("c1");
+		expect(s.h.sqlite.prepare("SELECT comment_id, created_at FROM uploads").get()).toEqual({
+			comment_id: null,
+			created_at: 0,
+		});
+		expect(await findOwnedAttachable(s.h.env.DB, "u1", [K(1)], null, NOW)).toEqual([]);
+	});
+
+	it("leaves rows attached when a comment turns spam, pending or approved", async () => {
+		const s = setup();
+		s.addComment("c1");
+		await s.addUpload(1, "c1");
+		for (const st of ["spam", "pending", "approved"])
+			s.h.sqlite.prepare("UPDATE comments SET status = ? WHERE id = 'c1'").run(st);
+		expect(s.attachedTo("c1")).toBe(1);
+	});
+
+	it("erase with redacted bodies detaches every file of the user", async () => {
+		const s = setup();
+		s.addComment("c1");
+		s.addComment("c2", "deleted");
+		await s.addUpload(1, "c1");
+		await eraseUserData(s.h.env.DB, { id: "u1", email: null, placeholderName: "x", redactBodies: true, now: NOW });
+		expect(s.attachedTo("c1")).toBe(0);
+		expect(await runImageSweep(s.h.env, NOW)).toBe(1);
+		expect(s.r2.objects.size).toBe(0);
+	});
+});
+
+describe("releaseDeletedImages / runImageSweep", () => {
+	it("releases more than one sweep batch at once (bulk delete)", async () => {
+		const s = setup();
+		for (let i = 0; i < 130; i++) {
+			s.addComment(`c${i}`);
+			await s.addUpload(i, `c${i}`);
+		}
+		for (let i = 0; i < 130; i++) s.del(`c${i}`);
+		expect(await releaseDeletedImages(s.h.env)).toBe(130);
 		expect(s.rows()).toEqual([]);
 	});
 
 	it("is a no-op without IMAGES", async () => {
 		const s = setup();
-		s.addComment("c1", "deleted");
+		s.addComment("c1");
 		await s.addUpload(1, "c1");
+		s.del("c1");
 		const env = { DB: s.h.env.DB } as Parameters<typeof runImageSweep>[0];
 		expect(await runImageSweep(env, NOW)).toBe(0);
-		expect(await releaseCommentImages(env, ["c1"])).toBe(0);
+		expect(await releaseDeletedImages(env)).toBe(0);
 		expect(s.rows()).toEqual(["id1"]);
 	});
 
 	it("returns 0 and keeps rows when the R2 delete fails", async () => {
 		const s = setup();
-		s.addComment("c1", "deleted");
+		s.addComment("c1");
 		await s.addUpload(1, "c1");
+		s.del("c1");
 		s.r2.failDeletes(true);
 		expect(await runImageSweep(s.h.env, NOW)).toBe(0);
 		expect(s.rows()).toEqual(["id1"]);
@@ -197,8 +239,9 @@ describe("releaseCommentImages / runImageSweep", () => {
 
 	it("sweeps in batches of 100", async () => {
 		const s = setup();
-		s.addComment("c1", "deleted");
+		s.addComment("c1");
 		for (let i = 0; i < 130; i++) await s.addUpload(i, "c1");
+		s.del("c1");
 		expect(await runImageSweep(s.h.env, NOW)).toBe(100);
 		expect(await runImageSweep(s.h.env, NOW)).toBe(30);
 		expect(s.r2.objects.size).toBe(0);
@@ -221,8 +264,9 @@ describe("releaseCommentImages / runImageSweep", () => {
 
 	it("erase: sweep at now+24h+1ms removes redacted-comment files and unattached uploads", async () => {
 		const s = setup();
-		s.addComment("c1", "deleted"); // what redactBodies leaves behind
+		s.addComment("c1");
 		await s.addUpload(1, "c1");
+		s.del("c1"); // what redactBodies leaves behind
 		await s.addUpload(2, null);
 		expect(await runImageSweep(s.h.env, NOW + ORPHAN_TTL_MS + 1)).toBe(2);
 		expect(s.rows()).toEqual([]);

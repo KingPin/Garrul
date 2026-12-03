@@ -212,7 +212,7 @@ import {
 import { runSeedDemo } from "../db/seed-demo";
 import { renderConfirmEmailHtml } from "../lib/digest";
 import { sendEmail } from "../lib/email";
-import { releaseCommentImages } from "../lib/image-sweep";
+import { releaseDeletedImages } from "../lib/image-sweep";
 import { log } from "../lib/log";
 import { postModeratorReply } from "../lib/opbot/reply";
 import { fillSubject, subjectTitle } from "../lib/post-title";
@@ -1985,7 +1985,7 @@ admin.post("/api/comments/bulk", async (c) => {
 	}
 	if (rows.length) await bustSiteFeeds(c.env, c.req.url);
 	if (newStatus === "deleted" && touched.length) {
-		const release = releaseCommentImages(c.env, touched);
+		const release = releaseDeletedImages(c.env);
 		if (c.executionCtx) c.executionCtx.waitUntil(release);
 		else await release;
 	}

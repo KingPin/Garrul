@@ -148,40 +148,25 @@ export const listUploadsForComments = async (
 };
 
 /**
- * Rows on a deleted comment, then unattached rows past the orphan TTL, at most
- * `limit` in all. Deleted first so a backlog of orphans can't starve it.
- *
- * Two queries, each on an index, instead of one LEFT JOIN with an OR: that
- * scanned the whole ledger every cron tick even with nothing to sweep. The
- * deleted branch walks comments_status_created_idx (CROSS JOIN pins the
- * order), so its cost grows with the number of deleted comments, not uploads.
- * It has no age cutoff on purpose: it is the only cleanup for the erase path
- * and the only retry after a failed R2 delete, however long ago that was.
+ * Unattached rows past the orphan TTL, oldest first. That includes every file
+ * of a deleted comment: 0035's trigger detaches those rows with created_at = 0,
+ * so they come first. One range on idx_uploads_comment_created, so the cost is
+ * bounded by `limit` however large the ledger grows.
  */
 export const listSweepable = async (
 	db: D1Database,
 	now: number,
 	limit: number,
 ): Promise<Pick<UploadRow, "id" | "key">[]> => {
-	const { results: deleted } = await db
-		.prepare(
-			`SELECT u.id, u.key FROM comments c
-			  CROSS JOIN uploads u ON u.comment_id = c.id
-			  WHERE c.status = 'deleted' LIMIT ?`,
-		)
-		.bind(limit)
-		.all<Pick<UploadRow, "id" | "key">>();
-	const out = deleted ?? [];
-	if (out.length >= limit) return out;
-	const { results: orphans } = await db
+	const { results } = await db
 		.prepare(
 			`SELECT id, key FROM uploads
 			  WHERE comment_id IS NULL AND created_at < ?
 			  ORDER BY created_at LIMIT ?`,
 		)
-		.bind(now - ORPHAN_TTL_MS, limit - out.length)
+		.bind(now - ORPHAN_TTL_MS, limit)
 		.all<Pick<UploadRow, "id" | "key">>();
-	return [...out, ...(orphans ?? [])];
+	return results ?? [];
 };
 
 export const deleteUploadRows = async (db: D1Database, ids: string[]): Promise<void> => {

@@ -489,9 +489,12 @@ describe("PATCH /comments/:id with images", () => {
 		async (status) => {
 			const id = seedComment([K(1)]);
 			await seedUpload(K(2));
-			const before = ledger();
+			// Snapshot after the moderator's write: a delete detaches the comment's
+			// rows itself (0035's trigger), and the failed edit must change nothing more.
+			let before = ledger();
 			hookBatch(async () => {
 				sqlite.prepare("UPDATE comments SET status = ? WHERE id = ?").run(status, id);
+				before = ledger();
 			});
 			const res = await patch(id, img(K(2)));
 			expect(res.status).toBe(404);

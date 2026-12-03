@@ -3,8 +3,8 @@
 -- One row per image stored in R2. The row exists before any comment does:
 -- comment_id stays NULL until a comment claims the key, and the sweep removes
 -- unclaimed rows (and their objects) after ORPHAN_TTL_MS. comment_id carries no
--- foreign key: comments are only ever soft-deleted, and the sweep finds the rows
--- of deleted comments by status.
+-- foreign key: comments are only ever soft-deleted, and 0035's trigger detaches
+-- a comment's rows when it becomes deleted.
 -- created_at is epoch milliseconds; an unattached row is attachable only
 -- while it is younger than ATTACH_WINDOW_MS (see src/lib/uploads.ts).
 CREATE TABLE IF NOT EXISTS uploads (

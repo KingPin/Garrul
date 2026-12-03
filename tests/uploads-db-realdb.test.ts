@@ -166,7 +166,7 @@ describe("detachStmt", () => {
 });
 
 describe("listSweepable", () => {
-	it("takes orphans past the TTL and deleted comments' rows only", async () => {
+	it("takes orphans past the TTL, including deleted comments' rows, only", async () => {
 		await upload(1, "A", NOW - ORPHAN_TTL_MS - 1); // orphan, old
 		await upload(2, "A", NOW - ATTACH_WINDOW_MS); // orphan, young
 		await upload(3, "A"); // approved
@@ -174,13 +174,14 @@ describe("listSweepable", () => {
 		await upload(5, "A"); // deleted
 		addComment("C3");
 		addComment("C4", "spam");
-		addComment("C5", "deleted");
+		addComment("C5");
 		for (const [n, c] of [[3, "C3"], [4, "C4"], [5, "C5"]] as const) {
 			sqlite.prepare("UPDATE uploads SET comment_id = ? WHERE key = ?").run(c, K(n));
 		}
+		sqlite.prepare("UPDATE comments SET status = 'deleted' WHERE id = 'C5'").run();
 		const keys = (await listSweepable(db, NOW, 100)).map((r) => r.key).sort();
 		expect(keys).toEqual([K(1), K(5)]);
-		// Deleted rows come first, so the limit can't let orphans starve them.
+		// A deleted comment's rows sort first (created_at = 0), ahead of older orphans.
 		expect((await listSweepable(db, NOW, 1)).map((r) => r.key)).toEqual([K(5)]);
 	});
 
@@ -195,7 +196,7 @@ describe("listSweepable", () => {
 			},
 		} as D1Database;
 		await listSweepable(spy, NOW, 100);
-		expect(sent).toHaveLength(2);
+		expect(sent).toHaveLength(1);
 		const plans = sent.map((sql) =>
 			(sqlite.prepare(`EXPLAIN QUERY PLAN ${sql}`).all() as { detail: string }[]).map((r) => r.detail).join("\n"),
 		);
@@ -203,7 +204,7 @@ describe("listSweepable", () => {
 			expect(p).not.toMatch(/SCAN (u|uploads)\b/);
 			expect(p).not.toMatch(/TEMP B-TREE/);
 		}
-		expect(plans[0]).toMatch(/SEARCH c USING (COVERING )?INDEX comments_status_created_idx/);
+		expect(plans[0]).toMatch(/SEARCH uploads USING INDEX idx_uploads_comment_created/);
 	});
 });
 
