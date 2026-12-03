@@ -6,7 +6,7 @@ Anonymous readers cannot upload. Uploading needs a signed-in account.
 
 ## Turn it on
 
-1. Run the migrations. Migration `0034_uploads.sql` creates the `uploads` ledger table.
+1. Run the migrations. Migration `0034_uploads.sql` creates the `uploads` ledger table, and `0035_uploads_release_on_delete.sql` adds the trigger that frees a deleted comment's files.
    ```sh
    npm run migrate -- --remote
    ```
