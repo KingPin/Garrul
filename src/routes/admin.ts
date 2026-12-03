@@ -185,6 +185,7 @@ import {
 	renderMarkdown,
 	validateBody,
 } from "../lib/markdown";
+import { imageOriginFor } from "../lib/uploads";
 import {
 	ImportTooLargeError,
 	MAX_IMPORT_BYTES,
@@ -527,6 +528,7 @@ admin.get("/queue", async (c) => {
 				reportCounts,
 				user.name,
 				{ comment: commentNoteCounts, user: userNoteCounts },
+				imageOriginFor(c.env),
 			),
 			user,
 			updateInfo,
@@ -557,6 +559,7 @@ admin.get("/comments/:id", async (c) => {
 				user.name,
 				notes,
 				user.id,
+				imageOriginFor(c.env),
 			),
 			user,
 			updateInfo,
@@ -633,7 +636,7 @@ admin.get("/users/:id", async (c) => {
 		renderPage(
 			c,
 			detail.user.name,
-			renderUserDetail(detail, user, notes),
+			renderUserDetail(detail, user, notes, imageOriginFor(c.env)),
 			user,
 			updateInfo,
 		),
@@ -2099,6 +2102,8 @@ admin.post("/api/preview", async (c) => {
 			400,
 		);
 	}
+	// No image origin: this previews a moderator reply, and postModeratorReply
+	// renders those without images.
 	return c.json({ html: renderMarkdown(valid.body) });
 });
 

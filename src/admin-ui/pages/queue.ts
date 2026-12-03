@@ -285,6 +285,8 @@ export const renderQueue = (
 	/** Signed-in moderator's display name, shown as the reply composer's identity. */
 	modName = "",
 	noteCounts: QueueNoteCounts = { comment: {}, user: {} },
+	/** imageOriginFor(env): bucket images in bodies stay visible. */
+	imageOrigin?: string,
 ): string => {
 	const statusTabs = ["all", "approved", "pending", "spam", "deleted"]
 		.map((s) => {
@@ -379,7 +381,7 @@ export const renderQueue = (
   <td class="score-cell" title="up / down">${scoreCell(c)}</td>
   <td class="meta-cell">${metaCell(c)}</td>
   <td class="row-body">
-    <div class="md">${resanitizeBodyHtml(c.body_html)}</div>
+    <div class="md">${resanitizeBodyHtml(c.body_html, imageOrigin)}</div>
     ${auditStrip(latestAudit.get(c.id))}
   </td>
   <td class="actions">${actionButtons(c)}</td>

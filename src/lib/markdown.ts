@@ -5,14 +5,18 @@
  *
  * Exactly these tags can appear in the output, and nothing else:
  *
- *     p  br  em  strong  del  code  pre  a  blockquote  ul  ol  li
+ *     p  br  em  strong  del  code  pre  a  blockquote  ul  ol  li  img
  *
- * Attributes are narrower still. Only two tags carry any:
+ * Attributes are narrower still. Only three tags carry any:
  *
- *     <a href rel target [title]>   href gated to https:/http:/mailto:
- *     <code class="language-…">     language clamped to CODE_LANG_RE
+ *     <a href rel target [title]>      href gated to https:/http:/mailto:
+ *     <code class="language-…">        language clamped to CODE_LANG_RE
+ *     <img src alt loading decoding>   only with an image origin; src is
+ *                                      always `<origin>/<key>` (IMAGE_KEY_RE)
  *
- * Raw HTML is dropped. Images are dropped. Tables are dropped. Headings are
+ * Raw HTML is dropped. Images are dropped unless the caller passes an image
+ * origin and the URL is a valid key on exactly that origin; those render in
+ * one fixed shape (IMG_TAG_RE). Tables are dropped. Headings are
  * demoted to `<p><strong>`. `<hr>` becomes `<br>`. Task-list checkboxes are
  * rendered as literal `[ ]` / `[x]` text rather than the `<input>` element
  * marked emits by default — a disabled form control in user-generated content
@@ -34,7 +38,9 @@
  * here does not reach existing comments on its own.
  */
 import { Marked } from "marked";
+import { imageKeyFromUrl } from "./uploads";
 
+// 4: bucket-origin images render as <img>; output unchanged without an origin.
 // 3: inline text is always HTML-escaped. marked's default `text()` trusts the
 //    tokenizer's `escaped` flag, which it sets for everything after an inline
 //    `<code>`/`<pre>`/`<kbd>`/`<script>` opener; the raw markup in that span
@@ -43,7 +49,7 @@ import { Marked } from "marked";
 // 2: task-list checkboxes stopped emitting `<input type="checkbox">` and the
 //    `class="language-…"` on fenced code is clamped to CODE_LANG_RE.
 // 1: initial.
-export const CURRENT_RENDERER_VERSION = 3;
+export const CURRENT_RENDERER_VERSION = 4;
 
 const URL_ALLOWLIST = /^(https?:|mailto:)/i;
 /**
@@ -84,6 +90,36 @@ const escapeText = (s: string): string =>
 		.replace(/"/g, "&quot;")
 		.replace(/'/g, "&#39;");
 
+export type ImageRenderOptions = {
+	/** imageOriginFor(env). Without it no image renders, exactly as in v3. */
+	imageOrigin?: string | undefined;
+	/** When set, only these keys render; any other bucket key renders as without an origin. */
+	allowKeys?: ReadonlySet<string> | undefined;
+};
+
+// The one <img> shape the renderer emits. Every later pass (closeAllowlist,
+// sanitizeForEmail, imagesToLinks, countImages) matches this and nothing looser.
+// alt is escaped, so it never holds a quote or an angle bracket.
+const IMG_TAG_SRC = '<img src="([^"<>\\s]*)" alt="([^"<>]*)" loading="lazy" decoding="async">';
+const IMG_TAG_RE = new RegExp(IMG_TAG_SRC, "g");
+const IMG_TAG_AT = new RegExp(IMG_TAG_SRC, "y");
+const IMG_TAG_EXACT = new RegExp(`^${IMG_TAG_SRC}$`);
+
+// True only for `<origin>/<valid key>`, spelled exactly as the renderer spells it.
+const isBucketSrc = (src: string, origin: string | undefined): boolean => {
+	if (!origin) return false;
+	const key = imageKeyFromUrl(src, origin);
+	return key !== null && src === `${origin}/${key}`;
+};
+
+// Per-call image state for the renderer's image() hook. renderMarkdownWithImages
+// sets it and resets it in try/finally around marked.parse({ async: false }),
+// which is synchronous: no await runs between set and reset, so no other request
+// in this isolate can see it. That is why this is safe where a module-global
+// locale is not: the locale lived across awaits, this lives inside one sync call.
+let imageRender: { origin: string; allowKeys: ReadonlySet<string> | undefined; keys: Set<string> } | null =
+	null;
+
 const makeMarked = (): Marked => {
 	const m = new Marked({
 		gfm: true,
@@ -110,8 +146,21 @@ const makeMarked = (): Marked => {
 			html() {
 				return "";
 			},
-			image() {
-				return "";
+			// Dropped unless the URL is a valid key on the configured image origin
+			// (and in allowKeys, when given). The key is recorded here, at the
+			// render decision, so the caller's ownership check covers exactly the
+			// images in the output: a table never calls this, and an image nested
+			// in another image's alt goes through the text renderer, not here.
+			image({ href, text, tokens }) {
+				const ctx = imageRender;
+				if (!ctx) return "";
+				const key = imageKeyFromUrl(href, ctx.origin);
+				if (!key || (ctx.allowKeys && !ctx.allowKeys.has(key))) return "";
+				// biome-ignore lint/suspicious/noExplicitAny: same as `heading` below — marked binds the parser to `this` but does not type it.
+				const parser = (this as any).parser;
+				const alt: string = tokens ? parser.parseInline(tokens, parser.textRenderer) : text;
+				ctx.keys.add(key);
+				return `<img src="${ctx.origin}/${key}" alt="${escapeText(alt)}" loading="lazy" decoding="async">`;
 			},
 			// GFM task lists. marked's default emits
 			// `<input checked="" disabled="" type="checkbox">`, which is a form
@@ -225,8 +274,10 @@ const ALLOWED_OPEN_RE = /^<\/?([a-z]+)[\s/>]/;
  * Attributes are deliberately not inspected here: the renderer never emits
  * a tag with author-controlled attribute *names*, and a full attribute
  * sanitizer is a second parser to keep correct. Tests pin the allowlist.
+ * `<img>` is the exception: it passes only in the exact IMG_TAG_RE shape with
+ * a bucket src for `imageOrigin`, so without an origin it is always escaped.
  */
-const closeAllowlist = (html: string): string => {
+const closeAllowlist = (html: string, imageOrigin?: string): string => {
 	let out = "";
 	let i = 0;
 	while (i < html.length) {
@@ -237,7 +288,11 @@ const closeAllowlist = (html: string): string => {
 		}
 		out += html.slice(i, lt);
 		const m = ALLOWED_OPEN_RE.exec(html.slice(lt, lt + 16));
+		IMG_TAG_AT.lastIndex = lt;
+		const img = imageOrigin ? IMG_TAG_AT.exec(html) : null;
 		if (m && WEB_ALLOWED_TAGS.has(m[1] as string)) {
+			out += "<";
+		} else if (img && isBucketSrc(img[1] as string, imageOrigin)) {
 			out += "<";
 		} else {
 			out += "&lt;";
@@ -247,11 +302,33 @@ const closeAllowlist = (html: string): string => {
 	return out;
 };
 
-export const renderMarkdown = (src: string): string => {
+/**
+ * Render and report the image keys the output contains (deduped, in order).
+ * `keys` is collected inside the renderer's image(), so it is exactly the set
+ * of keys in `html`'s <img> tags; ownership checks must use it, never a
+ * separate scan of the markdown.
+ */
+export const renderMarkdownWithImages = (
+	src: string,
+	opts: ImageRenderOptions = {},
+): { html: string; keys: string[] } => {
 	const trimmed = (src ?? "").slice(0, MAX_BODY_CHARS);
-	const html = marked.parse(trimmed, { async: false });
-	return typeof html === "string" ? closeAllowlist(html).trim() : "";
+	const keys = new Set<string>();
+	imageRender = opts.imageOrigin ? { origin: opts.imageOrigin, allowKeys: opts.allowKeys, keys } : null;
+	let html: string | Promise<string>;
+	try {
+		html = marked.parse(trimmed, { async: false });
+	} finally {
+		imageRender = null;
+	}
+	return {
+		html: typeof html === "string" ? closeAllowlist(html, opts.imageOrigin).trim() : "",
+		keys: [...keys],
+	};
 };
+
+export const renderMarkdown = (src: string, opts?: ImageRenderOptions): string =>
+	renderMarkdownWithImages(src, opts).html;
 
 /**
  * Defense-in-depth pass over already-rendered body_html before it lands
@@ -269,12 +346,20 @@ const EMAIL_ALLOWED_TAGS = new Set([
 	"ul", "ol", "li", "a",
 ]);
 
-export const sanitizeForEmail = (html: string): string => {
+// Also the admin UI's re-sanitizer (`resanitizeBodyHtml`): with `imageOrigin`
+// it keeps an <img> only in the exact rendered shape with a bucket src for that
+// origin; without one it drops every <img>. Email paths pass no origin and run
+// imagesToLinks first, so readers get a link instead.
+export const sanitizeForEmail = (html: string, imageOrigin?: string): string => {
 	if (!html) return "";
 	return html.replace(
 		/<\/?([a-zA-Z][a-zA-Z0-9]*)\b([^>]*)>/g,
 		(full: string, rawTag: string, rawAttrs: string) => {
 			const tag = rawTag.toLowerCase();
+			if (tag === "img") {
+				const m = IMG_TAG_EXACT.exec(full);
+				return m && isBucketSrc(m[1] as string, imageOrigin) ? full : "";
+			}
 			if (!EMAIL_ALLOWED_TAGS.has(tag)) return "";
 			const isClose = full.startsWith("</");
 			if (isClose) return `</${tag}>`;
@@ -287,6 +372,21 @@ export const sanitizeForEmail = (html: string): string => {
 		},
 	);
 };
+
+/**
+ * Email form of rendered images: each exact-shape <img> becomes a link to the
+ * image, labelled with its alt text (already escaped) or "image" when empty.
+ * Run before sanitizeForEmail, which re-checks the href.
+ */
+export const imagesToLinks = (html: string): string =>
+	html.replace(
+		IMG_TAG_RE,
+		(_full: string, src: string, alt: string) =>
+			`<a href="${src}" rel="nofollow ugc noopener" target="_blank">${alt || "image"}</a>`,
+	);
+
+/** Number of rendered images in stored body_html. */
+export const countImages = (html: string): number => html.match(IMG_TAG_RE)?.length ?? 0;
 
 export const validateBody = (
 	src: string,

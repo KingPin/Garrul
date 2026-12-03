@@ -16,6 +16,7 @@ import type { Bindings } from "../index";
 import { renderMarkdown, validateBody } from "../lib/markdown";
 import { requireIpHash } from "../lib/ip-hash";
 import { checkRateLimit } from "../lib/ratelimit";
+import { imageOriginFor } from "../lib/uploads";
 import { FALLBACK_LOCALE, tFor } from "../i18n";
 import type { LocaleVars } from "../lib/locale";
 
@@ -60,7 +61,7 @@ preview.post("/", async (c) => {
 	});
 	if (!rl.ok) return c.json({ error: t("err.ratelimit") }, 429);
 
-	const html = renderMarkdown(valid.body);
+	const html = renderMarkdown(valid.body, { imageOrigin: imageOriginFor(c.env) });
 	return c.json({ html });
 });
 

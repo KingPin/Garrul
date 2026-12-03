@@ -17,6 +17,7 @@ import {
 	type QueueFilters,
 } from "../src/admin-ui/pages/queue";
 import { renderCommentDetail } from "../src/admin-ui/pages/comment-detail";
+import { renderUserDetail } from "../src/admin-ui/pages/user-detail";
 import { escapeHtml } from "../src/admin-ui/escape";
 import { renderAudit, type AuditFilters } from "../src/admin-ui/pages/audit";
 import {
@@ -1510,5 +1511,58 @@ describe("renderOperator — the import card", () => {
 		expect(html).toContain("siteFlag: true");
 		expect(html).toContain("siteFlag: false");
 		expect(html).toContain("x-import-site");
+	});
+});
+
+describe("admin pages show bucket images", () => {
+	const O = "https://img.example.com";
+	const K = "i/AAAAAAAAAAAAAAAAAAAAAA.webp";
+	const tag = (origin: string) =>
+		`<img src="${origin}/${K}" alt="a cat" loading="lazy" decoding="async">`;
+	const own = makeComment({ body_html: `<p>${tag(O)}</p>` });
+	const foreign = makeComment({ body_html: `<p>${tag("https://evil.example")}</p>` });
+	const detailOf = (comment: AdminComment) => ({
+		comment,
+		parent: null,
+		replies: [],
+		ip_siblings: [],
+		user_recent: [],
+		verdicts: [],
+		reports: [],
+		audit: [],
+	});
+	const viewer: User = {
+		id: "01HUSR000000000000000000A",
+		provider: "github",
+		provider_id: "u1",
+		name: "Admin",
+		email: null,
+		avatar_url: null,
+		is_admin: true,
+		is_banned: false,
+		role: "admin",
+		created_at: 1_700_000_000_000,
+		erased_at: null,
+	};
+	const userPage = (comment: AdminComment, origin?: string) =>
+		renderUserDetail(
+			{ user: viewer, comments: [comment], next_cursor: null, reactions_received: 0, audit: [] },
+			viewer,
+			[],
+			origin,
+		);
+
+	it("keeps an exact-shape bucket <img> on the queue, comment-detail and user-detail pages", () => {
+		const queue = (c: AdminComment, o?: string) =>
+			renderQueue([c], emptyQueueFilters, null, new Map(), [], null, {}, "", undefined, o);
+		expect(queue(own, O)).toContain(tag(O));
+		expect(renderCommentDetail(detailOf(own), false, "", [], "", O)).toContain(tag(O));
+		expect(userPage(own, O)).toContain(tag(O));
+		// No origin configured: no <img> at all.
+		expect(queue(own)).not.toContain("<img");
+		// Stored exact-shape <img> on a foreign host never renders.
+		expect(queue(foreign, O)).not.toContain("<img");
+		expect(renderCommentDetail(detailOf(foreign), false, "", [], "", O)).not.toContain("<img");
+		expect(userPage(foreign, O)).not.toContain("<img");
 	});
 });
