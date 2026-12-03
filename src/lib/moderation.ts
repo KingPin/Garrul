@@ -28,6 +28,7 @@ import {
 } from "../db/queries";
 import { t } from "../i18n";
 import type { Bindings } from "../index";
+import { releaseCommentImages } from "./image-sweep";
 import { revokeUserSessions } from "./session";
 import { bustSiteFeeds, bustTreeCache } from "./tree-cache";
 import { fireWebhook, type WebhookEvent } from "./webhook";
@@ -80,6 +81,11 @@ export const moderateComment = async (args: {
 		meta: { prev_status: existing.status, new_status: newStatus },
 	});
 	await bustTreeCache(env, args.reqUrl, existing.post_slug);
+	if (newStatus === "deleted") {
+		const release = releaseCommentImages(env, [commentId]);
+		if (args.executionCtx) args.executionCtx.waitUntil(release);
+		else await release;
+	}
 	const event = WEBHOOK_FOR[newStatus];
 	if (event) {
 		fireWebhook(env, args.executionCtx, {

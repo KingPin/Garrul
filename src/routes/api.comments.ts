@@ -93,6 +93,7 @@ import {
 	matchCache,
 	tryWaitUntil,
 } from "../lib/response-cache";
+import { releaseCommentImages } from "../lib/image-sweep";
 import { log } from "../lib/log";
 import {
 	countLinks,
@@ -1677,6 +1678,9 @@ comments.delete("/:id", async (c) => {
 
 	await softDeleteComment(c.env.DB, id);
 	await bustTreeCache(c.env, c.req.url, existing.post_slug);
+	const release = releaseCommentImages(c.env, [id]);
+	if (c.executionCtx) c.executionCtx.waitUntil(release);
+	else await release;
 	writeEvent(c.env.ANALYTICS, "comment.deleted", { post_slug: existing.post_slug });
 	fireWebhook(c.env, c.executionCtx, {
 		event: "comment.deleted",

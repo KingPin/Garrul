@@ -28,6 +28,7 @@ import { runTelegramDigest } from "./lib/telegram-digest";
 import { runWebhookRetries } from "./lib/webhook";
 import { runIpRetention } from "./db/ip-retention";
 import { runAuditRetention } from "./db/audit-retention";
+import { runImageSweep } from "./lib/image-sweep";
 import { log, requestLogger } from "./lib/log";
 import { corsAndCsrf, isSelfOriginFormPath } from "./lib/cors";
 import { jsonBodyLimit } from "./lib/body-limit";
@@ -457,6 +458,12 @@ export default {
 		ctx.waitUntil(
 			runIpRetention(env).catch((err) => {
 				log.error("scheduled.ip_retention", { error: String(err) });
+			}),
+		);
+		// Files of deleted comments and orphaned uploads; no-op without IMAGES.
+		ctx.waitUntil(
+			runImageSweep(env).catch((err) => {
+				log.error("scheduled.image_sweep", { error: String(err) });
 			}),
 		);
 		// Same deal for the audit log, and for the same reason it's separate:
