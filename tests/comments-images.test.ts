@@ -423,6 +423,30 @@ describe("PATCH /comments/:id with images", () => {
 			expect(count("moderator_notifications")).toBe(1);
 		});
 
+		it("keeps an edit that adds an image held when a moderator approves the old text mid-edit", async () => {
+			const id = seedComment([], "pending");
+			await seedUpload(K(1));
+			await setFlag("hold_image_comments", true);
+			hookBatch(async () => {
+				sqlite.prepare("UPDATE comments SET status = 'approved' WHERE id = ?").run(id);
+			});
+			const res = await patch(id, img(K(1)));
+			expect(res.status).toBe(200);
+			expect(commentRows()[0]?.status).toBe("pending");
+			expect(attached(id)).toEqual([K(1)]);
+		});
+
+		it("lets a text-only edit keep an approval that lands mid-edit", async () => {
+			const id = seedComment([K(1)], "pending");
+			await setFlag("hold_image_comments", true);
+			hookBatch(async () => {
+				sqlite.prepare("UPDATE comments SET status = 'approved' WHERE id = ?").run(id);
+			});
+			const res = await patch(id, `${img(K(1))}\n\nnew words`);
+			expect(res.status).toBe(200);
+			expect(commentRows()[0]?.status).toBe("approved");
+		});
+
 		it("keeps an admin's comment approved when an edit adds an image", async () => {
 			const id = seedComment([], "approved", ADMIN);
 			await seedUpload(K(1), ADMIN);

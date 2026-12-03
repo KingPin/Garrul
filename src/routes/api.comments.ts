@@ -1544,12 +1544,8 @@ comments.patch("/:id", async (c) => {
 	// approving is a moderator's call.
 	// A new image goes back to the queue under the hold; keeping or removing
 	// one changes nothing. Admins are exempt, as in evaluateSpam.
-	const nextStatus: CommentStatus =
-		verdict.status === "pending" ||
-		existing.status === "pending" ||
-		(addsImage && flags.hold_image_comments && !author.is_admin)
-			? "pending"
-			: "approved";
+	const holds = verdict.status === "pending" || (addsImage && flags.hold_image_comments && !author.is_admin);
+	const nextStatus: CommentStatus = holds || existing.status === "pending" ? "pending" : "approved";
 	if (verdict.reasons.length > 0) {
 		log.info("spam.flagged", {
 			reasons: verdict.reasons,
@@ -1565,7 +1561,11 @@ comments.patch("/:id", async (c) => {
 		bodyCheck.body,
 		body_html,
 		CURRENT_RENDERER_VERSION,
-		nextStatus === existing.status ? undefined : nextStatus,
+		// Written whenever this edit holds, even if the read saw `pending`: a
+		// moderator may have approved the old text since, and that approval
+		// must not carry over to new content. An edit that doesn't hold leaves
+		// the status as it is in the row.
+		holds ? "pending" : undefined,
 	);
 	if (keys.length === 0 && current.length === 0) {
 		// No ledger work: today's single UPDATE.
