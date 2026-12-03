@@ -16,6 +16,5 @@ CREATE TABLE IF NOT EXISTS uploads (
 	created_at   INTEGER NOT NULL
 );
 
-CREATE INDEX IF NOT EXISTS idx_uploads_comment ON uploads(comment_id);
 CREATE INDEX IF NOT EXISTS idx_uploads_user ON uploads(user_id);
 CREATE INDEX IF NOT EXISTS idx_uploads_comment_created ON uploads(comment_id, created_at);
