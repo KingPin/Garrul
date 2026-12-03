@@ -12,6 +12,7 @@
 import { nameKey } from "../lib/display-name";
 import { ulid } from "../lib/ulid";
 import { hostExpr } from "./host-expr";
+import type { UploadRow } from "./uploads";
 
 /**
  * Max ids per `IN (...)` list. D1 caps bound parameters at 100; 90 leaves room
@@ -2228,6 +2229,8 @@ export type UserDataExport = {
 	subscriptions: Subscription[];
 	telegram_links: TelegramLink[];
 	discord_links: DiscordLink[];
+	/** Image uploads the subject stored, attached or not. */
+	uploads: UploadRow[];
 	votes: { comment_id: string; value: number; created_at: number }[];
 	reactions: { comment_id: string; kind: string; created_at: number }[];
 	page_votes: { post_slug: string; value: number; created_at: number }[];
@@ -2258,7 +2261,8 @@ export type UserDataExport = {
 // 2: added `moderator_notes` (v2.22.0). Additive — a v1 consumer reads a v2
 // envelope unchanged — but the version is here so a consumer can tell the
 // shapes apart, and a new key it has never seen is a shape it has never seen.
-export const EXPORT_VERSION = 2;
+// 3: added `uploads` (image-upload ledger rows). Additive, same reasoning as 2.
+export const EXPORT_VERSION = 3;
 
 export const exportUserData = async (
 	db: D1Database,
@@ -2309,6 +2313,10 @@ export const exportUserData = async (
 		),
 		discord_links: await rows<DiscordLink>(
 			`SELECT * FROM discord_links WHERE user_id = ?`,
+			userId,
+		),
+		uploads: await rows<UploadRow>(
+			`SELECT * FROM uploads WHERE user_id = ? ORDER BY created_at`,
 			userId,
 		),
 		votes: await rows(

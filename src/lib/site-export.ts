@@ -79,6 +79,11 @@ const JSON_TABLES: ReadonlyArray<readonly [string, string]> = [
 		  WHERE rowid > ? AND confirmed_at IS NOT NULL
 		  ORDER BY rowid LIMIT ?`,
 	],
+	[
+		"uploads",
+		`SELECT rowid AS _rk, id, key, user_id, comment_id, content_type, bytes, created_at
+		   FROM uploads WHERE rowid > ? ORDER BY rowid LIMIT ?`,
+	],
 ];
 
 /**
