@@ -116,7 +116,7 @@ export const attachImageControls = (
 	btn.title = c.t("upload.attach");
 	btn.setAttribute("aria-label", btn.title);
 	btn.addEventListener("click", () => {
-		if (!busy && !ta.readOnly) input.click();
+		if (!busy && !ta.readOnly && !ta.disabled) input.click();
 	});
 	toolbar.append(btn, input);
 
@@ -141,7 +141,9 @@ export const attachImageControls = (
 	};
 
 	const start = (file: File): void => {
-		if (busy || ta.readOnly) return;
+		// disabled: the editor is still loading the comment's source, which
+		// would overwrite the inserted image markdown when it lands.
+		if (busy || ta.readOnly || ta.disabled) return;
 		if (c.origin && countImages(ta.value, c.origin) >= c.maxImages) {
 			say("upload.too_many");
 			return;
