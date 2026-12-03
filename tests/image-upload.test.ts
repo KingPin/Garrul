@@ -1,7 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { countImages, insertAt, insertPos, statusMessage } from "../src/widget/image-upload";
+import { countImages, insertAt, insertPos, pastedImage, statusMessage } from "../src/widget/image-upload";
 
 describe("image-upload helpers", () => {
+	it("pastedImage intercepts a bare image but not one that comes with text", () => {
+		const img = new File(["x"], "a.png", { type: "image/png" });
+		const doc = new File(["x"], "a.pdf", { type: "application/pdf" });
+		expect(pastedImage([img], "")).toBe(img);
+		expect(pastedImage([img], "cell text")).toBeUndefined();
+		expect(pastedImage([doc], "")).toBeUndefined();
+	});
 	it("insertAt inserts and never replaces", () => {
 		expect(insertAt("abcd", 2, "XY")).toBe("abXYcd");
 		expect(insertAt("abcd", 99, "X")).toBe("abcdX");

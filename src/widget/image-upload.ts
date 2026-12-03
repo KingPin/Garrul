@@ -22,6 +22,7 @@ type Prep = NonNullable<Window["__garrulImagePrep"]>;
 
 const ACCEPT = "image/jpeg,image/png,image/webp,image/gif";
 const MAX_EDGE = 1600;
+const LOAD_TIMEOUT_MS = 20000;
 
 let cfg: Cfg | null = null;
 let loading: Promise<Prep | null> | null = null;
@@ -49,6 +50,13 @@ export const insertPos = (
 	ta: { value: string; selectionStart: number },
 ): number => (ta.value === captured.value ? captured.pos : ta.selectionStart);
 
+/**
+ * The pasted image to upload, or undefined to let the paste proceed. Office
+ * apps put text and a rendered image on the clipboard together; the text wins.
+ */
+export const pastedImage = (files: Iterable<File>, text: string): File | undefined =>
+	text ? undefined : [...files].find((x) => x.type.startsWith("image/"));
+
 /** Images already in the text: references into the operator's image origin. */
 export const countImages = (value: string, origin: string): number =>
 	value.split(`${origin}/i/`).length - 1;
@@ -69,8 +77,15 @@ const load = (): Promise<Prep | null> => {
 		const s = document.createElement("script");
 		s.async = true;
 		s.src = `${cfg?.base}/embed-upload.js?h=${__GARRUL_UP_HASH__}`;
-		s.onload = () => resolve(window.__garrulImagePrep ?? null);
-		s.onerror = () => resolve(null);
+		const timer = setTimeout(() => resolve(null), LOAD_TIMEOUT_MS);
+		s.onload = () => {
+			clearTimeout(timer);
+			resolve(window.__garrulImagePrep ?? null);
+		};
+		s.onerror = () => {
+			clearTimeout(timer);
+			resolve(null);
+		};
 		document.head.appendChild(s);
 	});
 	return loading;
@@ -146,7 +161,7 @@ export const attachImageControls = (
 		if (f) start(f);
 	});
 	ta.addEventListener("paste", (e) => {
-		const f = [...(e.clipboardData?.files ?? [])].find((x) => x.type.startsWith("image/"));
+		const f = pastedImage(e.clipboardData?.files ?? [], e.clipboardData?.getData("text/plain") ?? "");
 		if (!f) return;
 		e.preventDefault();
 		start(f);

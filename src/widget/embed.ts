@@ -826,16 +826,21 @@ const buildWritePreview = (
 			textarea,
 			toolbar,
 			async (blob) => {
+				const ctl = new AbortController();
+				const timer = setTimeout(() => ctl.abort(), 60000);
 				try {
 					const res = await apiFetch(apiBase, "/api/v1/uploads", {
 						method: "POST",
 						headers: { "content-type": blob.type },
 						body: blob,
+						signal: ctl.signal,
 					});
 					const j = res.status === 201 ? ((await res.json().catch(() => null)) as { url?: string } | null) : null;
 					return { status: res.status, url: j?.url };
 				} catch {
 					return { status: 0 };
+				} finally {
+					clearTimeout(timer);
 				}
 			},
 			(msg) => {
