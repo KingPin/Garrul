@@ -470,3 +470,21 @@ describe("listPendingModeratorNotifications", () => {
 		expect(sent[0]!.html).toContain("Anonymous");
 	});
 });
+
+describe("runModeratorDigest — images", () => {
+	it("sends images as links, never as <img>", async () => {
+		const id = addComment("c1", "pending");
+		sqlite
+			.prepare("UPDATE comments SET body_html = ? WHERE id = ?")
+			.run(`<p><img src="https://img.example.com/i/AAAAAAAAAAAAAAAAAAAAAA.webp" alt="a" loading="lazy" decoding="async"> <img src="https://img.example.com/i/BBBBBBBBBBBBBBBBBBBBBB.png" alt="" loading="lazy" decoding="async"></p>`, id);
+		await enqueueModeratorNotification(env.DB, id, "pending");
+		await runModeratorDigest(env, AFTER_DEBOUNCE);
+
+		expect(sent).toHaveLength(1);
+		expect(sent[0]!.html).not.toContain("<img");
+		expect(sent[0]!.html).toContain(
+			'<a href="https://img.example.com/i/AAAAAAAAAAAAAAAAAAAAAA.webp" rel="nofollow ugc noopener" target="_blank">a</a>',
+		);
+		expect(sent[0]!.html).toContain(">image</a>");
+	});
+});

@@ -396,3 +396,19 @@ describe("renderDiscordBody", () => {
 		expect(() => JSON.parse(out)).not.toThrow();
 	});
 });
+
+describe("image count in alerts", () => {
+	const withImages = { ...baseRows, comments: { ...baseRows.comments, body_html: `<p><img src="https://img.example.com/i/AAAAAAAAAAAAAAAAAAAAAA.webp" alt="a" loading="lazy" decoding="async"> <img src="https://img.example.com/i/BBBBBBBBBBBBBBBBBBBBBB.png" alt="" loading="lazy" decoding="async"></p>` } };
+
+	it("Slack and Discord say how many images the comment has", async () => {
+		expect(JSON.parse(await renderSlackBody(makeDb(withImages), payload())).text).toContain("(2 images)");
+		const embed = JSON.parse(await renderDiscordBody(makeDb(withImages), payload())).embeds[0];
+		expect(JSON.stringify(embed.fields)).toContain("(2 images)");
+		expect(embed.description).not.toContain("images)");
+	});
+
+	it("says nothing about images when there are none", async () => {
+		expect(await renderSlackBody(makeDb(baseRows), payload())).not.toContain("image");
+		expect(await renderDiscordBody(makeDb(baseRows), payload())).not.toContain("image");
+	});
+});

@@ -1273,3 +1273,23 @@ describe("POST /telegram/webhook — reply with saved replies", () => {
 		expect(lastText()).toBe("You can't unban a moderator or admin.");
 	});
 });
+
+describe("renderTelegramBody — images", () => {
+	const html = `<p><img src="https://img.example.com/i/AAAAAAAAAAAAAAAAAAAAAA.webp" alt="a" loading="lazy" decoding="async"> <img src="https://img.example.com/i/BBBBBBBBBBBBBBBBBBBBBB.png" alt="" loading="lazy" decoding="async"></p>`;
+
+	it("names the image count next to the links", async () => {
+		const rows = { ...stubRows, comments: { ...stubRows.comments, body_html: html } };
+		const body = JSON.parse(await renderTelegramBody(makeStubDb(rows), payload()));
+		expect(body.text).toMatch(/<\/blockquote>[\s\S]*\(2 images\)$/);
+	});
+
+	it("keeps the count when the snippet fills the message", async () => {
+		const rows = {
+			...stubRows,
+			comments: { ...stubRows.comments, body_md: "&".repeat(2000), body_html: html },
+		};
+		const body = JSON.parse(await renderTelegramBody(makeStubDb(rows), payload()));
+		expect(body.text.length).toBeLessThanOrEqual(4096);
+		expect(body.text.endsWith("</blockquote>\n(2 images)")).toBe(true);
+	});
+});
