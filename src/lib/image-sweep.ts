@@ -27,8 +27,8 @@ export const releaseUploads = async (
 				part.map((r) => r.id),
 			);
 			retired += part.length;
-		} catch {
-			log.warn("images.release_failed", { count: part.length });
+		} catch (err) {
+			log.warn("images.release_failed", { count: part.length, error: err instanceof Error ? err.message : String(err) });
 		}
 	}
 	return retired;
@@ -39,8 +39,8 @@ export const releaseCommentImages = async (env: Env, commentIds: string[]): Prom
 	if (!env.IMAGES || commentIds.length === 0) return 0;
 	try {
 		return await releaseUploads(env, await listUploadsForComments(env.DB, commentIds));
-	} catch {
-		log.warn("images.release_failed", { count: commentIds.length });
+	} catch (err) {
+		log.warn("images.release_failed", { count: commentIds.length, error: err instanceof Error ? err.message : String(err) });
 		return 0;
 	}
 };
