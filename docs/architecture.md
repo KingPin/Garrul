@@ -25,7 +25,7 @@ the code wins.
 | Turnstile | On comment post, to verify the reader's challenge token. | [`ANTISPAM.md`](ANTISPAM.md) |
 | OAuth providers | On sign-in: GitHub, Google, Facebook, X, Discord — whichever you configure. | [`../INSTALL.md`](../INSTALL.md) |
 | Akismet, Workers AI | Only when configured, to classify a new comment. | [`ANTISPAM.md`](ANTISPAM.md) |
-| Resend | From the cron pass, for reply and moderator email. | [`notifications.md`](notifications.md) |
+| Resend or Brevo | From the cron pass, for reply and moderator email. | [`notifications.md`](notifications.md) |
 | Webhook endpoints, Telegram | On new comments, with retries from the cron pass. The Telegram bot also sends updates *to* the Worker on `/telegram`. | [`webhooks.md`](webhooks.md), [`telegram.md`](telegram.md) |
 
 Which of these receive personal data, and when:

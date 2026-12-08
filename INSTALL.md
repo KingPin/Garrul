@@ -33,7 +33,7 @@ migration. Every step below works on both paths; only
     optional): GitHub, Google, Facebook, X, Discord
   - Cloudflare Turnstile site + secret keys (required for anonymous
     commenting)
-  - Resend API key (optional, for reply notifications by email)
+  - Resend or Brevo API key (optional, for reply notifications by email)
 
 ## 1. Authenticate `wrangler`
 
@@ -221,6 +221,7 @@ Have these handy either way:
 | `GOOGLE_CLIENT_ID`    | From step 2 (Google)                               |
 | `GOOGLE_CLIENT_SECRET`| From step 2 (Google)                               |
 | `RESEND_API_KEY`      | <https://resend.com/api-keys> (only for email notifications) |
+| `BREVO_API_KEY`       | app.brevo.com → SMTP & API → API keys (instead of Resend) |
 | `WEBHOOK_URL`         | Optional — fire-and-forget POST on comment events  |
 
 Those are the common ones; `secrets.example.env` has the full set,
@@ -248,7 +249,7 @@ ADMIN_EMAILS    = "you@example.com"                # comma-separated
 PUBLIC_BASE_URL     = "https://comments.example.com"
 OAUTH_CALLBACK_BASE = "https://comments.example.com"
 EMAIL_PROVIDER = "resend"                          # remove if you don't want email
-EMAIL_FROM     = "Garrul <comments@example.com>"   # ships empty (email off); must be a verified Resend sender
+EMAIL_FROM     = "Garrul <comments@example.com>"   # ships empty (email off); must be a sender verified in your provider
 ```
 
 `wrangler.example.toml` also carries an `[assets]` block:
@@ -368,7 +369,7 @@ exercises Turnstile + rate-limit + sanitizer).
 to a thread. It fires automatically on deploy. The cron is what
 *debounces* the sends — a burst of replies coalesces into one email per
 subscriber instead of N — not what schedules them; the send is caused by
-the comment. If `EMAIL_PROVIDER`/`RESEND_API_KEY` are unset, the job
+the comment. If `EMAIL_PROVIDER` or its API key is unset, the job
 no-ops cleanly. Remove the `[triggers]` block if you don't want the cron
 registered at all.
 
@@ -400,8 +401,9 @@ goes — is section 5 of `AGENTS-OPERATE.md`, generated from
 | `FACEBOOK_CLIENT_ID` / `_SECRET` | for Facebook sign-in | From your Facebook app (developers.facebook.com). |
 | `TWITTER_CLIENT_ID` / `_SECRET` | for X sign-in        | X OAuth 2.0 credentials; provider slug is `twitter`. X returns no email. |
 | `DISCORD_CLIENT_ID` / `_SECRET` | for Discord sign-in  | From discord.com/developers → OAuth2. |
-| `EMAIL_PROVIDER`               | for reply notifications | Set to `resend`. |
-| `RESEND_API_KEY`               | for reply notifications | Sender domain must be verified in Resend. |
+| `EMAIL_PROVIDER`               | for reply notifications | `resend` or `brevo`. |
+| `RESEND_API_KEY`               | with `resend`        | Sender domain must be verified in Resend. |
+| `BREVO_API_KEY`                | with `brevo`         | Sender domain verified in Brevo; turn off Brevo's Authorised IPs. |
 | `EMAIL_FROM`                   | for reply notifications | e.g. `Garrul <comments@example.com>`. |
 | `WEBHOOK_URL`                  | optional             | Fire-and-forget POST on comment events. |
 | `EDIT_WINDOW_MINUTES`          | optional             | Default 15; `0` disables editing. Overridable at runtime from Admin → Settings. |

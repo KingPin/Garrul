@@ -165,7 +165,8 @@ site's data in your browser settings, to remove it.
 - **Cloudflare** hosts the comment system and provides DDoS
   protection. Their privacy policy applies to logs and edge-cache
   data.
-- **Resend** (if notifications are enabled) handles email delivery.
+- **Resend** or **Brevo**, whichever this site uses (if notifications are
+  enabled), handles email delivery.
   Their privacy policy applies to email contents.
 
 <!-- Everything below is OFF in a default deployment. Delete the entries you

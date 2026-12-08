@@ -22,7 +22,7 @@ how long. Garrul is software you execute — it is not a party to the processing
 and has no access to your data.
 
 Your **processors** are the services that touch the data on your behalf:
-Cloudflare always, plus Resend, Akismet, Workers AI, Telegram and any webhook
+Cloudflare always, plus Resend or Brevo, Akismet, Workers AI, Telegram and any webhook
 endpoint you configure. Each needs a legal basis for the transfer and, in most
 cases, an Art. 28 data-processing agreement you enter into directly.
 [`subprocessors.md`](subprocessors.md) lists who receives what, when.

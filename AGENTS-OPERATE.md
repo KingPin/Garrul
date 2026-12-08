@@ -21,7 +21,7 @@ a deployed instance. This file is the operator side and is **repo-only**.
 
 Self-host when the user wants **first-party data ownership** (comments
 in their own D1, not a vendor); is fine with **Cloudflare's free tier**
-plus an optional Resend account for digests; runs a **static blog /
+plus an optional Resend or Brevo account for digests; runs a **static blog /
 docs / marketing site** and is comfortable on the command line; and
 wants a **tracker-free** embed (no analytics pixels, one HttpOnly
 session cookie).
@@ -58,7 +58,7 @@ Before running a single command, the user needs:
 - `wrangler` (installed via `npm install` as a dev dep; no global needed).
 - **Optional credentials**: GitHub OAuth app (GitHub sign-in), Google
   OAuth app (Google sign-in), Cloudflare Turnstile site + secret keys
-  (required for anonymous commenting), Resend API key (for digests).
+  (required for anonymous commenting), Resend or Brevo API key (for digests).
 
 ## 4. First-time deploy
 
@@ -768,11 +768,10 @@ server log, and the page clears it before anything else runs.
 
 ## 9. Email
 
-Garrul ships a Resend adapter as the default (`src/lib/email.ts`). The
-adapter interface is a single `sendEmail(env, input)` call; alternative
-providers (MailChannels, Postmark) can be wired by swapping the
-implementation. `EMAIL_PROVIDER` selects; only `resend` is implemented
-in v1.
+Garrul ships two adapters in `src/lib/email.ts`: Resend and Brevo. Callers
+use a single `sendEmail(env, input)` call; `EMAIL_PROVIDER` (`resend` or
+`brevo`) selects, and `emailConfigured(env)` is the one gate (provider
+plus its key).
 
 For the operator-facing overview — which channel notifies whom, and what
 a reader actually experiences — see `docs/notifications.md`. This section
@@ -780,14 +779,17 @@ is the mechanism and the limits.
 
 To enable outbound email:
 
-1. Set `EMAIL_PROVIDER = "resend"` in `wrangler.toml`.
-2. Set `EMAIL_FROM` to a sender on a Resend-verified domain.
-3. `wrangler secret put RESEND_API_KEY`.
+1. Set `EMAIL_PROVIDER = "resend"` or `"brevo"` in `wrangler.toml`.
+2. Set `EMAIL_FROM` to a sender on a domain verified in that provider.
+3. `wrangler secret put RESEND_API_KEY` or `wrangler secret put BREVO_API_KEY`.
+   On Brevo, turn off *Authorised IPs* (Workers egress IPs vary) and
+   turn on *Anonymous email tracking* (Brevo tracks opens and clicks by
+   default).
 4. The cron in `wrangler.example.toml` (`*/15 * * * *`) auto-registers
    on deploy. Comments newer than ~5 minutes are debounced so reply
    bursts coalesce into a single email per subscriber.
 
-If `EMAIL_PROVIDER` or `RESEND_API_KEY` is unset, `sendEmail` returns
+If `EMAIL_PROVIDER` or its API key is unset, `sendEmail` returns
 `false`, the caller logs a warning, and the request continues.
 Operators who don't want Garrul sending mail at all can leave both unset
 and remove the `[triggers]` block to avoid registering the cron.
@@ -881,8 +883,8 @@ Operator notes:
   rather than refusing every subscription. Run `npm run migrate` after
   upgrading, or you lose the ceiling silently (the `warn` line
   `email budget scope missing` is your signal).
-- It counts *sends*, not attempts. If Resend rejects the call or
-  `RESEND_API_KEY` is missing, the slot is refunded — so an install with
+- It counts *sends*, not attempts. If the provider rejects the call or
+  its API key is missing, the slot is refunded — so an install with
   `EMAIL_FROM` set but the secret unset keeps accepting subscribers
   instead of spending the ceiling on mail that never left.
 - **Digests are not counted here** — they go to already-confirmed
@@ -2539,17 +2541,20 @@ substitutes the wrong host into embed snippets. Set `CANONICAL_URL`
 in `wrangler.toml` (section 5).
 
 **Email digests never arrive.** Check, in order: `EMAIL_PROVIDER` is
-`resend`; `RESEND_API_KEY` is set; `EMAIL_FROM` uses a Resend-verified
-domain; `wrangler.toml` has the `[triggers]` block; `wrangler tail`
-shows `email.send_failed` with the HTTP status and Resend's error *code*
-(`validation_error`, `rate_limit_exceeded`, …).
+`resend` or `brevo`; the matching `RESEND_API_KEY` / `BREVO_API_KEY` is
+set; `EMAIL_FROM` uses a domain verified in that provider; `wrangler.toml`
+has the `[triggers]` block; `wrangler tail` shows `email.send_failed`
+with the HTTP status and Resend's error *code* (`validation_error`,
+`rate_limit_exceeded`, …).
 
 That line carries the code and nothing else on purpose. Resend's error
 bodies interpolate the offending field into a free-text `message`, so a
 422 for a bad address quotes the address — and the digest path's
 recipients are your subscribers. Log lines are not a safe place for
 that. If the code alone isn't enough to diagnose a delivery problem, the
-Resend dashboard has the full message against the specific send.
+Resend dashboard has the full message against the specific send. Brevo
+lines carry `provider: "brevo"` and Brevo's `code`; `unauthorized` there
+means a bad key **or** Authorised IPs still on.
 
 **Moderator email never arrives.** Everything above applies first — it
 uses the same provider and the same cron. Then check the switch: it is

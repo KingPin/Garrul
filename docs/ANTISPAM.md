@@ -315,7 +315,7 @@ The first two print `200`; the third prints `429` from Cloudflare (Free plan thr
 
 ## The confirmation-email ceiling
 
-Subscribe is the one unauthenticated endpoint where a loosened *rate* also spends **your money and your sending reputation**: every accepted request sends one confirmation email through Resend. The controls above don't bound that. `PENDING_PER_EMAIL_CAP` is atomic but keyed on the address, so `a@x.com` / `b@x.com` / `c@x.com` each get their own budget; the limiter is IP-keyed and, on the default backend, races. So Garrul counts outbound confirmation mail directly, against a hard ceiling:
+Subscribe is the one unauthenticated endpoint where a loosened *rate* also spends **your money and your sending reputation**: every accepted request sends one confirmation email through your email provider. The controls above don't bound that. `PENDING_PER_EMAIL_CAP` is atomic but keyed on the address, so `a@x.com` / `b@x.com` / `c@x.com` each get their own budget; the limiter is IP-keyed and, on the default backend, races. So Garrul counts outbound confirmation mail directly, against a hard ceiling:
 
 | Budget | Cap | Window |
 | --- | --- | --- |
@@ -328,7 +328,7 @@ Both must grant for mail to go out. The short window kills the concurrency burst
 
 A reader who hits the ceiling gets a `429` with `"reason": "send_budget_exhausted"`, and nothing is written to `subscriptions` — no pending row is created that nobody can confirm. Exhaustion is logged at `warn` with the scope and cap, so `wrangler tail` tells you when it trips.
 
-It counts *sends*, not attempts: if Resend rejects the call or the API key is missing, the slot is handed straight back. An install with `EMAIL_FROM` set but `RESEND_API_KEY` unset therefore keeps accepting subscribers instead of burning its daily ceiling on mail that never left.
+It counts *sends*, not attempts: if the provider rejects the call or the API key is missing, the slot is handed straight back. An install with `EMAIL_FROM` set but the provider key unset therefore keeps accepting subscribers instead of burning its daily ceiling on mail that never left.
 
 **What it does not stop.**
 
@@ -342,7 +342,7 @@ It counts *sends*, not attempts: if Resend rejects the call or the API key is mi
 **Tuning.** Both caps are operator-settable, from **/admin/settings → Moderation → Confirmation-email ceiling**, or as the `CONFIRM_SEND_BURST_MAX` / `CONFIRM_SEND_DAILY_MAX` vars (defaults 20/minute and 200/day). The admin dial takes effect on the next request; no redeploy either way.
 
 - **Raising them.** The burst cap is deliberately tight *because* it is global, so a post that gets busy can plausibly turn away a genuine subscriber for a minute. The signal is a `confirmation email budget exhausted` line in `wrangler tail`, tagged with the scope that denied — check for it before assuming a reader's report of "too many requests" is something else.
-- **Lowering them.** Resend's free tier is 100 emails/day, so the 200 default sits *above* it on purpose: the intent is that your provider's own limit, not this one, is what a normal instance notices, and that this only engages on abuse. If you'd rather Garrul stop before your provider starts rejecting, set the daily cap below 100 minus your expected digest volume.
+- **Lowering them.** Resend's free tier is 100 emails/day, so the 200 default sits *above* it on purpose (Brevo's free tier is 300/day, so there the 200 cap engages first): the intent is that your provider's own limit, not this one, is what a normal instance notices, and that this only engages on abuse. If you'd rather Garrul stop before your provider starts rejecting, set the daily cap below 100 minus your expected digest volume.
 - **There is no "off".** Both clamp to a floor of 1, unlike the other numeric dials where `0` disables a check. A ceiling of 0 would refuse every new subscription while looking like it had been switched off, so that value isn't reachable — set the cap high if you want the ceiling out of the way.
 
 The two **windows** (60s and 24h) stay code constants. What needs retuning in practice is how many sends you get, not the period they're counted over — and the `scope` strings that name them are a primary key seeded by migration `0018`, so splitting or renaming a window is a migration rather than a setting.

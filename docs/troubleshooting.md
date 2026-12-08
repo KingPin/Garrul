@@ -408,14 +408,21 @@ now.
 
 Check, in order:
 
-1. `EMAIL_PROVIDER=resend` is set in `wrangler.toml`.
-2. `RESEND_API_KEY` is set as a secret (`wrangler secret list`).
+1. `EMAIL_PROVIDER` is `resend` or `brevo` in `wrangler.toml`.
+2. The matching key, `RESEND_API_KEY` or `BREVO_API_KEY`, is set as a
+   secret (`wrangler secret list`).
 3. `EMAIL_FROM` is set, and the from-address domain is verified in
-   the Resend dashboard.
+   the provider's dashboard.
 4. `PUBLIC_BASE_URL` is set — the email needs it for permalinks and for
    the confirm/unsubscribe links.
 5. The cron trigger is configured: `[triggers] crons = ["*/15 * * * *"]`
    in `wrangler.toml`. View runs in the dashboard under your worker.
+
+On Brevo, `wrangler tail` showing `email.send_failed` with
+`provider: "brevo"` and `code: "unauthorized"` means a bad
+`BREVO_API_KEY` **or** Brevo's Authorised IPs setting still on. Brevo
+returns the same code for both. Turn Authorised IPs off (*Security →
+Authorised IPs*): Workers send from changing addresses.
 
 ### Notification emails arrive but links go to the wrong URL
 

@@ -12,8 +12,8 @@ the alerts somewhere other than an inbox.
 
 | Channel | Reaches | Fires when | To turn on |
 | --- | --- | --- | --- |
-| **Reply notifications** (email) | readers who opted in on your site | a new comment is approved on a thread they subscribed to | a Resend API key, a verified sender address, and the cron that already ships in `wrangler.example.toml` |
-| **Moderator email** | you, at `ADMIN_EMAILS` (or a shared alias) | a comment lands in the moderation queue, or a reader reports one | the same Resend setup, plus one switch in *Settings → Moderation* |
+| **Reply notifications** (email) | readers who opted in on your site | a new comment is approved on a thread they subscribed to | a Resend or Brevo API key, a verified sender address, and the cron that already ships in `wrangler.example.toml` |
+| **Moderator email** | you, at `ADMIN_EMAILS` (or a shared alias) | a comment lands in the moderation queue, or a reader reports one | the same email setup, plus one switch in *Settings → Moderation* |
 | **Webhook out** | any HTTPS endpoint you control — including Slack, Discord and Telegram adapters | every comment event: `comment.posted`, `.edited`, `.deleted`, `.approved`, `.spam`, `.reported` | a URL and a shared secret in the admin UI — see [`webhooks.md`](webhooks.md) |
 | **Telegram operator bot** | you, on your phone, with approve/spam/delete buttons inline | a comment needs moderation; plus `/queue`, `/stats` on demand | a bot token and a webhook secret — see [`telegram.md`](telegram.md) |
 
@@ -105,17 +105,29 @@ D1 `notifications` queue and returns; the cron flushes them:
 
 ### Turning it on
 
-Three things, then deploy:
+Three things, then deploy. Pick one provider: Resend (100 emails/day free) or
+Brevo (300 emails/day free).
 
-1. `EMAIL_PROVIDER = "resend"` in `wrangler.toml`.
-2. `EMAIL_FROM` set to a sender on a Resend-verified domain.
-3. `wrangler secret put RESEND_API_KEY`.
+1. `EMAIL_PROVIDER = "resend"` or `"brevo"` in `wrangler.toml`.
+2. `EMAIL_FROM` set to a sender on a domain verified in that provider.
+3. `wrangler secret put RESEND_API_KEY` or `wrangler secret put BREVO_API_KEY`.
+
+On **Brevo**, two account settings matter:
+
+- **Turn off Authorised IPs** (*Security → Authorised IPs*). Workers send from
+  changing addresses, so an allowlist rejects every send with `401
+  unauthorized`.
+- **Turn on Anonymous email tracking** (*Settings → Automations →
+  Transactional emails → Tracking*). Brevo adds an open-tracking pixel and
+  click tracking to every message, and standard plans can't turn that off.
+  Anonymous mode still counts opens and clicks, but stops tying them to the
+  recipient. Resend doesn't track by default.
 
 `PUBLIC_BASE_URL` must also be correct — it builds the confirm, unsubscribe and
 permalink URLs in the mail.
 
 **If you skip this, nothing breaks.** With `EMAIL_PROVIDER` or
-`RESEND_API_KEY` unset, `sendEmail` returns `false`, the caller logs a warning,
+the provider's API key unset, `sendEmail` returns `false`, the caller logs a warning,
 and the request continues. Readers still comment; they just can't subscribe
 usefully. Remove the `[triggers]` block too if you'd rather not register the
 cron at all.
@@ -137,8 +149,8 @@ you see in `wrangler tail` when a cap trips:
 [`../AGENTS-OPERATE.md`](../AGENTS-OPERATE.md) §9, threat model in
 [`ANTISPAM.md`](ANTISPAM.md).
 
-Resend's free tier is 100 emails/day, which most instances will hit before any
-Garrul limit.
+Resend's free tier is 100 emails/day and Brevo's 300, which most instances will
+hit before any Garrul limit.
 
 ## Moderator email
 
@@ -160,11 +172,11 @@ labelled.
 ### Turning it on
 
 Off by default, including on upgrade — turning on outbound mail for an existing
-install without being asked would spend your Resend quota and your sending
+install without being asked would spend your provider quota and your sending
 domain's reputation.
 
 1. Configure email exactly as above (`EMAIL_PROVIDER`, `EMAIL_FROM`,
-   `RESEND_API_KEY`, `PUBLIC_BASE_URL`). Without it this is a silent no-op —
+   the provider's API key, `PUBLIC_BASE_URL`). Without it this is a silent no-op —
    nothing errors, nothing queues.
 2. Flip **Email me about the queue** in *Settings → Moderation*, or set
    `MODERATOR_EMAIL_ENABLED = "true"` in `wrangler.toml`. The setting wins over
@@ -203,7 +215,8 @@ A tripped cap logs `moderator email budget exhausted` in `wrangler tail`.
 ## When email isn't arriving
 
 Start with [`troubleshooting.md`](troubleshooting.md). The usual causes, in
-order: the sender domain isn't verified in Resend; `PUBLIC_BASE_URL` still
+order: the sender domain isn't verified in your provider (on Brevo, also
+Authorised IPs left on); `PUBLIC_BASE_URL` still
 points at the example domain, so confirm links 404; or the `[triggers]` block
 was removed and nothing is flushing either queue.
 

@@ -64,7 +64,19 @@ on the SCCs in the DPA for the transfer itself either way.
 | **Receives** | The recipient's **email address**, and the message body — which contains **comment excerpts and author display names** for a reply digest, and an unsubscribe link containing the subscription token |
 | **Not sent** | IP hashes, user agents, account ids |
 | **Contract** | Resend's DPA. US-based; check its current subprocessor list and transfer mechanism. |
-| **Code** | `src/lib/email.ts` — the sole implementation. `EMAIL_PROVIDER` leaves room for more adapters; none ship today. |
+| **Code** | `src/lib/email.ts`, shared with the Brevo adapter below. `EMAIL_PROVIDER` picks one. |
+
+### Brevo — transactional email
+
+| | |
+| --- | --- |
+| **Role** | Email delivery processor (the alternative to Resend) |
+| **When** | `EMAIL_PROVIDER=brevo` with `BREVO_API_KEY` + `EMAIL_FROM` set. Off by default. |
+| **Receives** | The same as Resend: the recipient's **email address** and the message body, with **comment excerpts, author display names** and the unsubscribe link |
+| **Not sent** | IP hashes, user agents, account ids |
+| **Tracking** | Brevo adds open and click tracking to every message by default; standard plans cannot turn it off. *Anonymous email tracking* (Settings → Automations → Transactional emails → Tracking) still counts opens and clicks but stops tying them to the recipient. Enable it, and disclose the tracking to your readers. |
+| **Contract** | Brevo's DPA. EU-based (France); check its current subprocessor list. |
+| **Code** | `src/lib/email.ts` |
 
 ### Akismet — spam classification
 
@@ -152,7 +164,7 @@ posture the software supports:
 | --- | --- | --- |
 | OAuth client ids/secrets | none | Anonymous commenting with Turnstile only. No provider learns anything. |
 | `SPAM_PROVIDER` | unset, or `workers-ai` | Built-in heuristics only, or classification that stays inside Cloudflare. **Never `akismet` or `decisions`** — those are the transfers that ship comment text off-platform. |
-| `EMAIL_PROVIDER` / `RESEND_API_KEY` | unset | No email subprocessor. Subscriptions can't be confirmed, so nobody's address is collected at all. |
+| `EMAIL_PROVIDER` / `RESEND_API_KEY` / `BREVO_API_KEY` | unset | No email subprocessor. Subscriptions can't be confirmed, so nobody's address is collected at all. |
 | Telegram bot token | unset | No messaging subprocessor. |
 | Webhooks | none configured | No operator-chosen recipients. |
 | `IP_HASH_RETENTION_DAYS` | e.g. `90` | A defined retention period instead of "forever". |
