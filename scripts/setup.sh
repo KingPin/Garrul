@@ -559,6 +559,7 @@ interactive_secrets() {
 	put_secret_pair "X/Twitter OAuth" "from developer.x.com → OAuth 2.0 (returns no email)" TWITTER_CLIENT_ID "OAuth 2.0 Client ID" TWITTER_CLIENT_SECRET "OAuth 2.0 Client Secret"
 	put_secret_pair "Discord OAuth" "from discord.com/developers → OAuth2" DISCORD_CLIENT_ID "Client ID" DISCORD_CLIENT_SECRET "Client Secret"
 	put_secret RESEND_API_KEY "from resend.com/api-keys"
+	put_secret BREVO_API_KEY "from app.brevo.com → SMTP & API → API keys"
 	put_secret WEBHOOK_URL "legacy single-URL webhook; prefer /admin/webhooks endpoints"
 	put_secret TELEGRAM_BOT_TOKEN "BotFather token; see docs/telegram.md"
 	put_secret TELEGRAM_WEBHOOK_SECRET "shared secret for setWebhook; required for inbound commands"

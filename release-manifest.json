@@ -82,6 +82,11 @@
       "addedIn": "1.0.0"
     },
     {
+      "name": "BREVO_API_KEY",
+      "required": false,
+      "addedIn": "2.51.0"
+    },
+    {
       "name": "WEBHOOK_URL",
       "required": false,
       "addedIn": "1.0.0"
