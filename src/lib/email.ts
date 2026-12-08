@@ -86,14 +86,18 @@ const providerErrorCode = async (res: Response, field: "name" | "code"): Promise
  * `<`; surrounding quotes go and `\"` unescapes. Brevo caps names at 70.
  */
 const brevoSender = (from: string): { name?: string; email: string } => {
-	const m = /^(.*?)\s*<([^<>]+)>\s*$/.exec(from);
-	if (!m) return { email: from.trim() };
-	const name = (m[1] ?? "")
+	// String slicing, not a regex: `^(.*?)\s*<…` backtracks quadratically on
+	// runs of spaces (CodeQL js/polynomial-redos).
+	const s = from.trim();
+	const lt = s.lastIndexOf("<");
+	const email = lt >= 0 && s.endsWith(">") ? s.slice(lt + 1, -1).trim() : "";
+	if (!email || email.includes(">")) return { email: s };
+	const name = s
+		.slice(0, lt)
 		.trim()
 		.replace(/^"(.*)"$/, "$1")
 		.replace(/\\(.)/g, "$1")
 		.slice(0, 70);
-	const email = (m[2] ?? "").trim();
 	return name ? { name, email } : { email };
 };
 
