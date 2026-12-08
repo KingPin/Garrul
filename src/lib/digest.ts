@@ -26,7 +26,7 @@ import {
 	updateSubscriptionLastNotified,
 } from "../db/queries";
 import { FALLBACK_LOCALE, type Translator, tFor } from "../i18n";
-import { sendEmail } from "./email";
+import { emailConfigured, sendEmail } from "./email";
 import { imagesToLinks, sanitizeForEmail } from "./markdown";
 import { publicBaseUrl } from "./public-base";
 import { fillSubject, subjectTitle, substituteTitle } from "./post-title";
@@ -35,6 +35,7 @@ type DigestEnv = {
 	DB: D1Database;
 	EMAIL_PROVIDER?: string;
 	RESEND_API_KEY?: string;
+	BREVO_API_KEY?: string;
 	EMAIL_FROM?: string;
 	PUBLIC_BASE_URL?: string;
 };
@@ -125,7 +126,7 @@ const renderDigestHtml = (params: {
 };
 
 export const runDigest = async (env: DigestEnv, now: number = Date.now()): Promise<void> => {
-	if (env.EMAIL_PROVIDER !== "resend" || !env.RESEND_API_KEY) return;
+	if (!emailConfigured(env)) return;
 	const from = env.EMAIL_FROM;
 	const publicBase = publicBaseUrl(env);
 	if (!from || !publicBase) return;

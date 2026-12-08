@@ -155,7 +155,7 @@ const MOD_FLAG_META: { key: FlagKey; label: string; help: string }[] = [
 	{
 		key: "moderator_email_enabled",
 		label: "Email me about the queue",
-		help: "Send a digest to ADMIN_EMAILS (or MODERATOR_NOTIFY_EMAILS) when comments land in the queue or get reported. Needs email configured — EMAIL_PROVIDER, RESEND_API_KEY, EMAIL_FROM and PUBLIC_BASE_URL — and stays silent without it.",
+		help: "Send a digest to ADMIN_EMAILS (or MODERATOR_NOTIFY_EMAILS) when comments land in the queue or get reported. Needs email configured — EMAIL_PROVIDER, a provider API key (RESEND_API_KEY or BREVO_API_KEY), EMAIL_FROM and PUBLIC_BASE_URL — and stays silent without it.",
 	},
 	{
 		key: "hold_image_comments",

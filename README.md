@@ -28,7 +28,7 @@ dashboard page); every other integration is optional.
   iframe alternative
 - **Reply notifications by email**, built in: readers opt in from the
   widget, confirm by double opt-in, get a debounced digest, and leave in
-  one click from Gmail's own Unsubscribe button. Bring a Resend key
+  one click from Gmail's own Unsubscribe button. Bring a Resend or Brevo key
   ([`docs/notifications.md`](docs/notifications.md))
 - **Moderator notifications by email**: a digest of what's queued or
   reported. Off by default; one switch in *Settings → Moderation*

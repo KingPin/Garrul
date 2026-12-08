@@ -63,8 +63,9 @@ ENV = "production"
 EDIT_WINDOW_MINUTES = "15"
 ALLOWED_ORIGINS = "https://yourblog.example.com"
 ADMIN_EMAILS = ""
+# "resend" or "brevo"; set the matching RESEND_API_KEY / BREVO_API_KEY secret.
 EMAIL_PROVIDER = "resend"
-# From address for digest emails. Must be on a domain verified in Resend.
+# From address for digest emails. Must be on a domain verified in your provider.
 # Empty keeps email off: the widget hides the subscribe button until this and
 # PUBLIC_BASE_URL are both set.
 EMAIL_FROM = ""
@@ -73,8 +74,8 @@ EMAIL_FROM = ""
 # a spent window turns away new subscribers until it rolls (confirmed
 # subscribers and their digests are unaffected). Watch `wrangler tail` for
 # "confirmation email budget exhausted" before raising. The daily default sits
-# above Resend's free-tier 100/day on purpose — lower it if you'd rather Garrul
-# stop before your provider does. See docs/ANTISPAM.md.
+# above Resend's free-tier 100/day (Brevo's is 300/day) on purpose — lower it if
+# you'd rather Garrul stop before your provider does. See docs/ANTISPAM.md.
 # CONFIRM_SEND_BURST_MAX = "20"         # sends per 60s window
 # CONFIRM_SEND_DAILY_MAX = "200"        # sends per 24h window
 # Public base URL of this worker, used for /c/:id permalinks inside digest emails
@@ -292,6 +293,7 @@ crons = ["*/15 * * * *"]
 #   DISCORD_CLIENT_ID — from discord.com/developers → OAuth2
 #   DISCORD_CLIENT_SECRET — from discord.com/developers → OAuth2
 #   RESEND_API_KEY — from resend.com/api-keys
+#   BREVO_API_KEY — from app.brevo.com → SMTP & API → API keys
 #   WEBHOOK_URL — legacy single-URL webhook; prefer /admin/webhooks endpoints
 #   TELEGRAM_BOT_TOKEN — BotFather token; see docs/telegram.md
 #   TELEGRAM_WEBHOOK_SECRET — shared secret for setWebhook; required for inbound commands

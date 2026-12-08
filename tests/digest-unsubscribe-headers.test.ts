@@ -159,3 +159,26 @@ describe("runDigest — List-Unsubscribe", () => {
 		expect(html).not.toContain("/one-click");
 	});
 });
+
+describe("runDigest — List-Unsubscribe on Brevo", () => {
+	it("sends the same headers in the Brevo body", async () => {
+		// The digest gate used to accept only "resend"; on Brevo it returned
+		// early and no reply digest went out at all.
+		const urls: string[] = [];
+		vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+			urls.push(String(url));
+			sent.push(JSON.parse(String(init.body)) as SentMail);
+			return new Response(JSON.stringify({ messageId: "<x@relay>" }), { status: 201 });
+		});
+		await runDigest(
+			{ ...(env() as object), EMAIL_PROVIDER: "brevo", RESEND_API_KEY: "", BREVO_API_KEY: "xkeysib-test" } as never,
+			NOW,
+		);
+
+		expect(urls).toEqual(["https://api.brevo.com/v3/smtp/email"]);
+		expect(mail().headers).toEqual({
+			"List-Unsubscribe": `<${BASE}/api/v1/subscribe/unsubscribe/${TOKEN}/one-click>`,
+			"List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
+		});
+	});
+});

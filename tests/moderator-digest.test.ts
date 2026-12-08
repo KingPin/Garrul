@@ -66,6 +66,7 @@ let env: Bindings;
 let sent: { to: string[]; subject: string; html: string }[];
 /** Status code the fake Resend returns; flipped to exercise send failure. */
 let resendStatus: number;
+let urls: string[];
 
 const migrate = (db: DatabaseSync) => {
 	for (const file of readdirSync(MIGRATIONS_DIR)
@@ -130,8 +131,10 @@ const spendBurst = (n: number) =>
 
 beforeEach(() => {
 	sent = [];
+	urls = [];
 	resendStatus = 200;
-	vi.stubGlobal("fetch", async (_url: string, init: RequestInit) => {
+	vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+		urls.push(String(url));
 		if (resendStatus === 200) {
 			sent.push(JSON.parse(String(init.body)));
 		}
@@ -168,6 +171,15 @@ afterEach(() => {
 });
 
 describe("runModeratorDigest — degrades, never fails", () => {
+	it("sends through Brevo when EMAIL_PROVIDER is brevo", async () => {
+		// The gate used to accept only "resend", so a Brevo install's moderator
+		// digest returned early and never sent anything.
+		Object.assign(env, { EMAIL_PROVIDER: "brevo", BREVO_API_KEY: "xkeysib-test", RESEND_API_KEY: "" });
+		await enqueueModeratorNotification(env.DB, addComment("c1", "pending"), "pending");
+		await runModeratorDigest(env, AFTER_DEBOUNCE);
+		expect(urls).toEqual(["https://api.brevo.com/v3/smtp/email"]);
+	});
+
 	it("is a silent no-op without an email provider", async () => {
 		env.EMAIL_PROVIDER = "";
 		await enqueueModeratorNotification(env.DB, addComment("c1", "pending"), "pending");

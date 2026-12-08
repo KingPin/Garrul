@@ -32,7 +32,7 @@ import {
 	markModeratorNotificationsSent,
 	type PendingModeratorNotification,
 } from "../db/queries";
-import { sendEmail } from "./email";
+import { emailConfigured, sendEmail } from "./email";
 import { reserveSend, type SendBudget } from "./email-budget";
 import { log } from "./log";
 import { imagesToLinks, sanitizeForEmail } from "./markdown";
@@ -166,7 +166,7 @@ export const runModeratorDigest = async (
 	env: Bindings,
 	now: number = Date.now(),
 ): Promise<void> => {
-	if (env.EMAIL_PROVIDER !== "resend" || !env.RESEND_API_KEY) return;
+	if (!emailConfigured(env)) return;
 	const from = env.EMAIL_FROM;
 	const publicBase = publicBaseUrl(env);
 	if (!from || !publicBase) return;
