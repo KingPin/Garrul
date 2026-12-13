@@ -1222,10 +1222,10 @@ export const listCommentsForThreads = async (
 };
 
 /**
- * Latest N approved comments for a post, joined with author name, for
- * the per-post RSS feed. The unary `+` on c.status keeps SQLite on
- * comments_post_idx: given comments_status_created_idx it would walk every
- * approved comment on the site, newest first, to find this post's 50.
+ * Latest N approved comments for a post, joined with author name, for the
+ * per-post RSS feed. Uses comments_post_status_created_id_idx (migration 0037)
+ * to seek (post_slug, status) in (created_at DESC, id DESC) order without a
+ * temp B-tree or regressing to comments_created_idx under ANALYZE.
  */
 export const listLatestApprovedComments = async (
 	db: D1Database,
@@ -1240,7 +1240,7 @@ export const listLatestApprovedComments = async (
 			        u.name AS author_name
 			   FROM comments c
 			   JOIN users u ON u.id = c.user_id
-			  WHERE c.post_slug = ? AND +c.status = 'approved'
+			  WHERE c.post_slug = ? AND c.status = 'approved'
 			  ORDER BY c.created_at DESC, c.id DESC
 			  LIMIT ?`,
 		)

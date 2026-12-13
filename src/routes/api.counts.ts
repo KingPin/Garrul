@@ -58,6 +58,16 @@ const parseInclude = (raw: string): ("votes" | "reactions")[] => {
 	return [...want].sort() as ("votes" | "reactions")[];
 };
 
+const hashCacheKey = async (input: string): Promise<string> => {
+	const digest = await crypto.subtle.digest(
+		"SHA-256",
+		new TextEncoder().encode(input),
+	);
+	return Array.from(new Uint8Array(digest), (b) =>
+		b.toString(16).padStart(2, "0"),
+	).join("");
+};
+
 type CountsPayload = {
 	counts: Record<string, number>;
 	votes?: Record<string, PageVoteTally>;
@@ -85,30 +95,33 @@ counts.get("/", async (c) => {
 		...(wantVotes ? ["votes"] : []),
 		...(wantReactions ? ["reactions"] : []),
 	];
-	const keySuffix = effective.length ? `:${effective.join(",")}` : "";
 	const cacheReq = cacheKey(c.req.url, "counts", {
-		k: `${slugs.join(",")}${keySuffix}`,
+		h: await hashCacheKey(JSON.stringify({ slugs, include: effective })),
 	});
 
 	const hit = await matchCache(cacheReq);
 	if (hit) return hit;
 
-	const map = await countApprovedCommentsBySlugs(c.env.DB, slugs);
+	const [map, tallies, totals] = await Promise.all([
+		countApprovedCommentsBySlugs(c.env.DB, slugs),
+		wantVotes ? countPageVotesBySlugs(c.env.DB, slugs) : Promise.resolve(null),
+		wantReactions
+			? countPageReactionsBySlugs(c.env.DB, slugs)
+			: Promise.resolve(null),
+	]);
 	const result: Record<string, number> = {};
 	for (const [slug, count] of map) {
 		result[slug] = count;
 	}
 	const payload: CountsPayload = { counts: result };
 
-	if (wantVotes) {
-		const tallies = await countPageVotesBySlugs(c.env.DB, slugs);
+	if (tallies !== null) {
 		const votes: Record<string, PageVoteTally> = {};
 		for (const [slug, tally] of tallies) votes[slug] = tally;
 		payload.votes = votes;
 	}
 
-	if (wantReactions) {
-		const totals = await countPageReactionsBySlugs(c.env.DB, slugs);
+	if (totals !== null) {
 		const reactions: Record<string, Record<string, number>> = {};
 		for (const [slug, byKind] of totals) reactions[slug] = byKind;
 		payload.reactions = reactions;

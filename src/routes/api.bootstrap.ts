@@ -146,23 +146,22 @@ bootstrap.get("/", async (c) => {
 		resolved.strings.default_locale,
 	);
 
-	// One row serving both the `user` section and the subscription gate below;
-	// `/auth/me` and `/subscribe/mine` each read it separately today.
-	const user = session ? await getUser(c.env.DB, session.user_id) : null;
-
 	if (view === "engagement") {
+		const [user, engagement] = await Promise.all([
+			session ? getUser(c.env.DB, session.user_id) : Promise.resolve(null),
+			loadPageEngagement(
+				c.env.DB,
+				c.req.url,
+				flags,
+				slug,
+				session?.user_id ?? null,
+				tryWaitUntil(c),
+			),
+		]);
 		const out: Record<string, unknown> = {
 			config: buildConfigPayload(c.env, resolved, locale),
 			user: user ? publicUser(user) : null,
 		};
-		const engagement = await loadPageEngagement(
-			c.env.DB,
-			c.req.url,
-			flags,
-			slug,
-			session?.user_id ?? null,
-			tryWaitUntil(c),
-		);
 		if (engagement) out.engagement = engagement;
 		return c.json(out);
 	}
@@ -175,7 +174,20 @@ bootstrap.get("/", async (c) => {
 		flags,
 		numbers,
 	};
-	let tree = await buildTreePage(c.env, c.req.url, treeOpts);
+	// One parallel wave for the three independent lookups: user row, tree page,
+	// and (when enabled) page-level reactions/votes.
+	let [user, tree, engagement] = await Promise.all([
+		session ? getUser(c.env.DB, session.user_id) : Promise.resolve(null),
+		buildTreePage(c.env, c.req.url, treeOpts),
+		loadPageEngagement(
+			c.env.DB,
+			c.req.url,
+			flags,
+			slug,
+			session?.user_id ?? null,
+			tryWaitUntil(c),
+		),
+	]);
 	// A hit is the exact body `/comments` would have served. Reviving it into the
 	// envelope keeps this section equal to that endpoint's for free — the values
 	// came from there — and skips the D1 read the miss path pays.
@@ -221,14 +233,6 @@ bootstrap.get("/", async (c) => {
 
 	// Page-level reactions/votes, both default OFF. Omitted entirely when
 	// neither surface is on, so the common install pays no bytes for them.
-	const engagement = await loadPageEngagement(
-		c.env.DB,
-		c.req.url,
-		flags,
-		slug,
-		session?.user_id ?? null,
-		tryWaitUntil(c),
-	);
 	if (engagement) payload.engagement = engagement;
 
 	// Bell state for this thread. Requires a session that may act (a banned or
