@@ -59,7 +59,7 @@
   },
   "dependencies": {
     "hono": "^4.13.23",
-    "marked": "^18.4.0"
+    "marked": "^18.4.1"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.6.10",
