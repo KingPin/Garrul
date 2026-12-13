@@ -261,6 +261,41 @@ describe("session cookie roundtrip", () => {
 		);
 	});
 
+	it("stays authenticated without emitting a slide cookie when SESSIONS.put fails on renewal (#6)", async () => {
+		const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+		try {
+			const { ctx: issueCtx, kv, setCookies } = makeCtx({});
+			await issueSession(issueCtx, userId);
+			const sidValue = extractCookieValue(setCookies[0]!);
+			const key = `sess:${sidValue}`;
+			ageRecord(kv, sidValue, 20);
+			const beforeRaw = kv.store.get(key)!.value;
+
+			kv.put = async () => {
+				throw new Error("KV write cap");
+			};
+
+			const { ctx, setCookies: readCookies } = makeCtxWithSameKv(kv, {
+				cookieHeader: `__Host-garrul_sess=${sidValue}`,
+			});
+			expect(await readSession(ctx)).toEqual({ sid: sidValue, user_id: userId });
+			expect(kv.store.get(key)!.value).toBe(beforeRaw);
+			expect(readCookies).toHaveLength(0);
+			const warns = logSpy.mock.calls
+				.map((c) => JSON.parse(String(c[0])) as { msg?: string; level?: string })
+				.filter((l) => l.msg === "session.slide_failed" && l.level === "warn");
+			expect(warns).toHaveLength(1);
+
+			// Explicit issuance and revocation still reject loudly on KV write failure.
+			await expect(issueSession(ctx, userId)).rejects.toThrow("KV write cap");
+			await expect(
+				revokeUserSessions(ctx.env as never, userId),
+			).rejects.toThrow("KV write cap");
+		} finally {
+			logSpy.mockRestore();
+		}
+	});
+
 	it("reads KV and slides at most once per request however many times it is called", async () => {
 		const { ctx: issueCtx, kv, setCookies } = makeCtx({});
 		await issueSession(issueCtx, userId);

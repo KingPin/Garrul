@@ -221,6 +221,24 @@ export const getPost = async (
 	return row ? toPost(row) : null;
 };
 
+/** Batch-fetch posts by slug, chunked to stay below D1's 100-bind limit. */
+export const getPostsBySlugs = async (
+	db: D1Database,
+	slugs: string[],
+): Promise<Map<string, Post>> => {
+	const unique = Array.from(new Set(slugs));
+	const out = new Map<string, Post>();
+	for (const part of chunk(unique, IN_BATCH)) {
+		const placeholders = part.map(() => "?").join(",");
+		const result = await db
+			.prepare(`SELECT ${POST_COLS} FROM posts WHERE slug IN (${placeholders})`)
+			.bind(...part)
+			.all<PostRow>();
+		for (const row of result.results ?? []) out.set(row.slug, toPost(row));
+	}
+	return out;
+};
+
 /** Operator freeze/unfreeze of a single thread. */
 export const setPostClosed = async (
 	db: D1Database,
@@ -766,19 +784,21 @@ export const getCommentsByIds = async (
 	db: D1Database,
 	ids: string[],
 ): Promise<Map<string, Comment>> => {
-	if (ids.length === 0) return new Map();
-	const placeholders = ids.map(() => "?").join(",");
-	const result = await db
-		.prepare(
-			`SELECT id, post_slug, parent_id, user_id, body_md, body_html,
-			        renderer_version, status, edited_at, deleted_at, deleted_by,
-			        ip_hash, user_agent, created_at, depth, score_up, score_down, pinned_at, as_staff
-			   FROM comments WHERE id IN (${placeholders})`,
-		)
-		.bind(...ids)
-		.all<Comment>();
+	const unique = Array.from(new Set(ids));
 	const out = new Map<string, Comment>();
-	for (const row of result.results ?? []) out.set(row.id, row);
+	for (const part of chunk(unique, IN_BATCH)) {
+		const placeholders = part.map(() => "?").join(",");
+		const result = await db
+			.prepare(
+				`SELECT id, post_slug, parent_id, user_id, body_md, body_html,
+				        renderer_version, status, edited_at, deleted_at, deleted_by,
+				        ip_hash, user_agent, created_at, depth, score_up, score_down, pinned_at, as_staff
+				   FROM comments WHERE id IN (${placeholders})`,
+			)
+			.bind(...part)
+			.all<Comment>();
+		for (const row of result.results ?? []) out.set(row.id, row);
+	}
 	return out;
 };
 
@@ -789,17 +809,19 @@ export const getUsersByIds = async (
 	db: D1Database,
 	ids: string[],
 ): Promise<Map<string, User>> => {
-	if (ids.length === 0) return new Map();
-	const placeholders = ids.map(() => "?").join(",");
-	const result = await db
-		.prepare(
-			`SELECT ${USER_COLS}
-			   FROM users WHERE id IN (${placeholders})`,
-		)
-		.bind(...ids)
-		.all<UserRow>();
+	const unique = Array.from(new Set(ids));
 	const out = new Map<string, User>();
-	for (const row of result.results ?? []) out.set(row.id, toUser(row));
+	for (const part of chunk(unique, IN_BATCH)) {
+		const placeholders = part.map(() => "?").join(",");
+		const result = await db
+			.prepare(
+				`SELECT ${USER_COLS}
+				   FROM users WHERE id IN (${placeholders})`,
+			)
+			.bind(...part)
+			.all<UserRow>();
+		for (const row of result.results ?? []) out.set(row.id, toUser(row));
+	}
 	return out;
 };
 
@@ -1200,10 +1222,10 @@ export const listCommentsForThreads = async (
 };
 
 /**
- * Latest N approved comments for a post, joined with author name, for
- * the per-post RSS feed. The unary `+` on c.status keeps SQLite on
- * comments_post_idx: given comments_status_created_idx it would walk every
- * approved comment on the site, newest first, to find this post's 50.
+ * Latest N approved comments for a post, joined with author name, for the
+ * per-post RSS feed. Uses comments_post_status_created_id_idx (migration 0037)
+ * to seek (post_slug, status) in (created_at DESC, id DESC) order without a
+ * temp B-tree or regressing to comments_created_idx under ANALYZE.
  */
 export const listLatestApprovedComments = async (
 	db: D1Database,
@@ -1218,7 +1240,7 @@ export const listLatestApprovedComments = async (
 			        u.name AS author_name
 			   FROM comments c
 			   JOIN users u ON u.id = c.user_id
-			  WHERE c.post_slug = ? AND +c.status = 'approved'
+			  WHERE c.post_slug = ? AND c.status = 'approved'
 			  ORDER BY c.created_at DESC, c.id DESC
 			  LIMIT ?`,
 		)
@@ -1413,7 +1435,7 @@ export const updateCommentBodyStmt = (
 					`UPDATE comments
 					    SET body_md = ?, body_html = ?, renderer_version = ?,
 					        edited_at = ?
-					  WHERE id = ?`,
+					  WHERE id = ? AND status IN ('approved', 'pending')`,
 				)
 				.bind(body_md, body_html, renderer_version, now, id)
 		: db
@@ -1421,7 +1443,7 @@ export const updateCommentBodyStmt = (
 					`UPDATE comments
 					    SET body_md = ?, body_html = ?, renderer_version = ?,
 					        edited_at = ?, status = ?
-					  WHERE id = ?`,
+					  WHERE id = ? AND status IN ('approved', 'pending')`,
 				)
 				.bind(body_md, body_html, renderer_version, now, status, id);
 };
@@ -2157,7 +2179,8 @@ export const eraseUserData = async (
 			.prepare(
 				`UPDATE users
 				    SET name = ?, email = NULL, avatar_url = NULL,
-				        provider_id = NULL, name_key = NULL, erased_at = ?
+				        provider_id = NULL, name_key = NULL, erased_at = ?,
+				        role = 'user', is_admin = 0
 				  WHERE id = ?`,
 			)
 			.bind(placeholderName, now, id),
@@ -2989,25 +3012,52 @@ export const listPendingDigests = async (
 	older_than: number,
 	limit: number,
 ): Promise<PendingDigest[]> => {
+	if (limit <= 0) return [];
 	const result = await db
 		.prepare(
-			`SELECT n.id          AS notification_id,
-			        n.comment_id  AS comment_id,
-			        s.id          AS subscription_id,
-			        s.email       AS email,
-			        s.token       AS token,
-			        s.post_slug   AS post_slug,
-			        s.locale      AS locale
-			   FROM notifications n
-			   JOIN subscriptions s ON s.id = n.subscription_id
-			  WHERE n.sent_at IS NULL
-			    AND n.created_at < ?
-			    AND s.unsubscribed_at IS NULL
-			    AND s.confirmed_at IS NOT NULL
-			  -- Fan-out gives all rows of one comment the same created_at, so ties are normal; n.id starts with a ULID, so the tiebreaker stays time-ordered and makes the per-tick caps deterministic.
-			  ORDER BY n.created_at ASC, n.id ASC`,
+			`WITH eligible_subs AS (
+			   SELECT s.id AS subscription_id,
+			          s.email,
+			          s.token,
+			          s.post_slug,
+			          s.locale,
+			          MIN(n.created_at) AS first_at,
+			          MIN(n.id)         AS first_id
+			     FROM notifications n
+			     JOIN subscriptions s ON s.id = n.subscription_id
+			    WHERE n.sent_at IS NULL
+			      AND n.created_at < ?1
+			      AND s.unsubscribed_at IS NULL
+			      AND s.confirmed_at IS NOT NULL
+			    GROUP BY s.id
+			    ORDER BY first_at ASC, first_id ASC
+			    LIMIT ?2
+			 ),
+			 ranked AS (
+			   SELECT n.id AS notification_id,
+			          n.comment_id,
+			          e.subscription_id,
+			          e.email,
+			          e.token,
+			          e.post_slug,
+			          e.locale,
+			          e.first_at,
+			          e.first_id,
+			          ROW_NUMBER() OVER (
+			            PARTITION BY n.subscription_id
+			            ORDER BY n.created_at ASC, n.id ASC
+			          ) AS rn
+			     FROM eligible_subs e
+			     JOIN notifications n ON n.subscription_id = e.subscription_id
+			    WHERE n.sent_at IS NULL
+			      AND n.created_at < ?1
+			 )
+			 SELECT notification_id, comment_id, subscription_id, email, token, post_slug, locale
+			   FROM ranked
+			  WHERE rn <= ?3
+			  ORDER BY first_at ASC, first_id ASC, rn ASC`,
 		)
-		.bind(older_than)
+		.bind(older_than, limit, MAX_NOTIFICATIONS_PER_DIGEST)
 		.all<{
 			notification_id: string;
 			comment_id: string;
@@ -3021,10 +3071,6 @@ export const listPendingDigests = async (
 	for (const row of result.results ?? []) {
 		let g = groups.get(row.subscription_id);
 		if (!g) {
-			// A new subscriber past the limit is skipped, never `break`: rows
-			// are sorted by time across subscribers, so breaking mid-scan split
-			// a subscriber already in the map into two digests.
-			if (groups.size >= limit) continue;
 			g = {
 				subscription_id: row.subscription_id,
 				email: row.email,
@@ -3036,9 +3082,6 @@ export const listPendingDigests = async (
 			};
 			groups.set(row.subscription_id, g);
 		}
-		// See MAX_NOTIFICATIONS_PER_DIGEST: the consumers bind one parameter
-		// per id, and the overflow waits for the next tick.
-		if (g.notification_ids.length >= MAX_NOTIFICATIONS_PER_DIGEST) continue;
 		g.notification_ids.push(row.notification_id);
 		g.comment_ids.push(row.comment_id);
 	}
@@ -3048,25 +3091,125 @@ export const listPendingDigests = async (
 export const markNotificationsSent = async (
 	db: D1Database,
 	ids: string[],
+	now = Date.now(),
 ): Promise<void> => {
-	if (ids.length === 0) return;
-	const now = Date.now();
-	const placeholders = ids.map(() => "?").join(",");
-	await db
-		.prepare(`UPDATE notifications SET sent_at = ? WHERE id IN (${placeholders})`)
-		.bind(now, ...ids)
-		.run();
+	const unique = Array.from(new Set(ids));
+	for (const part of chunk(unique, IN_BATCH)) {
+		const placeholders = part.map(() => "?").join(",");
+		await db
+			.prepare(`UPDATE notifications SET sent_at = ? WHERE id IN (${placeholders})`)
+			.bind(now, ...part)
+			.run();
+	}
 };
 
 export const updateSubscriptionLastNotified = async (
 	db: D1Database,
 	id: string,
+	now = Date.now(),
 ): Promise<void> => {
-	const now = Date.now();
 	await db
 		.prepare(`UPDATE subscriptions SET last_notified_at = ? WHERE id = ?`)
 		.bind(now, id)
 		.run();
+};
+
+/**
+ * Mark a digest's notifications sent and stamp `subscriptions.last_notified_at`
+ * in one D1 batch when available (falling back to sequential runs for minimal
+ * test stubs).
+ */
+export const markDigestSent = async (
+	db: D1Database,
+	notificationIds: string[],
+	subscriptionId: string,
+	now = Date.now(),
+): Promise<void> => {
+	const unique = Array.from(new Set(notificationIds));
+	const stmts: D1PreparedStatement[] = [];
+	for (const part of chunk(unique, IN_BATCH)) {
+		const placeholders = part.map(() => "?").join(",");
+		stmts.push(
+			db
+				.prepare(`UPDATE notifications SET sent_at = ? WHERE id IN (${placeholders})`)
+				.bind(now, ...part),
+		);
+	}
+	stmts.push(
+		db
+			.prepare(`UPDATE subscriptions SET last_notified_at = ? WHERE id = ?`)
+			.bind(now, subscriptionId),
+	);
+	if (typeof db.batch === "function") {
+		await db.batch(stmts);
+	} else {
+		for (const stmt of stmts) await stmt.run();
+	}
+};
+
+/** Bounded prune of delivered notifications past retention (keyed on sent_at). */
+export const pruneSentNotifications = async (
+	db: D1Database,
+	olderThan: number,
+	limit = 500,
+): Promise<number> => {
+	if (limit <= 0) return 0;
+	const rs = await db
+		.prepare(
+			`DELETE FROM notifications
+			  WHERE id IN (
+			    SELECT id FROM notifications
+			     WHERE sent_at IS NOT NULL
+			       AND sent_at < ?
+			     LIMIT ?
+			  )`,
+		)
+		.bind(olderThan, limit)
+		.run();
+	return (rs.meta as { changes?: number }).changes ?? 0;
+};
+
+/** Bounded prune of delivered moderator notifications past retention (keyed on sent_at). */
+export const pruneSentModeratorNotifications = async (
+	db: D1Database,
+	olderThan: number,
+	limit = 500,
+): Promise<number> => {
+	if (limit <= 0) return 0;
+	const rs = await db
+		.prepare(
+			`DELETE FROM moderator_notifications
+			  WHERE id IN (
+			    SELECT id FROM moderator_notifications
+			     WHERE sent_at IS NOT NULL
+			       AND sent_at < ?
+			     LIMIT ?
+			  )`,
+		)
+		.bind(olderThan, limit)
+		.run();
+	return (rs.meta as { changes?: number }).changes ?? 0;
+};
+
+/** Bounded prune of expired owner login tokens past retention (keyed on expires_at). */
+export const pruneOwnerLoginTokens = async (
+	db: D1Database,
+	olderThan: number,
+	limit = 500,
+): Promise<number> => {
+	if (limit <= 0) return 0;
+	const rs = await db
+		.prepare(
+			`DELETE FROM owner_login_tokens
+			  WHERE token_hash IN (
+			    SELECT token_hash FROM owner_login_tokens
+			     WHERE expires_at < ?
+			     LIMIT ?
+			  )`,
+		)
+		.bind(olderThan, limit)
+		.run();
+	return (rs.meta as { changes?: number }).changes ?? 0;
 };
 
 /** Why a comment is in the moderator queue. See 0021_moderator_notifications.sql. */
@@ -4606,17 +4749,23 @@ export const markWebhookFailed = async (
 export const pruneWebhookDeliveries = async (
 	db: D1Database,
 	olderThan: number,
+	limit = 500,
 ): Promise<number> => {
+	if (limit <= 0) return 0;
 	// Keep the deliveries table from growing unbounded — delivered + giveup
-	// rows older than the threshold are removed. Pending rows are always
-	// kept so a long backoff schedule can't be silently dropped.
+	// rows older than the threshold are removed in bounded batches. Pending
+	// rows are always kept so a long backoff schedule can't be silently dropped.
 	const rs = await db
 		.prepare(
 			`DELETE FROM webhook_deliveries
-			  WHERE status IN ('delivered', 'giveup')
-			    AND created_at < ?`,
+			  WHERE id IN (
+			    SELECT id FROM webhook_deliveries
+			     WHERE status IN ('delivered', 'giveup')
+			       AND created_at < ?
+			     LIMIT ?
+			  )`,
 		)
-		.bind(olderThan)
+		.bind(olderThan, limit)
 		.run();
 	return (rs.meta as { changes?: number }).changes ?? 0;
 };

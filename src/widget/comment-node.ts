@@ -320,3 +320,41 @@ export const replaceThreadInPlace = <E>(
 	const el = ctx.find(rootId);
 	return !!el && ctx.swap(el, thread && ctx.build(thread, true));
 };
+
+/**
+ * Dispose any open reply forms inside a provisional thread (`data-posted="1"`)
+ * before removing it during a Load More merge so Turnstile handles and global
+ * listeners are cleaned up immediately instead of lingering until teardown.
+ */
+export const removeProvisionalThread = <T extends { remove(): void }>(
+	existing: T,
+	disposeSubtree: (el: T) => void,
+): void => {
+	disposeSubtree(existing);
+	existing.remove();
+};
+
+export type ShowMoreLike = {
+	getRootNode(): object | null;
+	remove(): void;
+};
+
+/**
+ * Remove a "Show more" expander and move focus to the first revealed control
+ * only when the expander itself currently holds focus — avoiding focus steals
+ * when `findHashTarget` expands a capped reply list programmatically.
+ */
+export const expandShowMoreFocus = (
+	more: ShowMoreLike,
+	docActiveElement: unknown,
+	focusFirstRevealed: () => void,
+): void => {
+	const root = more.getRootNode();
+	const active =
+		root && "activeElement" in root
+			? (root as { activeElement?: unknown }).activeElement
+			: docActiveElement;
+	const hadFocus = active === more;
+	more.remove();
+	if (hadFocus) focusFirstRevealed();
+};

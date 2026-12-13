@@ -450,7 +450,9 @@
     "0032_page_engagement_totals.sql",
     "0033_discord_links.sql",
     "0034_uploads.sql",
-    "0035_uploads_release_on_delete.sql"
+    "0035_uploads_release_on_delete.sql",
+    "0036_cron_indexes.sql",
+    "0037_scale_indexes.sql"
   ],
   "breakingChanges": [
     {

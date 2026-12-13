@@ -939,24 +939,32 @@ const loadAuthors = async (
 ): Promise<Map<string, TreeAuthor>> => {
 	if (rows.length === 0) return new Map();
 	const userIds = Array.from(new Set(rows.map((r) => r.user_id)));
-	const out = new Map<string, TreeAuthor>();
+	const stmts: D1PreparedStatement[] = [];
 	for (let i = 0; i < userIds.length; i += AUTHOR_BATCH) {
 		const batch = userIds.slice(i, i + AUTHOR_BATCH);
 		const placeholders = batch.map(() => "?").join(",");
-		const result = await db
-			.prepare(
-				// erased_at is selected because `.all<UserRow>()` is an unchecked
-				// cast and UserRow declares it: omitting the column hands
-				// `rowToUser` an undefined and produces a User that lies about its
-				// own type. Nothing here reads it — TreeAuthor takes four fields —
-				// but the next caller to reuse this row would get a value the
-				// active-user gate reads as erased.
-				`SELECT id, provider, provider_id, name, email, avatar_url,
-				        is_admin, is_banned, role, created_at, erased_at
-				 FROM users WHERE id IN (${placeholders})`,
-			)
-			.bind(...batch)
-			.all<UserRow>();
+		stmts.push(
+			db
+				.prepare(
+					// erased_at is selected because `.all<UserRow>()` is an unchecked
+					// cast and UserRow declares it: omitting the column hands
+					// `rowToUser` an undefined and produces a User that lies about its
+					// own type. Nothing here reads it — TreeAuthor takes four fields —
+					// but the next caller to reuse this row would get a value the
+					// active-user gate reads as erased.
+					`SELECT id, provider, provider_id, name, email, avatar_url,
+					        is_admin, is_banned, role, created_at, erased_at
+					 FROM users WHERE id IN (${placeholders})`,
+				)
+				.bind(...batch),
+		);
+	}
+	const results =
+		stmts.length === 1
+			? [await stmts[0]!.all<UserRow>()]
+			: await db.batch<UserRow>(stmts);
+	const out = new Map<string, TreeAuthor>();
+	for (const result of results) {
 		for (const u of result.results ?? []) {
 			const user = rowToUser(u);
 			out.set(user.id, {
@@ -1138,16 +1146,20 @@ export const renderThreads = async (
 		viewerId,
 		keepAllDeleted,
 	);
-	const authors = await loadAuthors(env.DB, rows);
-
 	// Engagement is loaded for these threads only. `rows` is every comment
 	// listCommentsForThreads returned for them (top-level and replies), so ids
 	// here are exactly what buildTree will render.
 	const pageIds = rows.map((r) => r.id);
-	const reactionRows = await listReactionsForComments(env.DB, pageIds);
-	const mineSet = viewerId
-		? await listUserReactionsOnComments(env.DB, pageIds, viewerId)
-		: new Set<string>();
+	const [authors, reactionRows, mineSet, myVotes] = await Promise.all([
+		loadAuthors(env.DB, rows),
+		listReactionsForComments(env.DB, pageIds),
+		viewerId
+			? listUserReactionsOnComments(env.DB, pageIds, viewerId)
+			: Promise.resolve(new Set<string>()),
+		viewerId
+			? getUserVotesOnComments(env.DB, pageIds, viewerId)
+			: Promise.resolve(new Map<string, -1 | 1>()),
+	]);
 	const reactionsById = new Map<string, ReactionCount[]>();
 	for (const r of reactionRows) {
 		const list = reactionsById.get(r.comment_id) ?? [];
@@ -1158,10 +1170,6 @@ export const renderThreads = async (
 		});
 		reactionsById.set(r.comment_id, list);
 	}
-
-	const myVotes = viewerId
-		? await getUserVotesOnComments(env.DB, pageIds, viewerId)
-		: new Map<string, -1 | 1>();
 
 	const { threads } = buildTree(rows, authors, reactionsById, myVotes, {
 		keepAllDeleted,
@@ -1268,8 +1276,6 @@ export const buildTreePage = async (
 		if (hit) return { cached: await hit.text() };
 	}
 
-	const post = await getPost(env.DB, slug);
-
 	// Pagination happens in SQL. One query picks this page's top-level threads
 	// in the sort's own order; a second pulls just those threads' subtrees. The
 	// old shape loaded EVERY comment on the slug — no LIMIT, full markdown
@@ -1279,24 +1285,24 @@ export const buildTreePage = async (
 	// A signed-in viewer additionally sees their own `pending` comments (so a
 	// moderated post visibly landed); that predicate is pushed into both queries
 	// rather than merged from a third, and those responses are uncached.
+	// The pinned thread rides on the first page only (`cursorKey === null`).
 	const viewerId = session?.user_id ?? null;
-	const refs = await listThreadRefsForPost(env.DB, slug, {
-		sort,
-		// One extra row, purely to learn whether a further page exists. Its
-		// subtree is deliberately NOT fetched.
-		limit: pageSize + 1,
-		cursor: topCursor ?? chrono,
-		viewer_id: viewerId,
-	});
+	const [post, refs, pinnedRef] = await Promise.all([
+		getPost(env.DB, slug),
+		listThreadRefsForPost(env.DB, slug, {
+			sort,
+			// One extra row, purely to learn whether a further page exists. Its
+			// subtree is deliberately NOT fetched.
+			limit: pageSize + 1,
+			cursor: topCursor ?? chrono,
+			viewer_id: viewerId,
+		}),
+		cursorKey === null
+			? getPinnedThreadRef(env.DB, slug)
+			: Promise.resolve(null),
+	]);
 	const pageRefs = refs.slice(0, pageSize);
 	const more = refs.length > pageSize;
-	// The pinned thread rides on the first page only, ahead of the sort and on
-	// top of pageSize. listThreadRefsForPost excludes pinned rows everywhere, so
-	// it never repeats on a later page and never moves a cursor; next_cursor
-	// still comes from pageRefs below. `cursorKey === null` is "first page" —
-	// the same test the cache key uses, so a garbage cursor gets the pin too.
-	const pinnedRef =
-		cursorKey === null ? await getPinnedThreadRef(env.DB, slug) : null;
 	const shownRefs = pinnedRef ? [pinnedRef, ...pageRefs] : pageRefs;
 
 	// When the operator opts in, keep every deleted comment as a placeholder
@@ -1572,7 +1578,10 @@ comments.patch("/:id", async (c) => {
 		// text-only edit takes the batch, because `current` may be stale: a
 		// concurrent edit can attach a key after the read, and only detachStmt
 		// in the same transaction releases it.
-		await update.run();
+		const res = await update.run();
+		if (!res.meta?.changes) {
+			return c.json({ error: t("err.not_found") }, 404);
+		}
 	} else {
 		// One transaction. The status guard rolls the edit back if a moderator
 		// deleted or spammed the comment since the read above; the attach guard

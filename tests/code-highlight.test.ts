@@ -31,7 +31,7 @@ const root = (blocks: Block[]) => ({ querySelectorAll: () => blocks }) as unknow
 const settle = () => new Promise((r) => setTimeout(r, 20));
 
 let scripts: Script[];
-let win: { __garrulHighlight?: Fn };
+let win: { __garrulHighlight?: Fn; __garrulHighlightCss?: string };
 
 beforeEach(() => {
 	vi.resetModules();
@@ -85,16 +85,45 @@ describe("code-highlight loader", () => {
 		expect(fn).toHaveBeenCalledTimes(2);
 	});
 
-	it("keeps blocks plain when the script fails, and never retries", async () => {
+	it("keeps blocks plain when the script fails, resets loading, and retries on subsequent calls (#9)", async () => {
 		const m = await load();
 		m.setCodeHighlight("https://c.example");
 		const a = block("a");
 		m.highlightCode(root([a]));
+		expect(scripts).toHaveLength(1);
 		scripts[0]?.onerror?.();
 		await settle();
 		expect(a.html).toBeUndefined();
-		m.highlightCode(root([block("b")]));
-		expect(scripts).toHaveLength(1);
+
+		m.highlightCode(root([a]));
+		expect(scripts).toHaveLength(2);
+		win.__garrulHighlight = (code) => `hl:${code}`;
+		scripts[1]?.onload?.();
+		await settle();
+		expect(a.html).toBe("frag:hl:a");
+	});
+
+	it("resets on timeout and reuses a late-arriving global without injecting a duplicate script (#9)", async () => {
+		vi.useFakeTimers();
+		try {
+			const m = await load();
+			m.setCodeHighlight("https://c.example");
+			const a = block("a");
+			m.highlightCode(root([a]));
+			expect(scripts).toHaveLength(1);
+
+			await vi.advanceTimersByTimeAsync(20_000);
+			expect(a.html).toBeUndefined();
+
+			// Late-arriving bundle sets global after timeout: reuse without second <script>.
+			win.__garrulHighlight = (code) => `late:${code}`;
+			m.highlightCode(root([a]));
+			await vi.runAllTimersAsync();
+			expect(scripts).toHaveLength(1);
+			expect(a.html).toBe("frag:late:a");
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 
 	it("keeps a block plain when highlighting throws and goes on", async () => {
@@ -151,5 +180,39 @@ describe("code-highlight loader", () => {
 		expect(old.html).toBeUndefined();
 		expect(fresh.html).toBe("frag:fresh");
 		expect(fn).toHaveBeenCalledTimes(1);
+	});
+
+	it("injects __garrulHighlightCss once into the owning shadow root (#17c)", async () => {
+		const appendedStyles: { attrs: Record<string, string>; textContent: string }[] = [];
+		const shadowRoot = {
+			appendChild(el: { attrs: Record<string, string>; textContent: string }) {
+				appendedStyles.push(el);
+			},
+		};
+		vi.stubGlobal("document", {
+			createElement: () => ({
+				attrs: {} as Record<string, string>,
+				textContent: "",
+				setAttribute(k: string, v: string) {
+					this.attrs[k] = v;
+				},
+			}),
+			head: { appendChild: (s: Script) => scripts.push(s) },
+			createRange: () => ({ createContextualFragment: (html: string) => `frag:${html}` }),
+		});
+
+		const m = await load();
+		m.setCodeHighlight("https://c.example");
+		const a = { ...block("a"), getRootNode: () => shadowRoot } as unknown as Block;
+		const b = { ...block("b"), getRootNode: () => shadowRoot } as unknown as Block;
+		m.highlightCode(root([a, b]));
+		win.__garrulHighlight = (code) => code;
+		win.__garrulHighlightCss = ".hljs-keyword{color:red}";
+		scripts[0]?.onload?.();
+		await settle();
+
+		expect(appendedStyles).toHaveLength(1);
+		expect(appendedStyles[0]?.attrs["data-garrul-hl"]).toBe("");
+		expect(appendedStyles[0]?.textContent).toBe(".hljs-keyword{color:red}");
 	});
 });

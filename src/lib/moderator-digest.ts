@@ -32,6 +32,7 @@ import {
 	markModeratorNotificationsSent,
 	type PendingModeratorNotification,
 } from "../db/queries";
+import { CronBudget } from "./cron-budget";
 import { emailConfigured, sendEmail } from "./email";
 import { reserveSend, type SendBudget } from "./email-budget";
 import { log } from "./log";
@@ -165,6 +166,7 @@ const renderHtml = (params: {
 export const runModeratorDigest = async (
 	env: Bindings,
 	now: number = Date.now(),
+	budget: CronBudget = new CronBudget(),
 ): Promise<void> => {
 	if (!emailConfigured(env)) return;
 	const from = env.EMAIL_FROM;
@@ -185,6 +187,7 @@ export const runModeratorDigest = async (
 	);
 	if (recipients.length === 0) return;
 
+	if (!budget.tryReserve({ queries: 1 })) return;
 	const pending = await listPendingModeratorNotifications(
 		env.DB,
 		now - DEBOUNCE_MS,
@@ -197,9 +200,21 @@ export const runModeratorDigest = async (
 	if (items.length === 0) {
 		// Everything was handled inside the debounce window. Clear the rows so the
 		// next tick doesn't rescan them forever.
+		if (!budget.tryReserve({ queries: 1 })) return;
 		await markModeratorNotificationsSent(env.DB, ids);
 		return;
 	}
+
+	if (budget.maxFetches <= 0) return;
+	if (recipients.length > budget.maxFetches) {
+		log.warn("moderator.digest.recipients_capped", {
+			configured: recipients.length,
+			limit: budget.maxFetches,
+			dropped: recipients.length - budget.maxFetches,
+		});
+	}
+	const effectiveRecipients = recipients.slice(0, budget.maxFetches);
+	if (!budget.tryReserve({ fetches: effectiveRecipients.length, queries: 2 })) return;
 
 	const html = renderHtml({ adminBase: publicBase, items });
 	const subject =
@@ -232,7 +247,7 @@ export const runModeratorDigest = async (
 
 	let anySent = false;
 	let undelivered = 0;
-	for (const to of recipients) {
+	for (const to of effectiveRecipients) {
 		if (await sendEmail(env, { to, from, subject, html })) anySent = true;
 		else undelivered++;
 	}
@@ -245,7 +260,7 @@ export const runModeratorDigest = async (
 		if (undelivered > 0) {
 			log.warn("moderator digest partially undelivered", {
 				undelivered,
-				recipients: recipients.length,
+				recipients: effectiveRecipients.length,
 			});
 		}
 		await markModeratorNotificationsSent(env.DB, ids);

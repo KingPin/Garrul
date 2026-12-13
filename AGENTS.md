@@ -622,7 +622,7 @@ writing a comment. Both surfaces default **off** and are server-gated:
 
 - Fenced code with a language tag (`pre > code.language-*`) is colored in the browser. The lazy highlighter is `/embed-highlight.js`.
 - The flag is `code_highlight_enabled`: panel-only (Admin → Settings → Features, label "Code highlighting"), default on, no env var. `/api/v1/config` and bootstrap's `config` carry it. A change takes effect on each reader's next mount (the settings memo lags up to 60 s). Open tabs keep their state.
-- `embed.js` loads `embed-highlight.js` from the same origin, with `?h=<content hash>`. It loads only when the flag is on and a rendered comment or preview holds a `pre > code.language-*` block. Blocks over 2,000 characters and untagged or unknown-language blocks stay plain, and so does every block after a page has spent 200 ms highlighting.
+- `embed.js` loads `embed-highlight.js` from the same origin, with `?h=<content hash>`. It loads only when the flag is on and a rendered comment or preview holds a `pre > code.language-*` block, and carries both the syntax-highlighting runtime and its `--gr-code-*`/`.hljs-*` stylesheet so pages without tagged code blocks do not ship them in `embed.js`. Blocks over 2,000 characters and untagged or unknown-language blocks stay plain, and so does every block after a page has spent 200 ms highlighting.
 - The highlighter has its own 40 KB gzipped budget, checked by `npm run size` (`scripts/check-bundle-size.ts`).
 - Colors come from eight `--garrul-code-*` tokens (see `docs/THEMING.md`).
 
@@ -799,7 +799,7 @@ notice instead of reading as "not your comment".
 
 ### Image uploads (optional)
 
-When the operator enables uploads, a signed-in reader (never an anonymous one) can attach up to four images to a comment, by the attach button or by paste. The widget compresses stills in the browser (1600 px long edge, WebP 0.85, JPEG fallback) and loads that code lazily from `/embed-upload.js` (own 8 KB gzipped budget). GIFs upload as they are. Each file is at most 2 MiB; JPEG, PNG, WebP and GIF only.
+When the operator enables uploads, a signed-in reader (never an anonymous one) can attach up to four images to a comment, by the attach button or by paste. The widget compresses stills in the browser (1600 px long edge, WebP 0.85 stepping down through 0.7 and 0.5 when oversized, JPEG fallback) and loads the image-upload and compression flow lazily from `/embed-upload.js` (own 8 KB gzipped budget). GIFs upload as they are. Each file is at most 2 MiB; JPEG, PNG, WebP and GIF only.
 
 - `GET /api/v1/config` reports `image_uploads_enabled`, `image_origin`, `max_images_per_comment` and `max_image_bytes`. There is no extra request at mount.
 - `POST /api/v1/uploads` stores one image in the operator's R2 bucket. Errors: `413 too_large`, `415 bad_type`, `429 rate_limited`, `500 storage_failed`, `404 disabled`.
@@ -1274,7 +1274,8 @@ The frame has no `data-*` attributes of its own, so post metadata
 travels as query parameters: `?title=`, `?url=` and `?published=` land
 on `data-title`, `data-url` and `data-published` inside the frame.
 `?published=` is optional and is left off the frame entirely when empty,
-so the widget sees "absent" rather than an empty string. Build the `src`
+so the widget sees "absent" rather than an empty string. (`?api=` is
+ignored; the iframe always binds to its own origin.) Build the `src`
 with `URLSearchParams` (as above) so the values are encoded.
 
 `?lang=` is the iframe's equivalent of `data-lang` — it lands on both

@@ -8,6 +8,7 @@
  */
 import { afterEach, describe, it, expect, vi } from "vitest";
 import { setTelegramDigest, upsertTelegramLink } from "../src/db/queries";
+import { CronBudget } from "../src/lib/cron-budget";
 import { runTelegramDigest } from "../src/lib/telegram-digest";
 import { ADMIN_ID, MOD_ID, adminHarness } from "./helpers/admin-sqlite";
 
@@ -81,5 +82,52 @@ describe("runTelegramDigest", () => {
 		expect(sent).toHaveLength(2);
 		await runTelegramDigest(env, NOW + DAY);
 		expect(sent).toHaveLength(4);
+	});
+
+	it("caps and warns at 40 opted-in chats instead of stalling, and defers when fewer fetches remain", async () => {
+		const { env, sqlite, sent, lastSent } = setup();
+		const insUser = sqlite.prepare(
+			"INSERT INTO users (id, provider, provider_id, name, role, created_at) VALUES (?, 'github', ?, ?, 'moderator', 1)",
+		);
+		for (let i = 0; i < 41; i++) {
+			const uid = `tg_u_${i}`;
+			insUser.run(uid, `gh_${i}`, `Mod ${i}`);
+			await upsertTelegramLink(env.DB, {
+				tg_user_id: String(1000 + i),
+				tg_chat_id: String(2000 + i),
+				user_id: uid,
+			});
+			await setTelegramDigest(env.DB, uid, true);
+		}
+
+		const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+		try {
+			// Busy tick with fewer than 40 fetches remaining defers cleanly without stamping clock.
+			const tightBudget = new CronBudget({ maxFetches: 40, maxQueries: 45 });
+			tightBudget.record({ fetches: 5 });
+			await runTelegramDigest(env, NOW, tightBudget);
+			expect(sent).toHaveLength(0);
+			expect(lastSent()).toBeUndefined();
+
+			// Fresh tick caps fan-out to 40, warns, sends 40, and stamps clock.
+			await runTelegramDigest(env, NOW, new CronBudget());
+			expect(sent).toHaveLength(40);
+			expect(lastSent()).toBe(String(NOW));
+
+			const warnLogs = logSpy.mock.calls
+				.map((c) => String(c[0]))
+				.filter((line) => line.includes("telegram.digest.recipients_capped"));
+			expect(warnLogs.length).toBeGreaterThanOrEqual(1);
+			const parsed = JSON.parse(warnLogs[0]!) as {
+				configured: number;
+				limit: number;
+				dropped: number;
+			};
+			expect(parsed.configured).toBe(41);
+			expect(parsed.limit).toBe(40);
+			expect(parsed.dropped).toBe(1);
+		} finally {
+			logSpy.mockRestore();
+		}
 	});
 });

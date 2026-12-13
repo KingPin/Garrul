@@ -111,7 +111,8 @@ describe("0031 admin indexes", () => {
 describe("public reads the status index must not capture", () => {
 	it("the feed query starts from the post, not every approved comment", async () => {
 		await listLatestApprovedComments(db, "hello", 50);
-		expect(plan()).toContain("comments_post_idx (post_slug=?)");
+		expect(plan()).toContain("comments_post_status_created_id_idx (post_slug=? AND status=?)");
+		expect(plan()).not.toContain("TEMP B-TREE FOR ORDER BY");
 		expect(plan()).not.toContain("comments_status_created_idx");
 	});
 

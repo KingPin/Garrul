@@ -11,6 +11,7 @@ src/widget/embed.bundled.ts
 src/widget/embed-highlight.bundled.ts
 src/widget/embed-upload.bundled.ts
 src/widget/styles.gen.ts
+src/widget/highlight-styles.gen.ts
 src/agents.bundled.ts
 src/lib/version.gen.ts
 

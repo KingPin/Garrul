@@ -450,3 +450,47 @@ describe("telegram dispatch never logs the bot token", () => {
 		expect(failCall?.[1]).toMatchObject({ error: expect.stringContaining("***") });
 	});
 });
+
+describe("postOnce cancels unread response bodies (#13)", () => {
+	let warnSpy: ReturnType<typeof vi.spyOn>;
+
+	beforeEach(() => {
+		warnSpy = vi.spyOn(log, "warn").mockImplementation(() => {});
+	});
+
+	afterEach(() => {
+		vi.unstubAllGlobals();
+		warnSpy.mockRestore();
+	});
+
+	it.each([200, 302, 500])("cancels unread body on HTTP %i responses", async (status) => {
+		const cancel = vi.fn(async () => {});
+		vi.stubGlobal(
+			"fetch",
+			vi.fn(async () => ({
+				ok: status >= 200 && status < 300,
+				status,
+				body: { cancel },
+			})),
+		);
+		await dispatchWebhook(makeEnv("https://example.org/hook"), payload);
+		expect(cancel).toHaveBeenCalledTimes(1);
+	});
+
+	it("still treats a 2xx delivery as ok when body.cancel() rejects", async () => {
+		const cancel = vi.fn(async () => {
+			throw new Error("stream already closed");
+		});
+		vi.stubGlobal(
+			"fetch",
+			vi.fn(async () => ({
+				ok: true,
+				status: 200,
+				body: { cancel },
+			})),
+		);
+		await dispatchWebhook(makeEnv("https://example.org/hook"), payload);
+		expect(cancel).toHaveBeenCalledTimes(1);
+		expect(warnSpy).not.toHaveBeenCalledWith("webhook.failed", expect.anything());
+	});
+});

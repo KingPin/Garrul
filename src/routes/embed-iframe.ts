@@ -14,9 +14,8 @@
  * iframe-resizer.js (~30KB and a maintenance liability) since we own
  * both ends of the channel.
  *
- * Query params (all optional):
- *   ?api=https://comments.example.com — override the API origin (default:
- *     same origin as this route, which is the common case)
+ * Query params (all optional; `?api=` is ignored — the frame always uses its
+ * own origin):
  *   ?title=...                        — passed through to data-title
  *   ?url=...                          — passed through to data-url
  *   ?published=...                    — passed through to data-published
@@ -365,26 +364,23 @@ const renderShell = (c: Context<{ Bindings: Bindings }>, slug: string) => {
 	if (!cfg) return c.text("invalid slug", 400);
 	const { apiBase, theme, docLang, parentOrigin } = cfg;
 
-	// CSP: third-party origins we contact are apiBase (embed.js + API calls)
-	// and Turnstile (anonymous bot check). frame-ancestors pins who may frame
-	// this page to the same list the API already gates on.
-	const apiOrigin = apiBase;
+	// CSP: scripts, API calls, and the Turnstile indirection frame all stay
+	// pinned to `'self'` (plus Turnstile's origin). `frame-ancestors` and
+	// `parentOrigin` stay gated on `ALLOWED_ORIGINS`.
 	const csp = [
 		"default-src 'none'",
-		`script-src ${apiOrigin} ${TURNSTILE_ORIGIN} 'unsafe-inline'`,
-		`connect-src ${apiOrigin} ${TURNSTILE_ORIGIN}`,
-		// `apiOrigin` as well as Turnstile's own: the widget does not frame
-		// challenges.cloudflare.com directly, it frames `${apiBase}/embed/
-		// turnstile-frame` and *that* page hosts CF's script (see the route above
+		`script-src 'self' ${TURNSTILE_ORIGIN} 'unsafe-inline'`,
+		`connect-src 'self' ${TURNSTILE_ORIGIN}`,
+		// `'self'` as well as Turnstile's own: the widget does not frame
+		// challenges.cloudflare.com directly, it frames `/embed/turnstile-frame`
+		// on this Worker and *that* page hosts CF's script (see the route above
 		// — the indirection is what keeps the parent origin out of CF's referrer
 		// and lets the frame carry its own CSP). Listing only Turnstile here
 		// blocked the gate on this route, which anonymous posting cannot survive:
 		// the API requires a Turnstile token from an anonymous author whether or
 		// not the operator configured Turnstile, so the post came back 400 with
-		// nothing on screen explaining why. Not a new grant — `apiOrigin` is
-		// already trusted for script and connect two lines up, and is either this
-		// Worker or an ALLOWED_ORIGINS entry.
-		`frame-src ${apiOrigin} ${TURNSTILE_ORIGIN}`,
+		// nothing on screen explaining why.
+		`frame-src 'self' ${TURNSTILE_ORIGIN}`,
 		"style-src 'unsafe-inline'",
 		"img-src data: https:",
 		"font-src data:",
@@ -417,21 +413,15 @@ const renderShell = (c: Context<{ Bindings: Bindings }>, slug: string) => {
   if (!parentOrigin) return;
   var lastHeight = 0;
   var post = function () {
-    var h = Math.max(
-      document.documentElement.scrollHeight,
-      document.body.scrollHeight
-    );
+    // Measure body (not the root element viewport) so the frame can shrink back.
+    var h = document.body.scrollHeight;
     if (h === lastHeight) return;
     lastHeight = h;
     window.parent.postMessage({ type: "garrul:height", height: h }, parentOrigin);
   };
-  // Initial + ResizeObserver covers most cases. MutationObserver catches
-  // Shadow DOM widget updates that don't trigger a body resize (e.g. the
-  // skeleton-to-tree swap, which can shrink the page).
+  // ResizeObserver tracks Shadow DOM host size changes across growth and collapse.
   var ro = new ResizeObserver(post);
   ro.observe(document.body);
-  var mo = new MutationObserver(post);
-  mo.observe(document.body, { childList: true, subtree: true });
   window.addEventListener("load", post);
   setTimeout(post, 100);
   // The frame is as tall as its content, so the widget's scrollIntoView on a

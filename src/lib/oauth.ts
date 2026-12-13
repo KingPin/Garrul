@@ -91,14 +91,22 @@ const profileName = (...candidates: (string | null | undefined)[]): string => {
 	return "user";
 };
 
+const OAUTH_TIMEOUT_MS = 10_000;
+
 const fetchGithubProfile = async (token: string): Promise<ProviderProfile> => {
 	const headers = {
 		authorization: `Bearer ${token}`,
 		accept: "application/vnd.github+json",
 		"user-agent": "garrul",
 	};
-	const userRes = await fetch("https://api.github.com/user", { headers });
-	if (!userRes.ok) throw new Error(`github user fetch ${userRes.status}`);
+	const userRes = await fetch("https://api.github.com/user", {
+		headers,
+		signal: AbortSignal.timeout(OAUTH_TIMEOUT_MS),
+	});
+	if (!userRes.ok) {
+		await userRes.body?.cancel().catch(() => {});
+		throw new Error(`github user fetch ${userRes.status}`);
+	}
 	const u = (await userRes.json()) as {
 		id: number;
 		login: string;
@@ -113,6 +121,7 @@ const fetchGithubProfile = async (token: string): Promise<ProviderProfile> => {
 	let email: string | null = null;
 	const emailsRes = await fetch("https://api.github.com/user/emails", {
 		headers,
+		signal: AbortSignal.timeout(OAUTH_TIMEOUT_MS),
 	});
 	if (emailsRes.ok) {
 		const emails = (await emailsRes.json()) as {
@@ -124,6 +133,8 @@ const fetchGithubProfile = async (token: string): Promise<ProviderProfile> => {
 			emails.find((e) => e.primary && e.verified)?.email ??
 			emails.find((e) => e.verified)?.email ??
 			null;
+	} else {
+		await emailsRes.body?.cancel().catch(() => {});
 	}
 
 	return {
@@ -137,9 +148,15 @@ const fetchGithubProfile = async (token: string): Promise<ProviderProfile> => {
 const fetchGoogleProfile = async (token: string): Promise<ProviderProfile> => {
 	const res = await fetch(
 		"https://openidconnect.googleapis.com/v1/userinfo",
-		{ headers: { authorization: `Bearer ${token}` } },
+		{
+			headers: { authorization: `Bearer ${token}` },
+			signal: AbortSignal.timeout(OAUTH_TIMEOUT_MS),
+		},
 	);
-	if (!res.ok) throw new Error(`google userinfo ${res.status}`);
+	if (!res.ok) {
+		await res.body?.cancel().catch(() => {});
+		throw new Error(`google userinfo ${res.status}`);
+	}
 	const u = (await res.json()) as {
 		sub: string;
 		email?: string;
@@ -164,9 +181,15 @@ const fetchFacebookProfile = async (
 ): Promise<ProviderProfile> => {
 	const res = await fetch(
 		"https://graph.facebook.com/v21.0/me?fields=id,name,email,picture.type(large)",
-		{ headers: { authorization: `Bearer ${token}` } },
+		{
+			headers: { authorization: `Bearer ${token}` },
+			signal: AbortSignal.timeout(OAUTH_TIMEOUT_MS),
+		},
 	);
-	if (!res.ok) throw new Error(`facebook me ${res.status}`);
+	if (!res.ok) {
+		await res.body?.cancel().catch(() => {});
+		throw new Error(`facebook me ${res.status}`);
+	}
 	const u = (await res.json()) as {
 		id: string;
 		name?: string;
@@ -189,9 +212,15 @@ const fetchTwitterProfile = async (
 ): Promise<ProviderProfile> => {
 	const res = await fetch(
 		"https://api.twitter.com/2/users/me?user.fields=profile_image_url",
-		{ headers: { authorization: `Bearer ${token}` } },
+		{
+			headers: { authorization: `Bearer ${token}` },
+			signal: AbortSignal.timeout(OAUTH_TIMEOUT_MS),
+		},
 	);
-	if (!res.ok) throw new Error(`twitter me ${res.status}`);
+	if (!res.ok) {
+		await res.body?.cancel().catch(() => {});
+		throw new Error(`twitter me ${res.status}`);
+	}
 	const { data } = (await res.json()) as {
 		data?: {
 			id: string;
@@ -219,8 +248,12 @@ const fetchDiscordProfile = async (
 ): Promise<ProviderProfile> => {
 	const res = await fetch("https://discord.com/api/users/@me", {
 		headers: { authorization: `Bearer ${token}` },
+		signal: AbortSignal.timeout(OAUTH_TIMEOUT_MS),
 	});
-	if (!res.ok) throw new Error(`discord me ${res.status}`);
+	if (!res.ok) {
+		await res.body?.cancel().catch(() => {});
+		throw new Error(`discord me ${res.status}`);
+	}
 	const u = (await res.json()) as {
 		id: string;
 		username: string;
@@ -433,11 +466,12 @@ const HANDOFF_TTL = 60;
 export const issueHandoff = async (
 	kv: KVNamespace,
 	user_id: string,
+	created_at = Date.now(),
 ): Promise<string> => {
 	const token = randomHex(24);
 	await kv.put(
 		`oauth:handoff:${token}`,
-		JSON.stringify({ user_id, created_at: Date.now() }),
+		JSON.stringify({ user_id, created_at }),
 		{ expirationTtl: HANDOFF_TTL },
 	);
 	return token;
@@ -446,14 +480,23 @@ export const issueHandoff = async (
 export const consumeHandoff = async (
 	kv: KVNamespace,
 	token: string,
-): Promise<string | null> => {
+): Promise<{ user_id: string; created_at: number } | null> => {
 	if (!/^[0-9a-f]{48}$/.test(token)) return null;
 	const raw = await kv.get(`oauth:handoff:${token}`);
 	if (!raw) return null;
 	await kv.delete(`oauth:handoff:${token}`);
 	try {
-		const parsed = JSON.parse(raw) as { user_id?: string };
-		return parsed.user_id ?? null;
+		const parsed = JSON.parse(raw) as { user_id?: unknown; created_at?: unknown };
+		if (
+			typeof parsed.user_id !== "string" ||
+			parsed.user_id.length === 0 ||
+			typeof parsed.created_at !== "number" ||
+			!Number.isFinite(parsed.created_at) ||
+			parsed.created_at <= 0
+		) {
+			return null;
+		}
+		return { user_id: parsed.user_id, created_at: parsed.created_at };
 	} catch {
 		return null;
 	}
@@ -558,14 +601,16 @@ export const exchangeCodeForToken = async (
 			method: "POST",
 			headers,
 			body,
+			signal: AbortSignal.timeout(OAUTH_TIMEOUT_MS),
 		});
 		// Only GitHub's block gets the rapid retry. Every other provider's 429
 		// is a real rate limit whose Retry-After should be honoured.
 		if (provider !== "github" || res.status !== 429 || attempt >= TOKEN_EXCHANGE_ATTEMPTS) break;
-		await res.body?.cancel();
+		await res.body?.cancel().catch(() => {});
 		await new Promise((r) => setTimeout(r, TOKEN_EXCHANGE_RETRY_DELAY_MS));
 	}
 	if (!res.ok) {
+		await res.body?.cancel().catch(() => {});
 		const retryAfter = res.headers.get("retry-after");
 		throw new ProviderHttpError(
 			res.status,

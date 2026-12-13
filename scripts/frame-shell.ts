@@ -2,11 +2,12 @@
  * The static iframe shell's files (public/embed/index.html + _headers block),
  * kept pure so tests can check them without running a build.
  *
- * The CSP is what the Worker route sends for `/embed/<slug>`, with two
- * differences that follow from being static. The origin list is the whole
- * ALLOWED_ORIGINS set plus 'self', because no request-time `?api=` is known.
- * And there is no 'unsafe-inline' for scripts: the shell's logic is
- * /embed/frame.js, not an inline block.
+ * The CSP matches the Worker route for `/embed/<slug>`, with two
+ * differences that follow from being static: `frame-ancestors` bakes the whole
+ * ALLOWED_ORIGINS set plus `'self'` (while `script-src`, `connect-src`, and
+ * `frame-src` stay locked to `'self'` + Turnstile since `?api=` is ignored),
+ * and there is no `'unsafe-inline'` for scripts because the shell's logic is
+ * `/embed/frame.js`.
  */
 import { parseTomlVars } from "./upgrade/toml-vars";
 
@@ -50,9 +51,9 @@ export const frameShellCsp = ({ allowed }: FrameBuildEnv): string => {
 	const origins = ["'self'", ...allowed].join(" ");
 	return [
 		"default-src 'none'",
-		`script-src ${origins} ${TURNSTILE_ORIGIN}`,
-		`connect-src ${origins} ${TURNSTILE_ORIGIN}`,
-		`frame-src ${origins} ${TURNSTILE_ORIGIN}`,
+		`script-src 'self' ${TURNSTILE_ORIGIN}`,
+		`connect-src 'self' ${TURNSTILE_ORIGIN}`,
+		`frame-src 'self' ${TURNSTILE_ORIGIN}`,
 		"style-src 'unsafe-inline'",
 		"img-src data: https:",
 		"font-src data:",

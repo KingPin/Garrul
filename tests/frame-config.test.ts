@@ -20,10 +20,13 @@ describe("frameConfig", () => {
 		expect(cfg("", "x".repeat(200))).not.toBeNull();
 	});
 
-	it("honors ?api= only for an allowlisted origin", () => {
-		expect(cfg("api=https://blog.example.com/x")?.apiBase).toBe("https://blog.example.com");
+	it("ignores ?api= even for an allowlisted origin and binds to self", () => {
+		expect(cfg("api=https://blog.example.com/x")?.apiBase).toBe(SELF);
 		expect(cfg("api=https://evil.example")?.apiBase).toBe(SELF);
 		expect(cfg("api=javascript:alert(1)")?.apiBase).toBe(SELF);
+		expect(cfg("api=https://blog.example.com&parent_origin=https://blog.example.com")?.parentOrigin).toBe(
+			"https://blog.example.com",
+		);
 	});
 
 	it("accepts a parent origin only when bare and allowlisted, or self", () => {
@@ -45,6 +48,9 @@ describe("frameConfig", () => {
 		expect(data("mode=reactions").mode).toBe("reactions");
 		expect(data("mode=x")).not.toHaveProperty("mode");
 		expect(data("")).not.toHaveProperty("published");
+		expect(data("")).not.toHaveProperty("title");
+		expect(data("")).not.toHaveProperty("url");
+		expect(data("")).not.toHaveProperty("lang");
 	});
 
 	it("claims the same <html lang> the server's matcher would", () => {

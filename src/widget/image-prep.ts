@@ -34,6 +34,8 @@ function encode(c: Surface, type: string, quality: number): Promise<Blob | null>
 	return new Promise((res) => c.toBlob(res, type, quality));
 }
 
+const QUALITIES = [0.85, 0.7, 0.5] as const;
+
 export async function prepareImage(
 	file: File,
 	opts: { maxEdge: number; maxBytes: number },
@@ -44,22 +46,41 @@ export async function prepareImage(
 	try {
 		// createImageBitmap applies EXIF orientation.
 		const bmp = await createImageBitmap(file);
-		const { w, h } = fitWithin(bmp.width, bmp.height, opts.maxEdge);
-		const c = makeCanvas(w, h);
-		const ctx = c.getContext("2d") as CanvasRenderingContext2D | null;
-		if (!ctx) return "failed";
-		ctx.drawImage(bmp, 0, 0, w, h);
-		bmp.close?.();
-		let out = await encode(c, "image/webp", 0.85);
-		if (!out || out.type !== "image/webp") {
-			// No WebP encoder: JPEG has no alpha, so redraw on white.
-			ctx.globalCompositeOperation = "destination-over";
-			ctx.fillStyle = "#fff";
-			ctx.fillRect(0, 0, w, h);
-			out = await encode(c, "image/jpeg", 0.85);
+		let c: Surface;
+		let ctx: CanvasRenderingContext2D | null;
+		let w: number;
+		let h: number;
+		try {
+			({ w, h } = fitWithin(bmp.width, bmp.height, opts.maxEdge));
+			c = makeCanvas(w, h);
+			ctx = c.getContext("2d") as CanvasRenderingContext2D | null;
+			if (!ctx) return "failed";
+			ctx.drawImage(bmp, 0, 0, w, h);
+		} finally {
+			bmp.close?.();
 		}
-		if (!out) return "failed";
-		return out.size <= opts.maxBytes ? out : "too_large";
+
+		let out = await encode(c, "image/webp", QUALITIES[0]);
+		if (out && out.type === "image/webp") {
+			if (out.size <= opts.maxBytes) return out;
+			for (const q of QUALITIES.slice(1)) {
+				out = await encode(c, "image/webp", q);
+				if (!out) return "failed";
+				if (out.size <= opts.maxBytes) return out;
+			}
+			return "too_large";
+		}
+
+		// No WebP encoder: JPEG has no alpha, so paint white behind once, then step down quality.
+		ctx.globalCompositeOperation = "destination-over";
+		ctx.fillStyle = "#fff";
+		ctx.fillRect(0, 0, w, h);
+		for (const q of QUALITIES) {
+			out = await encode(c, "image/jpeg", q);
+			if (!out) return "failed";
+			if (out.size <= opts.maxBytes) return out;
+		}
+		return "too_large";
 	} catch {
 		return "failed";
 	}

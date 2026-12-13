@@ -78,7 +78,7 @@ export const autoSizeTextarea = (
 	// have to be added back or the content clips by ~2px and scrolls. Measured
 	// rather than hardcoded so a host restyling `--garrul-*` can't break it.
 	const chrome = ta.offsetHeight - ta.clientHeight;
-	const cap = viewportHeight * AUTOSIZE_MAX_VIEWPORT_FRACTION;
+	const cap = Math.max(240, viewportHeight * AUTOSIZE_MAX_VIEWPORT_FRACTION);
 	// CSS `min-height` is the floor for short content — an empty reply box stays
 	// the 4em it has always been, so this only ever grows things.
 	const next = `${Math.round(Math.min(ta.scrollHeight + chrome, cap))}px`;

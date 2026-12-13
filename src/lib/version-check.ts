@@ -83,6 +83,22 @@ const isBehind = (current: string, latest: string): boolean => {
 	return false;
 };
 
+const VERSION_CHECK_TIMEOUT_MS = 8_000;
+
+const defaultReleaseUrl = (tag: string): string =>
+	`https://github.com/${REPO_OWNER}/${REPO_NAME}/releases/tag/${encodeURIComponent(tag)}`;
+
+const safeReleaseUrl = (raw: unknown, tag: string): string => {
+	if (typeof raw === "string") {
+		try {
+			if (new URL(raw).protocol === "https:") return raw;
+		} catch {
+			// Fall through to the canonical GitHub release URL.
+		}
+	}
+	return defaultReleaseUrl(tag);
+};
+
 const fetchFromGitHub = async (
 	env: Env,
 ): Promise<{ latest: string; url: string } | null> => {
@@ -96,9 +112,10 @@ const fetchFromGitHub = async (
 	try {
 		const res = await fetch(
 			`https://api.github.com/repos/${REPO_OWNER}/${REPO_NAME}/releases/latest`,
-			{ headers },
+			{ headers, signal: AbortSignal.timeout(VERSION_CHECK_TIMEOUT_MS) },
 		);
 		if (!res.ok) {
+			await res.body?.cancel().catch(() => {});
 			log.warn("version_check.failed", {
 				status: res.status,
 				owner: REPO_OWNER,
@@ -116,10 +133,7 @@ const fetchFromGitHub = async (
 			return null;
 		}
 		const tag = (body as { tag_name: string }).tag_name;
-		const url =
-			typeof (body as { html_url?: unknown }).html_url === "string"
-				? (body as { html_url: string }).html_url
-				: `https://github.com/${REPO_OWNER}/${REPO_NAME}/releases/tag/${tag}`;
+		const url = safeReleaseUrl((body as { html_url?: unknown }).html_url, tag);
 		return { latest: tag, url };
 	} catch (err) {
 		log.warn("version_check.failed", { error: (err as Error).message });
@@ -137,7 +151,11 @@ const readCache = async (env: Env): Promise<CacheEntry | null> => {
 			parsed !== null &&
 			typeof (parsed as { kind?: unknown }).kind === "string"
 		) {
-			return parsed as CacheEntry;
+			const entry = parsed as CacheEntry;
+			if (entry.kind === "ok") {
+				return { ...entry, url: safeReleaseUrl(entry.url, entry.latest) };
+			}
+			return entry;
 		}
 		return null;
 	} catch {
@@ -224,9 +242,10 @@ const fetchRecentReleasesFromGitHub = async (
 	try {
 		const res = await fetch(
 			`https://api.github.com/repos/${REPO_OWNER}/${REPO_NAME}/releases?per_page=${RECENT_RELEASES_LIMIT}`,
-			{ headers },
+			{ headers, signal: AbortSignal.timeout(VERSION_CHECK_TIMEOUT_MS) },
 		);
 		if (!res.ok) {
+			await res.body?.cancel().catch(() => {});
 			log.warn("releases_fetch.failed", {
 				status: res.status,
 				owner: REPO_OWNER,
@@ -256,10 +275,7 @@ const fetchRecentReleasesFromGitHub = async (
 			out.push({
 				tag,
 				name: typeof r.name === "string" && r.name ? r.name : tag,
-				url:
-					typeof r.html_url === "string"
-						? r.html_url
-						: `https://github.com/${REPO_OWNER}/${REPO_NAME}/releases/tag/${tag}`,
+				url: safeReleaseUrl(r.html_url, tag),
 				publishedAt:
 					typeof r.published_at === "string" ? r.published_at : "",
 				bodyHtml: renderMarkdown(typeof r.body === "string" ? r.body : ""),
@@ -284,7 +300,17 @@ const readReleasesCache = async (
 			parsed !== null &&
 			typeof (parsed as { kind?: unknown }).kind === "string"
 		) {
-			return parsed as ReleasesCacheEntry;
+			const entry = parsed as ReleasesCacheEntry;
+			if (entry.kind === "ok") {
+				return {
+					...entry,
+					releases: entry.releases.map((r) => ({
+						...r,
+						url: safeReleaseUrl(r.url, r.tag),
+					})),
+				};
+			}
+			return entry;
 		}
 		return null;
 	} catch {

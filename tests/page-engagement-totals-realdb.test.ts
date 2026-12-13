@@ -108,4 +108,25 @@ describe("page-engagement totals", () => {
 		expect(await getPageVote(db, "nope", null)).toEqual({ score_up: 0, score_down: 0, my_vote: 0 });
 		expect(await listPageReactions(db, "nope")).toEqual([]);
 	});
+
+	it("keeps page_reactions and page_reaction_totals atomic when recount fails on toggle-on", async () => {
+		sqlite.exec(`
+			CREATE TRIGGER abort_page_reaction_totals_insert
+			BEFORE INSERT ON page_reaction_totals
+			BEGIN
+				SELECT RAISE(ABORT, 'recount failed');
+			END;
+		`);
+
+		await expect(togglePageReaction(db, SLUG, "u0", "fire")).rejects.toThrow("recount failed");
+
+		const sourceCount = sqlite
+			.prepare("SELECT COUNT(*) AS n FROM page_reactions")
+			.get() as { n: number };
+		const totalCount = sqlite
+			.prepare("SELECT COUNT(*) AS n FROM page_reaction_totals")
+			.get() as { n: number };
+		expect(sourceCount.n).toBe(0);
+		expect(totalCount.n).toBe(0);
+	});
 });

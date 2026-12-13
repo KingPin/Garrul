@@ -309,4 +309,31 @@ describe("counts — cache key varies by include set", () => {
 		expect(second.headers.get("cache-control")).toBe("public, max-age=60");
 		expect(((await second.json()) as { counts: Record<string, number> }).counts).toEqual({ a: 1 });
 	});
+
+	it("hashes 100 long slugs into a short cache key and keeps include sets distinct (#11)", async () => {
+		const slugs = Array.from({ length: 100 }, (_, i) =>
+			`post-${String(i).padStart(3, "0")}-${"x".repeat(190)}`,
+		);
+		const { app, env } = mkApp({
+			comments: [{ post_slug: slugs[0]!, status: "approved" }],
+			votes: [{ post_slug: slugs[0]!, value: 1 }],
+			settings: { page_votes_enabled: "true" },
+		});
+		const q = slugs.join(",");
+		const resPlain = await get(app, env, `/?slugs=${q}`);
+		expect(resPlain.status).toBe(200);
+		expect(((await resPlain.json()) as { counts: Record<string, number> }).counts).toEqual({
+			[slugs[0]!]: 1,
+		});
+
+		const resVotes = await get(app, env, `/?slugs=${q}&include=votes`);
+		expect(resVotes.status).toBe(200);
+		expect(await resVotes.json()).toHaveProperty("votes");
+
+		const keys = [...mockCache.store.keys()].filter((k) => k.includes("/counts?"));
+		expect(keys).toHaveLength(2);
+		for (const k of keys) {
+			expect(k.length).toBeLessThan(256);
+		}
+	});
 });

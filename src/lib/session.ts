@@ -17,6 +17,7 @@
  * would leave the server-side record replayable for its full TTL.
  */
 import type { MiddlewareHandler } from "hono";
+import { log } from "./log";
 
 // Structural shape of the bits of a Hono context this module uses. Defining
 // it structurally (instead of `Context<{Bindings:Env}>`) keeps callers free
@@ -239,7 +240,25 @@ const mintSession = async (
 export const issueSession = (
 	c: SessionCtx,
 	userId: string,
-): Promise<string> => mintSession(c, userId, Date.now());
+	issuedAt = Date.now(),
+): Promise<string> => mintSession(c, userId, issuedAt);
+
+/**
+ * Fail-closed check against `sessrev:<userId>`: true when the user has a
+ * revocation epoch at or after `issuedAt`, or an unparseable stamp.
+ */
+export const isUserSessionRevoked = async (
+	env: Pick<Env, "SESSIONS">,
+	userId: string,
+	issuedAt: number,
+): Promise<boolean> => {
+	const revoked = await env.SESSIONS.get(revocationKey(userId));
+	if (revoked === null) return false;
+	const epoch = Number(revoked);
+	// An unparseable stamp is treated as revoking everything: it can only come
+	// from our own write, and failing closed on a ban is the safe direction.
+	return !Number.isFinite(epoch) || issuedAt <= epoch;
+};
 
 /**
  * Delete the KV record for the session named by the request cookie, if any,
@@ -348,30 +367,34 @@ const loadSession = async (c: SessionCtx): Promise<SessionRead> => {
 	}
 	// Revocation, checked before the TTL slide below so a dead session is never
 	// refreshed on its way out.
-	const revoked = await c.env.SESSIONS.get(revocationKey(record.user_id));
-	if (revoked !== null) {
-		const epoch = Number(revoked);
-		// A record written before `issued_at` existed reads as 0, so any
-		// revocation kills it. An unparseable stamp is treated as revoking
-		// everything: it can only come from our own write, and failing closed on
-		// a ban is the safe direction.
-		if (!Number.isFinite(epoch) || (record.issued_at ?? 0) <= epoch) {
-			await c.env.SESSIONS.delete(sessionKey(sid)).catch(() => {}); // best-effort, see above
-			return null;
-		}
+	// A record written before `issued_at` existed reads as 0, so any
+	// revocation kills it.
+	if (await isUserSessionRevoked(c.env, record.user_id, record.issued_at ?? 0)) {
+		await c.env.SESSIONS.delete(sessionKey(sid)).catch(() => {}); // best-effort, see above
+		return null;
 	}
 	// Sliding TTL, but only re-write once the remaining lifetime drops below
 	// the refresh threshold — avoids a KV write on every authenticated request.
 	// The cookie is re-sent too: it carries its own Max-Age from login, so
 	// sliding KV alone still lets the browser drop it at day 30.
 	if ((record.expires_at - now) / 1000 < SESSION_REFRESH_BELOW_SECONDS) {
-		record.expires_at = now + SESSION_TTL_SECONDS * 1000;
-		await c.env.SESSIONS.put(sessionKey(sid), JSON.stringify(record), {
-			expirationTtl: SESSION_TTL_SECONDS,
-		});
-		const cookie = buildSetCookie(sid, SESSION_TTL_SECONDS, c.env);
-		c.header("Set-Cookie", cookie, { append: true });
-		slidCookies.set(c, cookie);
+		const nextExpiresAt = now + SESSION_TTL_SECONDS * 1000;
+		try {
+			await c.env.SESSIONS.put(
+				sessionKey(sid),
+				JSON.stringify({ ...record, expires_at: nextExpiresAt }),
+				{ expirationTtl: SESSION_TTL_SECONDS },
+			);
+			record.expires_at = nextExpiresAt;
+			const cookie = buildSetCookie(sid, SESSION_TTL_SECONDS, c.env);
+			c.header("Set-Cookie", cookie, { append: true });
+			slidCookies.set(c, cookie);
+		} catch (err) {
+			// Best-effort: KV daily write exhaustion must not 500 read-side session
+			// validation. Skip the Set-Cookie slide so KV and browser expiry stay
+			// aligned, while keeping explicit issuance and revocation loud.
+			log.warn("session.slide_failed", { error: String(err) });
+		}
 	}
 	return { sid, user_id: record.user_id };
 };
