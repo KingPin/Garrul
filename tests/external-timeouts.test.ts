@@ -6,6 +6,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { checkSpam, type SpamCheckInput } from "../src/lib/spam";
 import { verifyTurnstile } from "../src/lib/turnstile";
+import { sendEmail } from "../src/lib/email";
 
 const input: SpamCheckInput = {
 	body_md: "Hello world",
@@ -85,5 +86,69 @@ describe("external call timeouts", () => {
 		await expect(
 			checkSpam(env, input, 70, "clef-flash", "vendor/decider"),
 		).resolves.toBeNull();
+	});
+
+	it("sendEmail carries a 10s timeout signal for Resend and Brevo and returns false on timeout", async () => {
+		const timeout = vi.spyOn(AbortSignal, "timeout");
+		const warn = vi.spyOn(console, "log").mockImplementation(() => {});
+		try {
+			for (const env of [
+				{ EMAIL_PROVIDER: "resend", RESEND_API_KEY: "re_test" },
+				{ EMAIL_PROVIDER: "brevo", BREVO_API_KEY: "xkeysib_test" },
+			]) {
+				const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) => {
+					throw new DOMException("timed out", "TimeoutError");
+				});
+				vi.stubGlobal("fetch", fetchMock);
+				await expect(
+					sendEmail(env, {
+						to: "reader@example.com",
+						from: "Garrul <no-reply@example.com>",
+						subject: "Hi",
+						html: "<p>Hi</p>",
+					}),
+				).resolves.toBe(false);
+				expect(timeout).toHaveBeenCalledWith(10_000);
+				expect(fetchMock.mock.calls[0]?.[1]?.signal).toBeInstanceOf(AbortSignal);
+			}
+		} finally {
+			warn.mockRestore();
+			timeout.mockRestore();
+		}
+	});
+
+	it("sendEmail cancels 2xx response bodies and still returns true if cancel() rejects", async () => {
+		const cancelOk = vi.fn(async () => {});
+		vi.stubGlobal(
+			"fetch",
+			vi.fn(async () => ({
+				ok: true,
+				status: 200,
+				body: { cancel: cancelOk },
+			})),
+		);
+		const env = { EMAIL_PROVIDER: "resend", RESEND_API_KEY: "re_test" };
+		const msg = {
+			to: "reader@example.com",
+			from: "Garrul <no-reply@example.com>",
+			subject: "Hi",
+			html: "<p>Hi</p>",
+		};
+		await expect(sendEmail(env, msg)).resolves.toBe(true);
+		expect(cancelOk).toHaveBeenCalledTimes(1);
+
+		const cancelErr = vi.fn(async () => {
+			throw new Error("stream error");
+		});
+		vi.stubGlobal(
+			"fetch",
+			vi.fn(async () => ({
+				ok: true,
+				status: 200,
+				body: { cancel: cancelErr },
+			})),
+		);
+		await expect(sendEmail(env, msg)).resolves.toBe(true);
+		expect(cancelErr).toHaveBeenCalledTimes(1);
 	});
 });

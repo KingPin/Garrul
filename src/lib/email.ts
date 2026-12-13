@@ -136,6 +136,8 @@ const request = (env: EmailEnv, input: SendEmailInput) => {
 	};
 };
 
+const EMAIL_TIMEOUT_MS = 10_000;
+
 export const sendEmail = async (env: EmailEnv, input: SendEmailInput): Promise<boolean> => {
 	if (!emailConfigured(env)) return false;
 	const req = request(env, input);
@@ -144,6 +146,7 @@ export const sendEmail = async (env: EmailEnv, input: SendEmailInput): Promise<b
 			method: "POST",
 			headers: req.headers,
 			body: JSON.stringify(req.body),
+			signal: AbortSignal.timeout(EMAIL_TIMEOUT_MS),
 		});
 		if (!res.ok) {
 			log.warn("email.send_failed", {
@@ -153,6 +156,7 @@ export const sendEmail = async (env: EmailEnv, input: SendEmailInput): Promise<b
 			});
 			return false;
 		}
+		await res.body?.cancel().catch(() => {});
 		return true;
 	} catch (err) {
 		log.warn("email.send_error", { provider: env.EMAIL_PROVIDER, error: String(err) });
