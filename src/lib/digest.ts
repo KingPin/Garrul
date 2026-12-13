@@ -126,6 +126,39 @@ const renderDigestHtml = (params: {
 </body></html>`;
 };
 
+type DigestRow = Awaited<ReturnType<typeof listPendingDigests>>[number];
+
+/**
+ * Select the largest prefix of pending digests whose hoisted post, comment, and
+ * worst-case author lookups plus at least one completion write (2 queries) fit
+ * within the remaining per-tick D1 query budget.
+ */
+const fitDigestBatch = (
+	digests: DigestRow[],
+	remainingQueries: number,
+): {
+	selected: DigestRow[];
+	uniqueSlugs: string[];
+	uniqueCommentIds: string[];
+	lookupQueries: number;
+} | null => {
+	for (let k = digests.length; k >= 1; k--) {
+		const selected = digests.slice(0, k);
+		const uniqueSlugs = Array.from(new Set(selected.map((d) => d.post_slug)));
+		const uniqueCommentIds = Array.from(
+			new Set(selected.flatMap((d) => d.comment_ids)),
+		);
+		const postChunks = Math.ceil(uniqueSlugs.length / IN_CHUNK);
+		const commentChunks = Math.ceil(uniqueCommentIds.length / IN_CHUNK);
+		const worstUserChunks = Math.ceil(uniqueCommentIds.length / IN_CHUNK);
+		const lookupQueries = postChunks + commentChunks;
+		if (lookupQueries + worstUserChunks + 2 <= remainingQueries) {
+			return { selected, uniqueSlugs, uniqueCommentIds, lookupQueries };
+		}
+	}
+	return null;
+};
+
 export const runDigest = async (
 	env: DigestEnv,
 	now: number = Date.now(),
@@ -146,35 +179,31 @@ export const runDigest = async (
 	);
 	if (digests.length === 0) return;
 
-	// Hoist post, comment, and author lookups once across the whole batch
-	// instead of querying per subscriber inside the loop.
-	const uniqueSlugs = Array.from(new Set(digests.map((d) => d.post_slug)));
-	const uniqueCommentIds = Array.from(
-		new Set(digests.flatMap((d) => d.comment_ids)),
-	);
-	budget.record({
-		queries:
-			Math.ceil(uniqueSlugs.length / IN_CHUNK) +
-			Math.ceil(uniqueCommentIds.length / IN_CHUNK),
-	});
+	// Hoist post, comment, and author lookups once across the selected prefix
+	// instead of querying per subscriber inside the loop, reserving every
+	// lookup chunk from CronBudget before querying D1.
+	const batch = fitDigestBatch(digests, budget.remainingQueries);
+	if (!batch || !budget.tryReserve({ queries: batch.lookupQueries })) return;
+
 	const [postsBySlug, commentsById] = await Promise.all([
-		getPostsBySlugs(env.DB, uniqueSlugs),
-		getCommentsByIds(env.DB, uniqueCommentIds),
+		getPostsBySlugs(env.DB, batch.uniqueSlugs),
+		getCommentsByIds(env.DB, batch.uniqueCommentIds),
 	]);
 	const userIds = Array.from(
 		new Set(
-			uniqueCommentIds
+			batch.uniqueCommentIds
 				.map((cid) => commentsById.get(cid))
 				.filter((c): c is NonNullable<typeof c> => c != null && c.status === "approved")
 				.map((c) => c.user_id),
 		),
 	);
 	if (userIds.length > 0) {
-		budget.record({ queries: Math.ceil(userIds.length / IN_CHUNK) });
+		const userChunks = Math.ceil(userIds.length / IN_CHUNK);
+		if (!budget.tryReserve({ queries: userChunks })) return;
 	}
 	const usersById = await getUsersByIds(env.DB, userIds);
 
-	for (const d of digests) {
+	for (const d of batch.selected) {
 		const post = postsBySlug.get(d.post_slug) ?? null;
 		const items: { author: string; commentId: string; html: string; createdAt: number }[] = [];
 		for (const cid of d.comment_ids) {

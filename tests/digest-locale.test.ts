@@ -319,4 +319,114 @@ describe("runDigest — hoisted pooled lookups & CronBudget deferral", () => {
 			.get() as { n: number };
 		expect(remaining.n).toBe(0);
 	});
+
+	const makeCountingD1 = (onAll?: (sql: string) => void) => {
+		let calls = 0;
+		const baseDb = makeD1(sqlite);
+		const db = {
+			prepare(sql: string) {
+				const st = baseDb.prepare(sql);
+				return {
+					bind(...args: unknown[]) {
+						st.bind(...args);
+						return this;
+					},
+					async run() {
+						calls++;
+						return st.run();
+					},
+					async first() {
+						calls++;
+						return st.first();
+					},
+					async all() {
+						calls++;
+						const res = await st.all();
+						onAll?.(sql);
+						return res;
+					},
+				};
+			},
+			batch: (stmts: Array<{ run(): Promise<unknown> }>) => baseDb.batch(stmts),
+		};
+		return { db, getCalls: () => calls };
+	};
+
+	it("never exceeds maxQueries: 1 and leaves rows pending when lookup budget is exhausted", async () => {
+		queue(1);
+		const { db, getCalls } = makeCountingD1();
+		const budget = new CronBudget({ maxFetches: 10, maxQueries: 1 });
+		await runDigest({ ...(env() as object), DB: db } as never, NOW, budget);
+
+		expect(getCalls()).toBeLessThanOrEqual(1);
+		expect(budget.queriesUsed).toBeLessThanOrEqual(1);
+		expect(sent).toHaveLength(0);
+		const pending = sqlite
+			.prepare("SELECT COUNT(*) AS n FROM notifications WHERE sent_at IS NULL")
+			.get() as { n: number };
+		expect(pending.n).toBe(1);
+	});
+
+	it("aborts lookups without exceeding maxQueries if a competing pass consumes budget mid-queue-read", async () => {
+		queue(1);
+		const budget = new CronBudget({ maxFetches: 10, maxQueries: 6 });
+		const { db, getCalls } = makeCountingD1((sql) => {
+			if (sql.includes("FROM notifications")) {
+				budget.tryReserve({ queries: budget.remainingQueries });
+			}
+		});
+
+		await runDigest({ ...(env() as object), DB: db } as never, NOW, budget);
+
+		expect(getCalls()).toBe(1);
+		expect(budget.queriesUsed).toBeLessThanOrEqual(6);
+		expect(sent).toHaveLength(0);
+		const pending = sqlite
+			.prepare("SELECT COUNT(*) AS n FROM notifications WHERE sent_at IS NULL")
+			.get() as { n: number };
+		expect(pending.n).toBe(1);
+	});
+
+	it("selects a fitting digest prefix when full-batch lookups exceed remainingQueries", async () => {
+		// Subscription 1 (already created in beforeEach) gets 1 comment.
+		queue(1);
+		// Subscription 2 gets 95 comments on a second post so including it adds
+		// extra post + comment + worst-case author chunks that exceed maxQueries=6.
+		sqlite.prepare("INSERT INTO posts (slug, title, created_at) VALUES ('post-2', 'Post 2', ?)").run(T0);
+		sqlite
+			.prepare(
+				`INSERT INTO subscriptions (id, post_slug, email, token, confirm_token, confirmed_at, created_at)
+				 VALUES ('sub2', 'post-2', 'sub2@example.com', 'tok-sub2', NULL, ?, ?)`,
+			)
+			.run(T0, T0);
+		for (let i = 0; i < 95; i++) {
+			const cid = `c_extra_${i}`;
+			sqlite
+				.prepare(
+					`INSERT INTO comments (id, post_slug, user_id, body_md, body_html, status, created_at)
+					 VALUES (?, 'post-2', 'u1', 'hi', '<p>hi</p>', 'approved', ?)`,
+				)
+				.run(cid, T0);
+			sqlite
+				.prepare(
+					`INSERT INTO notifications (id, subscription_id, comment_id, created_at, sent_at)
+					 VALUES (?, 'sub2', ?, ?, NULL)`,
+				)
+				.run(`n_extra_${i}`, cid, T0 + 100 + i);
+		}
+
+		const { db, getCalls } = makeCountingD1();
+
+		// 1 (queue) + 1 (post) + 1 (comment) + 1 (user) + 2 (markDigestSent) = 6 queries for sub1 alone.
+		const budget = new CronBudget({ maxFetches: 10, maxQueries: 6 });
+		await runDigest({ ...(env() as object), DB: db } as never, NOW, budget);
+
+		expect(getCalls()).toBeLessThanOrEqual(6);
+		expect(budget.queriesUsed).toBeLessThanOrEqual(6);
+		expect(sent).toHaveLength(1);
+		const pendingSubs = sqlite
+			.prepare("SELECT DISTINCT subscription_id FROM notifications WHERE sent_at IS NULL")
+			.all() as Array<{ subscription_id: string }>;
+		expect(pendingSubs).toEqual([{ subscription_id: "sub2" }]);
+	});
 });
