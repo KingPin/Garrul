@@ -11,23 +11,28 @@
  * anonymous viewers by the ip_hash-keyed ghost user, so a repeat click
  * toggles the same row. Shares the per-IP rate-limit bucket.
  *
- * Like comment votes, a successful write does NOT bust any cache — the widget
- * patches the DOM from the returned totals.
+ * Anonymous GET reads share a short-lived per-colo edge cache with
+ * `/api/v1/bootstrap`; successful writes bust that shared cache entry in the
+ * handling colo so subsequent anonymous reads see updated totals immediately.
  */
 import { Hono } from "hono";
 import type { Bindings } from "../index";
 import {
 	castPageVote,
-	getPageVote,
 	listPageReactions,
-	listUserPageReactions,
 	togglePageReaction,
 	upsertPost,
 	type VoteValue,
 } from "../db/queries";
 import { resolveActor } from "../lib/active-user";
 import { requireIpHash } from "../lib/ip-hash";
+import {
+	bustPageEngagementCache,
+	loadPageEngagement,
+	reactionTotals,
+} from "../lib/page-engagement-cache";
 import { checkRateLimit } from "../lib/ratelimit";
+import { tryWaitUntil } from "../lib/response-cache";
 import { readSession } from "../lib/session";
 import { writeEvent } from "../lib/analytics";
 import { loadFlags, loadSettings, reactionKinds } from "../lib/settings";
@@ -54,14 +59,8 @@ const validateSlug = (raw: string): string | null => {
 	return slug;
 };
 
-/** Exported for `GET /api/v1/bootstrap`, which folds in this route's GET body. */
-export const reactionTotals = (
-	rows: { kind: string; count: number }[],
-): Record<string, number> => {
-	const out: Record<string, number> = {};
-	for (const r of rows) out[r.kind] = r.count;
-	return out;
-};
+/** Exported for `GET /api/v1/bootstrap`, which shares the same helper. */
+export { reactionTotals };
 
 // -- GET initial state -------------------------------------------------------
 
@@ -81,22 +80,16 @@ pageEngagement.get("/", async (c) => {
 	const session = await readSession(c);
 	const userId = session?.user_id ?? null;
 
-	const out: Record<string, unknown> = {};
+	const out = await loadPageEngagement(
+		c.env.DB,
+		c.req.url,
+		flags,
+		slug,
+		userId,
+		tryWaitUntil(c),
+	);
 
-	if (flags.page_reactions_enabled) {
-		const totals = reactionTotals(await listPageReactions(c.env.DB, slug));
-		const mine = userId
-			? [...(await listUserPageReactions(c.env.DB, slug, userId))]
-			: [];
-		out.reactions = totals;
-		out.my_reactions = mine;
-	}
-
-	if (flags.page_votes_enabled) {
-		out.votes = await getPageVote(c.env.DB, slug, userId);
-	}
-
-	return c.json(out);
+	return c.json(out ?? {});
 });
 
 // -- POST a reaction ---------------------------------------------------------
@@ -143,6 +136,7 @@ pageEngagement.post("/reactions", async (c) => {
 	if (!actor.ok) return c.json({ error: t("err.banned") }, 403);
 	const result = await togglePageReaction(c.env.DB, slug, actor.userId, kind);
 	const totals = reactionTotals(await listPageReactions(c.env.DB, slug));
+	await bustPageEngagementCache(c.req.url, slug);
 
 	writeEvent(c.env.ANALYTICS, "page_reaction.toggled", {
 		post_slug: slug,
@@ -199,6 +193,7 @@ pageEngagement.post("/votes", async (c) => {
 	const actor = await resolveActor(c, ipHash);
 	if (!actor.ok) return c.json({ error: t("err.banned") }, 403);
 	const result = await castPageVote(c.env.DB, slug, actor.userId, value);
+	await bustPageEngagementCache(c.req.url, slug);
 
 	writeEvent(c.env.ANALYTICS, "page_vote.cast", {
 		post_slug: slug,
