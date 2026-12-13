@@ -28,7 +28,7 @@ import {
 	hashOwnerToken,
 } from "../lib/owner-login";
 import { checkRateLimit } from "../lib/ratelimit";
-import { issueSession } from "../lib/session";
+import { issueSession, revokeSession } from "../lib/session";
 
 export const ownerLogin = new Hono<{ Bindings: Bindings }>();
 
@@ -141,6 +141,7 @@ ownerLogin.post("/", async (c) => {
 	}
 
 	try {
+		await revokeSession(c);
 		await issueSession(c, user.id);
 	} catch (err) {
 		// Token stays consumed on purpose; the operator issues another.

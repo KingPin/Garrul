@@ -263,4 +263,41 @@ describe("POST /admin/owner", () => {
 		expect(logged).not.toContain(good);
 		expect(logged).not.toContain(bad);
 	});
+
+	it("revokes an existing session cookie before issuing the new owner session (#19)", async () => {
+		const { issue, redeem, env } = setup();
+		const sessions = env.SESSIONS as unknown as {
+			get(k: string): Promise<string | null>;
+		};
+		const priorSid = "a".repeat(64);
+		expect(await sessions.get(`sess:${priorSid}`)).not.toBeNull();
+
+		const token = await issue();
+		const res = await redeem(token, { cookie: `__Host-garrul_sess=${priorSid}` });
+		expect(res.status).toBe(200);
+		// Prior session deleted from KV and replaced by a new session id.
+		expect(await sessions.get(`sess:${priorSid}`)).toBeNull();
+		const cookie = res.headers.get("set-cookie") ?? "";
+		const newSid = /__Host-garrul_sess=([0-9a-f]{64})/.exec(cookie)?.[1];
+		expect(newSid).toBeDefined();
+		expect(newSid).not.toBe(priorSid);
+		expect(await sessions.get(`sess:${newSid}`)).not.toBeNull();
+	});
+
+	it("fails cleanly without issuing a new cookie if revoking the prior session throws (#19)", async () => {
+		const { issue, redeem, env } = setup();
+		(env as unknown as { SESSIONS: unknown }).SESSIONS = {
+			get: async () => null,
+			put: async () => {},
+			delete: async () => {
+				throw new Error("kv delete failed");
+			},
+		};
+		vi.spyOn(console, "error").mockImplementation(() => {});
+		const token = await issue();
+		const res = await redeem(token, { cookie: `__Host-garrul_sess=${"a".repeat(64)}` });
+		expect(res.status).toBe(400);
+		expect(await res.json()).toEqual({ error: "sign_in_failed" });
+		expect(res.headers.get("set-cookie")).toBeNull();
+	});
 });
