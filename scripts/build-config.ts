@@ -417,15 +417,17 @@ const bindingsHeader = (indent = "", filledBySetup = true): string[] => [
  * follows `Bindings` field order purely so the two generated lists read the
  * same way.
  */
-const buildKvNamespaceBlocks = (kv: string[]): string =>
+const buildKvNamespaceBlocks = (kv: DerivedBindings["kv"]): string =>
 	[
 		...bindingsHeader(),
-		...kv.flatMap((binding) => [
-			"",
-			"[[kv_namespaces]]",
-			`binding = "${binding}"`,
-			`id = "${KV_PLACEHOLDER}"`,
-		]),
+		...kv
+			.filter((k) => k.required)
+			.flatMap(({ binding }) => [
+				"",
+				"[[kv_namespaces]]",
+				`binding = "${binding}"`,
+				`id = "${KV_PLACEHOLDER}"`,
+			]),
 	].join("\n");
 
 /**
@@ -474,10 +476,15 @@ const buildAnalyticsBlocks = (
  * meant remembering three files. Order no longer carries meaning — `set_kv_id`
  * matches on binding name — so this only has to be complete.
  */
-const buildSetupKvCreates = (indent = "", kv: string[]): string =>
+const buildSetupKvCreates = (
+	indent = "",
+	kv: DerivedBindings["kv"],
+): string =>
 	[
 		...bindingsHeader(indent, false),
-		...kv.map((binding) => `${indent}create_kv ${binding}`),
+		...kv
+			.filter((k) => k.required)
+			.map(({ binding }) => `${indent}create_kv ${binding}`),
 	].join("\n");
 
 /**

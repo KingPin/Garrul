@@ -13,10 +13,7 @@
  * carrying Alpine has a bad day.
  */
 import type { ModeratorNoteWithAuthor } from "../../db/queries";
-import { escapeHtml, jsLiteral } from "../escape";
-
-const formatTs = (ts: number): string =>
-	new Date(ts).toISOString().slice(0, 16).replace("T", " ");
+import { escapeHtml, formatTs, jsLiteral } from "../escape";
 
 // Mirrors NOTE_BODY_MAX in routes/admin.ts, the same way reply-composer.ts
 // mirrors SAVED_REPLY_BODY_MAX: admin-ui is downstream of that module, so

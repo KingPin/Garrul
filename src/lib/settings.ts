@@ -15,10 +15,9 @@
  * page-level features default OFF so upgrading doesn't surface new UI on an
  * instance that never opted in.
  *
- * The resolved object is cached in KV (TREE_CACHE) for a short TTL so the
+ * The resolved object is held in a per-isolate in-memory memo (`memo`) so the
  * hot path — GET /api/v1/config, hit on every widget mount — avoids a D1
- * read. The admin save path busts the cache. (An env-var change via redeploy
- * can be masked by a warm cache for up to the TTL; acceptable.)
+ * read. The admin save path calls `bustSettingsCache` to invalidate it.
  */
 import type { Bindings } from "../index";
 import { COMMENT_SORTS, getAllSettings } from "../db/queries";

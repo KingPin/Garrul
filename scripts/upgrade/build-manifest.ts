@@ -40,7 +40,7 @@ import {
 	SECRETS,
 	VARS,
 } from "../config-registry";
-import { parseBindings, readBindingsSource } from "../bindings";
+import { parseBindings, readBindingsSource, type DerivedBindings } from "../bindings";
 import { parseTomlVars } from "./toml-vars";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -209,14 +209,14 @@ const buildVars = (existing: Manifest | null): VarEntry[] => {
 
 const buildKv = (
 	existing: Manifest | null,
-	names: string[],
+	entries: DerivedBindings["kv"],
 	version: string,
 ): KvEntry[] =>
-	names.map((binding) => {
+	entries.map(({ binding, required }) => {
 		const prev = findEntry(existing?.kvNamespaces, "binding", binding);
 		const entry: KvEntry = {
 			binding,
-			required: prev?.required ?? true,
+			required,
 		};
 		if (prev?.description !== undefined) entry.description = prev.description;
 		entry.addedIn = prev?.addedIn ?? version;

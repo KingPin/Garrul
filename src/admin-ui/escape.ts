@@ -28,6 +28,9 @@ export const jsLiteral = (s: string): string => escapeHtml(jsLiteralRaw(s));
 // function replacer: the output is byte-identical, but CodeQL's
 // js/bad-code-sanitization query only models literal-replacement escaping, so
 // the function form gets every jsLiteral flow flagged as unsanitized.
+export const formatTs = (ts: number | null | undefined): string =>
+	ts == null ? "—" : new Date(ts).toISOString().slice(0, 16).replace("T", " ");
+
 export const jsLiteralRaw = (s: string): string =>
 	JSON.stringify(s)
 		.replace(/</g, "\\u003c")

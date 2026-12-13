@@ -545,7 +545,13 @@ describe("bootstrap — view=engagement", () => {
 		const db = env.DB as unknown as { prepare: (sql: string) => unknown };
 		env = {
 			...env,
-			DB: { ...db, prepare: (sql: string) => (seen.push(sql), db.prepare(sql)) },
+			DB: {
+				...db,
+				prepare: (sql: string) => {
+					seen.push(sql);
+					return db.prepare(sql);
+				},
+			},
 		} as unknown as Bindings;
 		await get(VIEW);
 		expect(cache.store.size).toBe(0);
@@ -563,7 +569,13 @@ describe("bootstrap — view=engagement", () => {
 			...bothOn(),
 			EMAIL_FROM: "noreply@example.com",
 			PUBLIC_BASE_URL: "https://comments.example.com",
-			DB: { ...db, prepare: (sql: string) => (seen.push(sql), db.prepare(sql)) },
+			DB: {
+				...db,
+				prepare: (sql: string) => {
+					seen.push(sql);
+					return db.prepare(sql);
+				},
+			},
 		} as unknown as Bindings;
 		await get(VIEW, SID);
 		expect(seen.some((sql) => /\bFROM\s+subscriptions\b/i.test(sql))).toBe(false);

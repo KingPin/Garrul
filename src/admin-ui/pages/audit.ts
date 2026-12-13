@@ -1,6 +1,6 @@
 import { AUDIT_TARGET_KINDS, type AuditRowWithAdmin, type AdminAction } from "../../db/queries";
 import { renderHostFilter } from "../components/host-filter";
-import { escapeHtml } from "../escape";
+import { escapeHtml, formatTs } from "../escape";
 
 export type AuditFilters = {
 	admin_id: string;
@@ -24,9 +24,6 @@ const queryString = (f: AuditFilters): string => {
 	const s = params.toString();
 	return s ? `?${s}` : "";
 };
-
-const formatTs = (ts: number): string =>
-	new Date(ts).toISOString().slice(0, 16).replace("T", " ");
 
 const targetLink = (kind: string, id: string | null): string => {
 	if (!id) return "—";

@@ -1,0 +1,246 @@
+import { renderAbout } from "../../admin-ui/pages/about";
+import { renderSettings } from "../../admin-ui/pages/settings";
+import {
+	adminInsertAudit,
+	deleteSettings,
+	setSetting,
+} from "../../db/queries";
+import {
+	bustSettingsCache,
+	canonicalReactionKinds,
+	FLAG_KEYS,
+	isReactionKindsKey,
+	loadSettings,
+	NUMBER_KEYS,
+	numberBounds,
+	STRING_KEYS,
+	stringOptions,
+	textMax,
+	TEXT_KEYS,
+} from "../../lib/settings";
+import {
+	peekCachedLatestVersion,
+	peekCachedRecentReleases,
+} from "../../lib/version-check";
+import { adminRouter, renderPage, requireAdmin, requireMod } from "./middleware";
+
+export const settingsRoutes = adminRouter();
+
+settingsRoutes.get("/settings", async (c) => {
+	const user = await requireAdmin(c);
+	if (user instanceof Response) return user;
+	const [updateInfo, { flags, numbers, strings, texts }] = await Promise.all([
+		peekCachedLatestVersion(c.env),
+		loadSettings(c.env),
+	]);
+	return c.html(
+		renderPage(
+			c,
+			"Settings",
+			renderSettings(c.env, flags, numbers, strings, texts),
+			user,
+			updateInfo,
+		),
+	);
+});
+
+// Persist runtime settings overrides. Body is either
+//   { flags: { comments_enabled: bool, … },     — boolean feature toggles
+//     numbers: { comments_per_page: 25, … },     — numeric display settings
+//     strings: { default_locale: "de", … },      — enumerated string settings
+//     texts: { spam_blocklist: "…", … } }        — free-form multi-line text
+//   { reset: true }                              — clear all overrides
+// The four groups are independent; any subset may be present.
+// Admin-only; same-origin CSRF check is enforced by the admin middleware.
+type SettingsBody = {
+	flags?: Record<string, unknown>;
+	numbers?: Record<string, unknown>;
+	strings?: Record<string, unknown>;
+	texts?: Record<string, unknown>;
+	reset?: unknown;
+};
+
+settingsRoutes.post("/settings", async (c) => {
+	const user = await requireAdmin(c);
+	if (user instanceof Response) return user;
+	const body = await c.req.json<SettingsBody>().catch(() => null);
+	if (!body) return c.json({ error: "invalid_body" }, 400);
+
+	if (body.reset === true) {
+		await deleteSettings(c.env.DB, [
+			...FLAG_KEYS,
+			...NUMBER_KEYS,
+			...STRING_KEYS,
+			...TEXT_KEYS,
+		]);
+		await bustSettingsCache(c.env);
+		await adminInsertAudit(c.env.DB, {
+			admin_id: user.id,
+			action: "settings.update",
+			target_kind: "system",
+			target_id: "settings",
+			meta: { reset: true },
+		});
+		return c.json({ ok: true, reset: true });
+	}
+
+	const flagsObj =
+		body.flags && typeof body.flags === "object" ? body.flags : null;
+	const numbersObj =
+		body.numbers && typeof body.numbers === "object" ? body.numbers : null;
+	const stringsObj =
+		body.strings && typeof body.strings === "object" ? body.strings : null;
+	const textsObj =
+		body.texts && typeof body.texts === "object" ? body.texts : null;
+	if (!flagsObj && !numbersObj && !stringsObj && !textsObj) {
+		return c.json({ error: "settings_required" }, 400);
+	}
+
+	// Only persist known keys; ignore anything else the client sends.
+	const writtenFlags: Record<string, boolean> = {};
+	if (flagsObj) {
+		for (const key of FLAG_KEYS) {
+			const raw = flagsObj[key];
+			if (raw === undefined) continue;
+			if (typeof raw !== "boolean") {
+				return c.json({ error: `invalid_flag:${key}` }, 400);
+			}
+			writtenFlags[key] = raw;
+		}
+	}
+
+	// Numbers are validated and clamped into their declared [min,max] so a
+	// hostile or fat-fingered value can't reach the slice/render paths.
+	const writtenNumbers: Record<string, number> = {};
+	if (numbersObj) {
+		for (const key of NUMBER_KEYS) {
+			const raw = numbersObj[key];
+			if (raw === undefined) continue;
+			const n = typeof raw === "number" ? raw : Number.parseInt(String(raw), 10);
+			if (!Number.isFinite(n)) {
+				return c.json({ error: `invalid_number:${key}` }, 400);
+			}
+			const { min, max } = numberBounds(key);
+			writtenNumbers[key] = Math.min(max, Math.max(min, Math.trunc(n)));
+		}
+	}
+
+	// Strings are whitelisted, not clamped: rejecting an off-list value outright
+	// (rather than quietly substituting the default the way the resolver does)
+	// means a stale admin page can't silently reset a locale the operator picked.
+	const writtenStrings: Record<string, string> = {};
+	if (stringsObj) {
+		for (const key of STRING_KEYS) {
+			const raw = stringsObj[key];
+			if (raw === undefined) continue;
+			if (typeof raw !== "string" || !stringOptions(key).includes(raw)) {
+				return c.json({ error: `invalid_string:${key}` }, 400);
+			}
+			writtenStrings[key] = raw;
+		}
+	}
+
+	// Free-form text is neither clamped nor whitelisted, so the only check that
+	// applies at this layer is the length bound. Over-long is rejected rather
+	// than truncated: the resolver truncates silently because it has nobody to
+	// report to, but here there is an operator watching, and quietly discarding
+	// the tail of a moderation list is how you end up with rules that "didn't
+	// save" for no visible reason.
+	//
+	// Per-term problems are deliberately not errors — see `parseBlocklist`,
+	// which drops an over-long or too-wildcarded term and keeps the rest. The
+	// settings page reports what actually parsed so a dropped line is visible
+	// without one bad line rejecting the whole save.
+	const writtenTexts: Record<string, string> = {};
+	if (textsObj) {
+		for (const key of TEXT_KEYS) {
+			const raw = textsObj[key];
+			if (raw === undefined) continue;
+			if (typeof raw !== "string") {
+				return c.json({ error: `invalid_text:${key}` }, 400);
+			}
+			const value = raw.trim();
+			if (value.length > textMax(key)) {
+				return c.json({ error: `text_too_long:${key}` }, 400);
+			}
+			if (isReactionKindsKey(key)) {
+				const kinds = canonicalReactionKinds(value);
+				if (!kinds) {
+					return c.json({ error: `invalid_reaction_kinds:${key}` }, 400);
+				}
+				writtenTexts[key] = kinds;
+				continue;
+			}
+			// An empty box means an empty list, not "inherit the env default" —
+			// an operator clearing a muted-words list has to be able to clear it.
+			// Reset (above) is the way back to the env/default value.
+			writtenTexts[key] = value;
+		}
+	}
+
+	if (
+		Object.keys(writtenFlags).length === 0 &&
+		Object.keys(writtenNumbers).length === 0 &&
+		Object.keys(writtenStrings).length === 0 &&
+		Object.keys(writtenTexts).length === 0
+	) {
+		return c.json({ error: "settings_required" }, 400);
+	}
+
+	for (const [key, value] of Object.entries(writtenFlags)) {
+		await setSetting(c.env.DB, key, value ? "true" : "false");
+	}
+	for (const [key, value] of Object.entries(writtenNumbers)) {
+		await setSetting(c.env.DB, key, String(value));
+	}
+	for (const [key, value] of Object.entries(writtenStrings)) {
+		await setSetting(c.env.DB, key, value);
+	}
+	for (const [key, value] of Object.entries(writtenTexts)) {
+		await setSetting(c.env.DB, key, value);
+	}
+	// One memo holds all four groups, so a write to any of them
+	// invalidates it. Still conditional: a no-op save needn't bust it.
+	const wrote =
+		Object.keys(writtenFlags).length > 0 ||
+		Object.keys(writtenNumbers).length > 0 ||
+		Object.keys(writtenStrings).length > 0 ||
+		Object.keys(writtenTexts).length > 0;
+	if (wrote) {
+		await bustSettingsCache(c.env);
+	}
+	await adminInsertAudit(c.env.DB, {
+		admin_id: user.id,
+		action: "settings.update",
+		target_kind: "system",
+		target_id: "settings",
+		meta: {
+			...writtenFlags,
+			...writtenNumbers,
+			...writtenStrings,
+			// Size, not content: a text setting can run to MAX_TEXT_SETTING_CHARS,
+			// and an audit row exists to say who changed what and when, not to
+			// keep a copy of every revision of the muted-words list.
+			...Object.fromEntries(
+				Object.entries(writtenTexts).map(([key, v]) => [key, `${v.length} chars`]),
+			),
+		},
+	});
+	return c.json({
+		ok: true,
+		flags: writtenFlags,
+		numbers: writtenNumbers,
+		strings: writtenStrings,
+		texts: writtenTexts,
+	});
+});
+
+settingsRoutes.get("/about", async (c) => {
+	const user = await requireMod(c);
+	if (user instanceof Response) return user;
+	const [updateInfo, releases] = await Promise.all([
+		peekCachedLatestVersion(c.env),
+		peekCachedRecentReleases(c.env),
+	]);
+	return c.html(renderPage(c, "About", renderAbout(releases), user, updateInfo));
+});

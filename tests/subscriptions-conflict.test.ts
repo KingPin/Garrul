@@ -19,11 +19,23 @@ import { DatabaseSync } from "node:sqlite";
 import {
 	confirmSubscription,
 	getSubscriptionByConfirmToken,
-	listActiveSubscriptionsForPost,
 	markSubscriptionUnsubscribed,
 	upsertSubscription,
 	type Subscription,
 } from "../src/db/queries";
+
+const activeSubsForPost = async (db: D1Database, postSlug: string) => {
+	const result = await db
+		.prepare(
+			`SELECT id FROM subscriptions
+			  WHERE post_slug = ?
+			    AND unsubscribed_at IS NULL
+			    AND confirmed_at IS NOT NULL`,
+		)
+		.bind(postSlug)
+		.all<{ id: string }>();
+	return result.results ?? [];
+};
 
 const MIGRATIONS_DIR = join(__dirname, "../src/db/migrations");
 
@@ -118,7 +130,7 @@ describe("upsertSubscription — re-subscribe by a stranger", () => {
 		expect(after.confirmed_at).toBeNull();
 		expect(after.token).toBe("tok-original");
 		// Nothing is delivered in the meantime.
-		expect(await listActiveSubscriptionsForPost(db, SLUG)).toHaveLength(0);
+		expect(await activeSubsForPost(db, SLUG)).toHaveLength(0);
 	});
 
 	it("retires the old confirm link when a cancelled row is re-requested", async () => {
@@ -153,7 +165,7 @@ describe("upsertSubscription — auto-confirm path", () => {
 		expect(after.confirm_token).toBeNull();
 		// Rotation is allowed here: they just proved they hold the mailbox.
 		expect(after.token).toBe("tok-owner");
-		expect(await listActiveSubscriptionsForPost(db, SLUG)).toHaveLength(1);
+		expect(await activeSubsForPost(db, SLUG)).toHaveLength(1);
 	});
 
 	it("confirms a pending row without an email round-trip", async () => {
@@ -188,7 +200,7 @@ describe("confirmSubscription", () => {
 		await markSubscriptionUnsubscribed(db, sub.id);
 
 		expect(await confirmSubscription(db, sub.id)).toBe(false);
-		expect(await listActiveSubscriptionsForPost(db, SLUG)).toHaveLength(0);
+		expect(await activeSubsForPost(db, SLUG)).toHaveLength(0);
 	});
 
 	it("retires the confirm link once a confirmed row is cancelled", async () => {
@@ -212,6 +224,6 @@ describe("confirmSubscription", () => {
 
 		// Only the recipient can follow this link out of their own mailbox.
 		expect(await confirmSubscription(db, sub.id)).toBe(true);
-		expect(await listActiveSubscriptionsForPost(db, SLUG)).toHaveLength(1);
+		expect(await activeSubsForPost(db, SLUG)).toHaveLength(1);
 	});
 });

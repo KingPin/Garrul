@@ -73,7 +73,7 @@ end-to-end before improvising. Operator-side shape:
    automatic, in this order: copy `wrangler.example.toml` → `wrangler.toml`
    (an existing one is kept); pick the Cloudflare account (asked once if
    the login reaches several); create the D1 database (`garrul-db`) and
-   the four KV namespaces (`RATE_LIMITS`, `OAUTH_STATE`, `SESSIONS`,
+   the three KV namespaces (`OAUTH_STATE`, `SESSIONS`,
    `TREE_CACHE`), looked up by name first so existing ones are reused;
    generate `JWT_SECRET` + `IP_HASH_SECRET` straight into Cloudflare
    (never written to disk, never replaced if already set); resolve the
@@ -1976,9 +1976,10 @@ picks a conforming name for you. The script runs under `umask 077`, so the
 dump is created owner-read/write only (`0600`) rather than the shell's
 usual world-readable default; `chmod` it yourself if you copy it elsewhere.
 
-**KV considerations.** Don't bother backing up KV: `RATE_LIMITS` holds
-nothing today (rate limiting runs on the Cache API, or on the Durable
-Object if you bound one);
+**KV considerations.** Don't bother backing up KV: `RATE_LIMITS` (if still
+bound on older installs; it is unused and no longer provisioned on fresh setups)
+holds nothing (rate limiting runs on the Cache API, or on the Durable Object
+if you bound one);
 `OAUTH_STATE` holds 60-second widget handoff
 tokens (OAuth state is a signed cookie, not a KV row); `SESSIONS` loss
 just forces re-sign-in; `TREE_CACHE` rebuilds on next read.

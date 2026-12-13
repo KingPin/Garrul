@@ -13,11 +13,8 @@ import {
 	commentIdLiteral,
 	replyComposer,
 } from "../components/reply-composer";
-import { escapeHtml, jsLiteral } from "../escape";
+import { escapeHtml, formatTs, jsLiteral } from "../escape";
 import { replyHint } from "./queue";
-
-const formatTs = (ts: number): string =>
-	new Date(ts).toISOString().slice(0, 16).replace("T", " ");
 
 const authorBlock = (c: AdminComment, isAdmin = true): string => {
 	const name = c.author_name ?? "(deleted user)";

@@ -1,8 +1,5 @@
 import type { WebhookDeliveryWithEndpoint, WebhookEndpoint } from "../../db/queries";
-import { escapeHtml, jsLiteral, jsLiteralRaw } from "../escape";
-
-const formatTs = (ts: number | null): string =>
-	ts == null ? "—" : new Date(ts).toISOString().slice(0, 16).replace("T", " ");
+import { escapeHtml, formatTs, jsLiteral, jsLiteralRaw } from "../escape";
 
 const ALL_EVENTS = [
 	"comment.posted",

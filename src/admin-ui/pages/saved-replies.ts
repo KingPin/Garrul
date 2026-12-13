@@ -16,11 +16,8 @@
  * the UI honest.
  */
 import type { SavedReply, User } from "../../db/queries";
-import { escapeHtml, jsLiteral } from "../escape";
+import { escapeHtml, formatTs, jsLiteral } from "../escape";
 import { REPLY_VARS_HINT } from "../components/reply-vars";
-
-const formatTs = (ts: number): string =>
-	new Date(ts).toISOString().slice(0, 16).replace("T", " ");
 
 const ownerCell = (
 	reply: SavedReply,

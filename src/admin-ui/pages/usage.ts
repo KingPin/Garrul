@@ -110,9 +110,8 @@ const kvPanel = (
   ${usageBar(k.data.reads_today, LIMITS.kv_reads_per_day, "Reads (today)")}
   ${usageBar(k.data.writes_today, LIMITS.kv_writes_per_day, "Writes (today)")}
   <p class="muted" style="font-size:0.8rem;margin-top:0.6rem">
-    Includes every KV namespace on the account. Garrul uses four:
-    <code>SESSIONS</code>, <code>OAUTH_STATE</code>, <code>RATE_LIMITS</code>,
-    <code>TREE_CACHE</code>.
+    Includes every KV namespace on the account. Garrul uses three:
+    <code>SESSIONS</code>, <code>OAUTH_STATE</code>, <code>TREE_CACHE</code>.
   </p>
 </div>`;
 };
@@ -225,9 +224,12 @@ export const renderUsageSetup = (byHost: CommentsByHostRow[] = []): string => `
       page (or run <code>wrangler whoami</code>).
     </li>
     <li>
-      Set the two secrets and redeploy:
+      Set <code>CF_API_TOKEN</code> as a Worker secret and
+      <code>CF_ACCOUNT_ID</code> under <code>[vars]</code> in
+      <code>wrangler.toml</code>, then redeploy:
       <pre><code>wrangler secret put CF_API_TOKEN
-wrangler secret put CF_ACCOUNT_ID</code></pre>
+# in wrangler.toml [vars]:
+# CF_ACCOUNT_ID = "your-account-id"</code></pre>
     </li>
   </ol>
   <p class="muted">

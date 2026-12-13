@@ -3481,6 +3481,9 @@ const PROVIDER_LABELS: Record<OAuthProvider, string> = {
 	discord: "Discord",
 };
 
+const isKnownProvider = (p: string): p is OAuthProvider =>
+	Object.keys(PROVIDER_LABELS).includes(p);
+
 /**
  * The signed-in badge: "✓ GitHub" rather than "verified". Signing in proves an
  * account exists at that provider, not who owns it — anyone can register a
@@ -3490,9 +3493,7 @@ const PROVIDER_LABELS: Record<OAuthProvider, string> = {
  * A provider this widget build doesn't know keeps the generic word.
  */
 const verifiedBadge = (provider: string): HTMLElement => {
-	const label = Object.prototype.hasOwnProperty.call(PROVIDER_LABELS, provider)
-		? PROVIDER_LABELS[provider as OAuthProvider]
-		: null;
+	const label = isKnownProvider(provider) ? PROVIDER_LABELS[provider] : null;
 	if (!label) return el("span", "gr-verified", s("w.verified"));
 	const badge = el("span", "gr-verified");
 	const sentence = s("w.signed_in_with", { provider: label });
@@ -4695,10 +4696,7 @@ const loadOnce = async (
 				typeof cfg.staff_badge_label === "string" && cfg.staff_badge_label
 					? cfg.staff_badge_label
 					: null;
-			providers = (cfg.providers ?? []).filter((p): p is OAuthProvider =>
-				// biome-ignore lint/suspicious/noPrototypeBuiltins: the rule wants Object.hasOwn (ES2022); the widget builds for es2020 and esbuild will not polyfill it. This is already the safe `.call` form.
-				Object.prototype.hasOwnProperty.call(PROVIDER_LABELS, p),
-			);
+			providers = (cfg.providers ?? []).filter(isKnownProvider);
 			brandingHidden = cfg.branding_hidden === true;
 			commentsEnabled = cfg.comments_enabled !== false;
 			reactionsEnabled = cfg.reactions_enabled !== false;

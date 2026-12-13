@@ -270,7 +270,7 @@ describe("route wiring", () => {
 		// `.href` rather than the URL object: the global `URL` here is
 		// workers-types', which node's typings don't accept.
 		const dir = fileURLToPath(new URL("../src/routes/", import.meta.url).href);
-		const files = (await readdir(dir)).filter((f) => f.endsWith(".ts"));
+		const files = (await readdir(dir, { recursive: true })).filter((f) => f.endsWith(".ts"));
 
 		/** Argument list of the call starting at `open`, paren-balanced. */
 		const argsAt = (src: string, open: number): string => {

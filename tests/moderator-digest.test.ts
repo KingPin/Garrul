@@ -401,7 +401,7 @@ describe("runModeratorDigest — send failure", () => {
 		await enqueueModeratorNotification(env.DB, addComment("c1", "pending"), "pending");
 		await runModeratorDigest(env, AFTER_DEBOUNCE);
 
-		expect(sent.map((s) => s.to).flat()).toEqual(["good@example.com"]);
+		expect(sent.flatMap((s) => s.to)).toEqual(["good@example.com"]);
 		expect(pendingRows()[0]!.sent_at).not.toBeNull();
 	});
 

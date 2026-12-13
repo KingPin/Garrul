@@ -9,10 +9,7 @@ import type {
 import { identiconSvg } from "../../lib/identicon";
 import { sanitizeForEmail as resanitizeBodyHtml } from "../../lib/markdown";
 import { moderatorNotes } from "../components/moderator-notes";
-import { escapeHtml, jsLiteral } from "../escape";
-
-const formatTs = (ts: number): string =>
-	new Date(ts).toISOString().slice(0, 16).replace("T", " ");
+import { escapeHtml, formatTs, jsLiteral } from "../escape";
 
 const rolePill = (role: UserRole): string => {
 	if (role === "admin") return '<span class="pill admin">admin</span>';
@@ -98,14 +95,15 @@ ${canErase ? erasePanel() : ""}`;
  * payload in a JS variable.
  */
 const exportPanel = (id: string): string => `
-<details style="margin-top:1rem;border-top:1px solid #e5e7eb;padding-top:0.75rem">
+<details style="margin-top:1rem;border-top:1px solid var(--border);padding-top:0.75rem">
   <summary style="cursor:pointer">Export personal data…</summary>
   <p class="muted">
     Everything the instance holds about this account, as JSON: profile,
     comments (including stored IP hashes and user agents), reports they filed,
-    subscriptions for their address, Telegram link, votes and reactions, spam
-    classifications, and moderation actions taken against them. Which moderator
-    acted is omitted — that's a third party's data.
+    subscriptions for their address, Telegram and Discord links, uploaded images,
+    votes and reactions, spam classifications, and moderation actions taken
+    against them. Which moderator acted is omitted — that's a third party's
+    data.
   </p>
   <p class="muted">
     The file is a personal-data export in the clear. Treat the download like a
@@ -121,20 +119,21 @@ const exportPanel = (id: string): string => `
  * or a stray fetch can't erase anyone by hitting the URL.
  */
 const erasePanel = (): string => `
-<details style="margin-top:1rem;border-top:1px solid #e5e7eb;padding-top:0.75rem">
+<details style="margin-top:1rem;border-top:1px solid var(--border);padding-top:0.75rem">
   <summary style="cursor:pointer">Erase personal data…</summary>
   <div x-data="{ busy: false, typed: '', bodies: false, done: false }">
     <p class="muted">
       Clears the display name, email, avatar and the provider/IP identifier on
       this account, plus the stored IP hash and user agent on every comment they
-      wrote. Email subscriptions for their address and any linked Telegram
-      account are removed, and their sessions are revoked. Votes, reactions and
-      scores are left as they are.
+      wrote. Email subscriptions for their address and any linked Telegram or
+      Discord accounts are removed, and their sessions are revoked. Votes,
+      reactions and scores are left as they are.
     </p>
     <p class="muted">
       Comments are <strong>not</strong> deleted by default — the author becomes
       anonymous and the thread stays readable. Tick the box below if the comment
-      text itself contains personal data.
+      text itself contains personal data (which also deletes their uploaded
+      comment images from storage).
     </p>
     <label style="display:block;margin:0.5rem 0">
       <input type="checkbox" x-model="bodies" :disabled="busy || done">

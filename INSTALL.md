@@ -132,7 +132,7 @@ order, it:
 1. copies `wrangler.example.toml` to `wrangler.toml` (an existing
    `wrangler.toml` is kept), and asks which Cloudflare account to use if
    your login can reach several,
-2. creates the D1 database (`garrul-db`) and four KV namespaces and
+2. creates the D1 database (`garrul-db`) and three KV namespaces and
    writes their IDs into `wrangler.toml`. A resource of that name that
    already exists is reused,
 3. generates `JWT_SECRET` and `IP_HASH_SECRET` and streams them

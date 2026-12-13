@@ -5,37 +5,6 @@ import { escapeHtml } from "./escape";
 // origin, so the strict admin CSP is unaffected. Colors use CSS variables so
 // charts re-theme with light/dark automatically.
 
-/**
- * A compact line sparkline. Kept for callers that want the minimal one-line
- * form; the dashboard uses {@link barChartSvg} for the main timeline.
- */
-export const sparklineSvg = (points: TimelinePoint[]): string => {
-	if (points.length === 0)
-		return '<div class="muted">No activity in this range.</div>';
-	const w = 320;
-	const h = 60;
-	const pad = 4;
-	const max = Math.max(1, ...points.map((p) => p.count));
-	const step = points.length > 1 ? (w - pad * 2) / (points.length - 1) : 0;
-	const coords = points.map((p, i) => {
-		const x = pad + i * step;
-		const y = h - pad - ((h - pad * 2) * p.count) / max;
-		return `${x.toFixed(1)},${y.toFixed(1)}`;
-	});
-	const path = `M ${coords.join(" L ")}`;
-	const last = points[points.length - 1];
-	const first = points[0];
-	return `
-<svg width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" role="img"
-     aria-label="Comments per day sparkline">
-  <path d="${path}" fill="none" stroke="var(--accent)" stroke-width="1.5"/>
-  <title>${points.length} days · peak ${max}/day</title>
-</svg>
-<div class="muted" style="font-size:0.75rem">
-  ${escapeHtml(first?.day ?? "")} → ${escapeHtml(last?.day ?? "")} · peak ${max}/day
-</div>`;
-};
-
 /** `2026-01-05` → `Jan 5`. Falls back to the raw (escaped) string. */
 const tickLabel = (day: string): string => {
 	const d = new Date(`${day}T00:00:00Z`);

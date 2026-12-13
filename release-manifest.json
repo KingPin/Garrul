@@ -380,7 +380,7 @@
   "kvNamespaces": [
     {
       "binding": "RATE_LIMITS",
-      "required": true,
+      "required": false,
       "addedIn": "1.0.0"
     },
     {

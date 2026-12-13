@@ -27,9 +27,6 @@ describe("GET /admin/audit target_kind filter", () => {
 			expect(baseHtml).toContain(`<option value="${kind}">${kind}</option>`);
 		}
 
-		AUDIT_TARGET_KINDS.forEach((kind, i) => {
-			void i;
-		});
 		for (let i = 0; i < AUDIT_TARGET_KINDS.length; i++) {
 			const kind = AUDIT_TARGET_KINDS[i]!;
 			const res = await h.request(`/admin/audit?target_kind=${encodeURIComponent(kind)}`);
