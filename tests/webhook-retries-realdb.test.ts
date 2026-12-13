@@ -157,3 +157,69 @@ describe("Discord 429 handling", () => {
 		expect(row.next_attempt_at).toBeGreaterThanOrEqual(before + 600_000);
 	});
 });
+
+describe("runWebhookRetries — mid-tick auto-disable & idle pruning (#5/#18)", () => {
+	it("skips a second delivery in the same tick once the first crosses AUTO_DISABLE_THRESHOLD", async () => {
+		const { env, sqlite } = adminHarness();
+		sqlite
+			.prepare(
+				`INSERT INTO webhook_endpoints (id, url, adapter, enabled, fail_count, created_at, updated_at)
+				 VALUES ('e', 'https://flaky.example.com/hook', 'generic', 1, 9, 1, 1)`,
+			)
+			.run();
+		const id1 = await enqueueWebhookDelivery(env.DB, "e", "comment.posted", '{"n":1}', 1);
+		const id2 = await enqueueWebhookDelivery(env.DB, "e", "comment.posted", '{"n":2}', 1);
+		sqlite
+			.prepare("UPDATE webhook_deliveries SET attempts = ?, next_attempt_at = 1 WHERE id IN (?, ?)")
+			.run(RETRY_SCHEDULE_MS.length - 1, id1, id2);
+
+		const fetchMock = vi.fn(async () => new Response("", { status: 503 }));
+		vi.stubGlobal("fetch", fetchMock);
+		await runWebhookRetries(env as never);
+
+		// Only the first delivery hit the network; the second saw enabled=0 from live DB state.
+		expect(fetchMock).toHaveBeenCalledTimes(1);
+		const r1 = sqlite
+			.prepare("SELECT status, last_error FROM webhook_deliveries WHERE id = ?")
+			.get(id1) as { status: string; last_error: string };
+		const r2 = sqlite
+			.prepare("SELECT status, last_error FROM webhook_deliveries WHERE id = ?")
+			.get(id2) as { status: string; last_error: string };
+		expect(r1).toEqual({ status: "giveup", last_error: "http_503" });
+		expect(r2).toEqual({ status: "giveup", last_error: "endpoint_disabled" });
+	});
+
+	it("prunes expired delivered/giveup rows on an idle tick (due.length === 0) while preserving pending and fresh rows", async () => {
+		const { env, sqlite } = adminHarness();
+		sqlite
+			.prepare(
+				`INSERT INTO webhook_endpoints (id, url, adapter, enabled, fail_count, created_at, updated_at)
+				 VALUES ('e', 'https://ok.example.com/hook', 'generic', 1, 0, 1, 1)`,
+			)
+			.run();
+		const now = Date.now();
+		const oldTs = now - 40 * 24 * 60 * 60 * 1000;
+		const futureNext = now + 60 * 60 * 1000;
+		const ins = sqlite.prepare(
+			`INSERT INTO webhook_deliveries (id, endpoint_id, event, payload, status, attempts, next_attempt_at, created_at)
+			 VALUES (?, 'e', 'comment.posted', '{}', ?, 1, ?, ?)`,
+		);
+		ins.run("d_old_delivered", "delivered", 0, oldTs);
+		ins.run("d_old_giveup", "giveup", 0, oldTs);
+		ins.run("d_old_pending_not_due", "pending", futureNext, oldTs);
+		ins.run("d_fresh_delivered", "delivered", 0, now);
+
+		const fetchMock = vi.fn();
+		vi.stubGlobal("fetch", fetchMock);
+		await runWebhookRetries(env as never);
+		expect(fetchMock).not.toHaveBeenCalled();
+
+		const remaining = sqlite
+			.prepare("SELECT id FROM webhook_deliveries ORDER BY id")
+			.all() as Array<{ id: string }>;
+		expect(remaining.map((r) => r.id)).toEqual([
+			"d_fresh_delivered",
+			"d_old_pending_not_due",
+		]);
+	});
+});
