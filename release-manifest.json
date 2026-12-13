@@ -1,5 +1,5 @@
 {
-  "version": "2.51.0",
+  "version": "2.52.0",
   "minPreviousVersion": "1.0.0",
   "renderer": {
     "version": 4,
@@ -550,6 +550,16 @@
         "Rollback is redeploying the prior tag: no migrations and no secrets are involved."
       ],
       "addedIn": "2.24.0"
+    },
+    {
+      "id": "iframe-api-override-removed",
+      "summary": "The iframe embed (`/embed/iframe`) ignores its `?api=` query parameter and always talks to the Worker that serves the frame. Before, `?api=` could point the frame at another origin listed in `ALLOWED_ORIGINS`. The script embed (`embed.js`) is unaffected.",
+      "manualSteps": [
+        "Nothing to run for a standard install: the iframe snippets in docs/embedding.md never set `?api=`.",
+        "If an iframe `src` sets `?api=` to a different Worker, change the `src` to load `/embed/iframe` from that Worker instead.",
+        "Rollback is redeploying the prior tag: the 0036 and 0037 migrations only add indexes and are safe to leave in place."
+      ],
+      "addedIn": "2.52.0"
     }
   ]
 }
