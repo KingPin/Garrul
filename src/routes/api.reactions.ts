@@ -19,7 +19,6 @@ import { requireIpHash } from "../lib/ip-hash";
 import { checkRateLimit } from "../lib/ratelimit";
 import { writeEvent } from "../lib/analytics";
 import { loadSettings, reactionKinds } from "../lib/settings";
-import { bustTreeCache } from "../lib/tree-cache";
 import { FALLBACK_LOCALE, tFor } from "../i18n";
 import type { LocaleVars } from "../lib/locale";
 
@@ -94,10 +93,10 @@ reactions.post("/", async (c) => {
 		totals[r.kind] = r.count;
 	}
 
-	// Bust the cached first page so reaction counts reflect immediately.
-	await bustTreeCache(c.env, c.req.url, comment.post_slug, undefined, {
-		siteFeeds: false,
-	});
+	// Skip busting the tree cache (matching comment votes): the response already
+	// returns authoritative counts for in-place DOM updates, so skipping the
+	// bust avoids evicting the edge-cached tree under reaction bursts. Anonymous
+	// reloads reflect updated counts within TREE_CACHE_TTL (60s).
 
 	writeEvent(c.env.ANALYTICS, "reaction.toggled", {
 		post_slug: comment.post_slug,
