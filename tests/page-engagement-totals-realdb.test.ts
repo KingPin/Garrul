@@ -108,4 +108,28 @@ describe("page-engagement totals", () => {
 		expect(await getPageVote(db, "nope", null)).toEqual({ score_up: 0, score_down: 0, my_vote: 0 });
 		expect(await listPageReactions(db, "nope")).toEqual([]);
 	});
+
+	it("recounts page_reaction_totals once on toggle-on and once (not twice) on toggle-off (#11)", async () => {
+		const prepared: string[] = [];
+		const origPrepare = db.prepare.bind(db);
+		const spiedDb = {
+			prepare(sql: string) {
+				prepared.push(sql);
+				return origPrepare(sql);
+			},
+			batch: db.batch.bind(db),
+		} as unknown as D1Database;
+
+		await togglePageReaction(spiedDb, SLUG, "u0", "fire");
+		expect(
+			prepared.filter((s) => s.includes("INSERT INTO page_reaction_totals")),
+		).toHaveLength(1);
+
+		prepared.length = 0;
+		const off = await togglePageReaction(spiedDb, SLUG, "u0", "fire");
+		expect(off).toEqual({ added: false });
+		expect(
+			prepared.filter((s) => s.includes("INSERT INTO page_reaction_totals")),
+		).toHaveLength(1);
+	});
 });
