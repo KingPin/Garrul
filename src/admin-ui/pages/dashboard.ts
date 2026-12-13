@@ -53,7 +53,10 @@ const topPostsList = (posts: TopPost[]): string => {
 		.join("");
 };
 
-const topCommentersList = (commenters: TopCommenter[]): string => {
+const topCommentersList = (
+	commenters: TopCommenter[],
+	isAdmin = true,
+): string => {
 	if (commenters.length === 0)
 		return '<li class="muted">No approved comments yet.</li>';
 	return commenters
@@ -61,7 +64,11 @@ const topCommentersList = (commenters: TopCommenter[]): string => {
 			const avatar = u.avatar_url
 				? `<img class="author-avatar" src="${escapeHtml(u.avatar_url)}" alt="" width="20" height="20">`
 				: `<span class="author-avatar" style="width:20px;height:20px">${identiconSvg(u.user_id, 20)}</span>`;
-			return `<li><a href="/admin/users/${escapeHtml(u.user_id)}" style="display:inline-flex;gap:0.4rem;align-items:center">${avatar}${escapeHtml(u.name)}</a> <span class="muted">· ${u.count}</span></li>`;
+			const inner = `${avatar}${escapeHtml(u.name)}`;
+			const author = isAdmin
+				? `<a href="/admin/users/${escapeHtml(u.user_id)}" style="display:inline-flex;gap:0.4rem;align-items:center">${inner}</a>`
+				: `<span style="display:inline-flex;gap:0.4rem;align-items:center">${inner}</span>`;
+			return `<li>${author} <span class="muted">· ${u.count}</span></li>`;
 		})
 		.join("");
 };
@@ -155,8 +162,10 @@ export const renderDashboard = (
 	numbers: ResolvedNumbers,
 	strings: ResolvedStrings,
 	texts: ResolvedTexts,
+	isAdmin = true,
 ): string => {
 	const { stats, timeline, top_posts, top_commenters, oldest_pending, spam_rate, by_host } = data;
+	const settingsHint = isAdmin ? ` See <a href="/admin/settings">Settings</a> to change.` : "";
 	return `
 <div class="card">
   <h2>Overview</h2>
@@ -175,7 +184,7 @@ export const renderDashboard = (
       <div class="l">spam rate (30d)</div>
     </div>
   </div>
-  <p class="muted">Anti-spam: ${spamSummary(env, flags, numbers, strings, texts)}. See <a href="/admin/settings">Settings</a> to change.</p>
+  <p class="muted">Anti-spam: ${spamSummary(env, flags, numbers, strings, texts)}.${settingsHint}</p>
 </div>
 
 ${embedCard(env)}
@@ -193,7 +202,7 @@ ${embedCard(env)}
   </div>
   <div class="card">
     <h3>Top commenters (30d)</h3>
-    <ul class="dash-list">${topCommentersList(top_commenters)}</ul>
+    <ul class="dash-list">${topCommentersList(top_commenters, isAdmin)}</ul>
   </div>
 </div>
 
@@ -204,8 +213,7 @@ ${byHostPanel(by_host)}
   <ul>
     <li><a href="/admin/queue?status=pending">Review ${stats.pending_comments} pending comment(s)</a></li>
     <li><a href="/admin/queue?status=spam">Inspect spam folder</a></li>
-    <li><a href="/admin/audit">Audit log</a></li>
-    <li><a href="/admin/users">Manage users</a></li>
+    ${isAdmin ? '<li><a href="/admin/audit">Audit log</a></li>\n    <li><a href="/admin/users">Manage users</a></li>' : ""}
   </ul>
 </div>`;
 };

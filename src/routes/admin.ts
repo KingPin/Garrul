@@ -26,6 +26,7 @@ import {
 } from "../lib/session";
 import {
 	ADMIN_ACTIONS,
+	AUDIT_TARGET_KINDS,
 	adminBulkUpdateCommentStatus,
 	adminCommentsByHost,
 	adminGetCommentDetail,
@@ -391,6 +392,7 @@ admin.get("/", async (c) => {
 		numbers,
 		strings,
 		texts,
+		user.role === "admin",
 	);
 	return c.html(renderPage(c, "Dashboard", body, user, updateInfo));
 });
@@ -678,15 +680,10 @@ admin.get("/audit", async (c) => {
 		}
 	}
 
-	const validKinds: AuditTargetKind[] = [
-		"comment",
-		"user",
-		"subscription",
-		"system",
-	];
-	const kindFilter: AuditTargetKind | undefined = validKinds.includes(
-		targetKindRaw as AuditTargetKind,
-	)
+	const validKinds = AUDIT_TARGET_KINDS;
+	const kindFilter: AuditTargetKind | undefined = (
+		validKinds as ReadonlyArray<string>
+	).includes(targetKindRaw)
 		? (targetKindRaw as AuditTargetKind)
 		: undefined;
 	const actionFilter: AdminAction | undefined = (
@@ -1714,7 +1711,9 @@ admin.get("/saved-replies/:id", async (c) => {
 		);
 	}
 	// Read visibility: owner can always see it; non-owners only if shared.
-	// Private replies are not enumerable across mods.
+	// Private replies are not enumerable across mods. Non-owners who are
+	// mods (not admin) still get read-only on shared replies in the list,
+	// while admins may edit/delete shared replies left by departed/erased mods.
 	if (reply.owner_id !== user.id && reply.scope !== "shared") {
 		return c.html(
 			accessDeniedHtml(404, "That saved reply no longer exists."),
@@ -1726,7 +1725,11 @@ admin.get("/saved-replies/:id", async (c) => {
 		renderPage(
 			c,
 			"Edit saved reply",
-			renderSavedReplyForm({ existing: reply, error: null }),
+			renderSavedReplyForm({
+				existing: reply,
+				error: null,
+				canChangeScope: reply.owner_id === user.id,
+			}),
 			user,
 			updateInfo,
 		),
@@ -1779,17 +1782,23 @@ admin.patch("/api/saved-replies/:id", async (c) => {
 	const id = c.req.param("id");
 	const existing = await getSavedReply(c.env.DB, id);
 	if (!existing) return c.json({ error: "not_found" }, 404);
-	// Owner-only mutation. Even an admin cannot edit another mod's private
-	// reply through the API — the WHERE clause in updateSavedReply enforces
-	// this in SQL too, but we 403 cleanly here for a better error.
-	if (existing.owner_id !== user.id) {
+	// Owners can mutate their own replies; admins can also maintain `shared`
+	// replies left behind by departed or erased moderators (still never private).
+	const isOwner = existing.owner_id === user.id;
+	const allowAdminShared = user.role === "admin" && existing.scope === "shared";
+	if (!isOwner && !allowAdminShared) {
 		return c.json({ error: "not_owner" }, 403);
 	}
 	const body = await c.req.json<SavedReplyBody>().catch(() => null);
 	if (!body) return c.json({ error: "invalid_body" }, 400);
 	const parsed = parseSavedReplyBody(body);
 	if (!parsed.ok) return c.json({ error: parsed.error }, 400);
-	const changed = await updateSavedReply(c.env.DB, id, user.id, parsed.fields);
+	if (!isOwner && parsed.fields.scope !== "shared") {
+		return c.json({ error: "cannot_privatize_other_owner" }, 400);
+	}
+	const changed = await updateSavedReply(c.env.DB, id, user.id, parsed.fields, {
+		allowAdminShared,
+	});
 	if (!changed) return c.json({ error: "not_found" }, 404);
 	await adminInsertAudit(c.env.DB, {
 		admin_id: user.id,
@@ -1811,10 +1820,13 @@ admin.delete("/api/saved-replies/:id", async (c) => {
 	const id = c.req.param("id");
 	const existing = await getSavedReply(c.env.DB, id);
 	if (!existing) return c.json({ error: "not_found" }, 404);
-	if (existing.owner_id !== user.id) {
+	const allowAdminShared = user.role === "admin" && existing.scope === "shared";
+	if (existing.owner_id !== user.id && !allowAdminShared) {
 		return c.json({ error: "not_owner" }, 403);
 	}
-	const deleted = await deleteSavedReply(c.env.DB, id, user.id);
+	const deleted = await deleteSavedReply(c.env.DB, id, user.id, {
+		allowAdminShared,
+	});
 	if (!deleted) return c.json({ error: "not_found" }, 404);
 	await adminInsertAudit(c.env.DB, {
 		admin_id: user.id,

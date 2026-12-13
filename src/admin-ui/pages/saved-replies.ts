@@ -41,7 +41,9 @@ const replyRow = (
 	viewer: User,
 	ownerName: string | null,
 ): string => {
-	const mine = reply.owner_id === viewer.id;
+	const canEdit =
+		reply.owner_id === viewer.id ||
+		(viewer.role === "admin" && reply.scope === "shared");
 	return `
 <tr>
   <td>
@@ -51,7 +53,7 @@ const replyRow = (
   <td>${scopePill(reply.scope)}</td>
   <td>${ownerCell(reply, viewer, ownerName)}</td>
   <td class="actions">
-    ${mine ? `<a href="/admin/saved-replies/${escapeHtml(reply.id)}" class="btn">Edit</a>` : '<span class="muted">read-only</span>'}
+    ${canEdit ? `<a href="/admin/saved-replies/${escapeHtml(reply.id)}" class="btn">Edit</a>` : '<span class="muted">read-only</span>'}
   </td>
 </tr>`;
 };
@@ -89,6 +91,7 @@ export const renderSavedRepliesList = (
 export const renderSavedReplyForm = (opts: {
 	existing: SavedReply | null;
 	error: string | null;
+	canChangeScope?: boolean;
 }): string => {
 	const e = opts.existing;
 	// Raw, not escapeHtml'd: its only use is inside a JS string literal in the
@@ -177,8 +180,7 @@ ${errorBanner}
     <p>
       <label>Scope<br>
         <select name="scope">
-          <option value="private"${scope === "private" ? " selected" : ""}>Private — only you</option>
-          <option value="shared"${scope === "shared" ? " selected" : ""}>Shared — all mods + admins</option>
+          ${opts.canChangeScope === false ? "" : `<option value="private"${scope === "private" ? " selected" : ""}>Private — only you</option>\n          `}<option value="shared"${scope === "shared" ? " selected" : ""}>Shared — all mods + admins</option>
         </select>
       </label>
     </p>

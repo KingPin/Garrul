@@ -3188,14 +3188,16 @@ export const listStaleRendererComments = async (
 // detail-page rollups, subscriptions admin. Backed by migration 0004.
 // ---------------------------------------------------------------------------
 
-export type AuditTargetKind =
-	| "comment"
-	| "user"
-	| "subscription"
-	| "webhook"
-	| "saved_reply"
-	| "post"
-	| "system";
+export const AUDIT_TARGET_KINDS = [
+	"comment",
+	"user",
+	"subscription",
+	"webhook",
+	"saved_reply",
+	"post",
+	"system",
+] as const;
+export type AuditTargetKind = (typeof AUDIT_TARGET_KINDS)[number];
 
 export const ADMIN_ACTIONS = [
 	"approve",
@@ -3232,6 +3234,7 @@ export const ADMIN_ACTIONS = [
 	"webhook.create",
 	"webhook.update",
 	"webhook.delete",
+	"webhook.test",
 	"role.grant_mod",
 	"role.revoke_mod",
 	"role.grant_admin",
@@ -4790,13 +4793,17 @@ export const updateSavedReply = async (
 	id: string,
 	owner_id: string,
 	patch: { title: string; body_md: string; scope: SavedReplyScope },
+	opts?: { allowAdminShared?: boolean },
 ): Promise<boolean> => {
 	const now = Date.now();
+	const where = opts?.allowAdminShared
+		? `WHERE id = ? AND (owner_id = ? OR scope = 'shared')`
+		: `WHERE id = ? AND owner_id = ?`;
 	const result = await db
 		.prepare(
 			`UPDATE saved_replies
 			    SET title = ?, body_md = ?, scope = ?, updated_at = ?
-			  WHERE id = ? AND owner_id = ?`,
+			  ${where}`,
 		)
 		.bind(patch.title, patch.body_md, patch.scope, now, id, owner_id)
 		.run();
@@ -4807,9 +4814,13 @@ export const deleteSavedReply = async (
 	db: D1Database,
 	id: string,
 	owner_id: string,
+	opts?: { allowAdminShared?: boolean },
 ): Promise<boolean> => {
+	const where = opts?.allowAdminShared
+		? `WHERE id = ? AND (owner_id = ? OR scope = 'shared')`
+		: `WHERE id = ? AND owner_id = ?`;
 	const result = await db
-		.prepare(`DELETE FROM saved_replies WHERE id = ? AND owner_id = ?`)
+		.prepare(`DELETE FROM saved_replies ${where}`)
 		.bind(id, owner_id)
 		.run();
 	return (result.meta?.changes ?? 0) > 0;

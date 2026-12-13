@@ -55,8 +55,26 @@ describe("/admin/api/saved-replies", () => {
 		expect(JSON.parse(String(audits[1]?.meta))).toMatchObject({ scope: "shared", scope_changed: true });
 	});
 
-	it("shows a shared reply to a peer but refuses their edit and delete", async () => {
-		const { request } = adminHarness();
+	it("shows a shared reply to peers: mods are read-only, while admins can edit/delete shared (never private)", async () => {
+		const h = adminHarness();
+		const { request, sqlite } = h;
+		const MOD2_ID = "01HMOD2000000000000000MOD2";
+		const MOD2_SID = "c".repeat(64);
+		sqlite
+			.prepare(
+				`INSERT INTO users (id, provider, provider_id, name, is_admin, role, created_at)
+				 VALUES (?, 'github', '3', 'Mod2', 0, 'mod', ?)`,
+			)
+			.run(MOD2_ID, Date.now());
+		await h.env.SESSIONS.put(
+			`sess:${MOD2_SID}`,
+			JSON.stringify({
+				user_id: MOD2_ID,
+				issued_at: 1_700_000_000_000,
+				expires_at: 4_102_444_800_000,
+			}),
+		);
+
 		const created = await request("/admin/api/saved-replies", {
 			method: "POST",
 			body: { title: "Welcome", body_md: "Welcome aboard.", scope: "shared" },
@@ -64,19 +82,59 @@ describe("/admin/api/saved-replies", () => {
 		});
 		const { id } = (await created.json()) as { id: string };
 
+		const privRes = await request("/admin/api/saved-replies", {
+			method: "POST",
+			body: { title: "Mod Private", body_md: "Secret.", scope: "private" },
+			sid: MOD_SID,
+		});
+		const { id: privId } = (await privRes.json()) as { id: string };
+
 		const peerList = await request("/admin/api/saved-replies", { sid: ADMIN_SID });
 		expect(((await peerList.json()) as { replies: Reply[] }).replies.map((r) => r.id)).toEqual([
 			id,
 		]);
 
-		const edit = await request(`/admin/api/saved-replies/${id}`, {
+		// Peer moderator sees shared reply but cannot edit or delete it.
+		const modEdit = await request(`/admin/api/saved-replies/${id}`, {
 			method: "PATCH",
 			body: { title: "Hijacked", body_md: "x", scope: "shared" },
+			sid: MOD2_SID,
 		});
-		expect(edit.status).toBe(403);
-		expect(await edit.json()).toEqual({ error: "not_owner" });
-		const del = await request(`/admin/api/saved-replies/${id}`, { method: "DELETE" });
-		expect(del.status).toBe(403);
+		expect(modEdit.status).toBe(403);
+		expect(await modEdit.json()).toEqual({ error: "not_owner" });
+		const modDel = await request(`/admin/api/saved-replies/${id}`, {
+			method: "DELETE",
+			sid: MOD2_SID,
+		});
+		expect(modDel.status).toBe(403);
+
+		// Admin cannot edit or delete another mod's private reply, and cannot privatize their shared reply.
+		const adminPrivEdit = await request(`/admin/api/saved-replies/${privId}`, {
+			method: "PATCH",
+			body: { title: "Nope", body_md: "x", scope: "private" },
+			sid: ADMIN_SID,
+		});
+		expect(adminPrivEdit.status).toBe(403);
+		const adminPrivatize = await request(`/admin/api/saved-replies/${id}`, {
+			method: "PATCH",
+			body: { title: "Privatized", body_md: "x", scope: "private" },
+			sid: ADMIN_SID,
+		});
+		expect(adminPrivatize.status).toBe(400);
+		expect(await adminPrivatize.json()).toEqual({ error: "cannot_privatize_other_owner" });
+
+		// Admin can update and delete a shared reply left by another moderator.
+		const adminEdit = await request(`/admin/api/saved-replies/${id}`, {
+			method: "PATCH",
+			body: { title: "Welcome v2", body_md: "Updated!", scope: "shared" },
+			sid: ADMIN_SID,
+		});
+		expect(adminEdit.status).toBe(200);
+		const adminDel = await request(`/admin/api/saved-replies/${id}`, {
+			method: "DELETE",
+			sid: ADMIN_SID,
+		});
+		expect(adminDel.status).toBe(200);
 
 		const missing = await request("/admin/api/saved-replies/01HNOPE", { method: "DELETE" });
 		expect(missing.status).toBe(404);

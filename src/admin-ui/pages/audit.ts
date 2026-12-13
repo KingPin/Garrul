@@ -1,4 +1,4 @@
-import type { AuditRowWithAdmin, AdminAction } from "../../db/queries";
+import { AUDIT_TARGET_KINDS, type AuditRowWithAdmin, type AdminAction } from "../../db/queries";
 import { renderHostFilter } from "../components/host-filter";
 import { escapeHtml } from "../escape";
 
@@ -50,7 +50,7 @@ export const renderAudit = (
 				`<option value="${escapeHtml(a)}"${a === filters.action ? " selected" : ""}>${a || "any action"}</option>`,
 		)
 		.join("");
-	const kindOptions = ["", "comment", "user", "subscription", "system"]
+	const kindOptions = ["", ...AUDIT_TARGET_KINDS]
 		.map(
 			(k) =>
 				`<option value="${escapeHtml(k)}"${k === filters.target_kind ? " selected" : ""}>${k || "any kind"}</option>`,
