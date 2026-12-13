@@ -17,6 +17,7 @@
  * would leave the server-side record replayable for its full TTL.
  */
 import type { MiddlewareHandler } from "hono";
+import { log } from "./log";
 
 // Structural shape of the bits of a Hono context this module uses. Defining
 // it structurally (instead of `Context<{Bindings:Env}>`) keeps callers free
@@ -377,13 +378,23 @@ const loadSession = async (c: SessionCtx): Promise<SessionRead> => {
 	// The cookie is re-sent too: it carries its own Max-Age from login, so
 	// sliding KV alone still lets the browser drop it at day 30.
 	if ((record.expires_at - now) / 1000 < SESSION_REFRESH_BELOW_SECONDS) {
-		record.expires_at = now + SESSION_TTL_SECONDS * 1000;
-		await c.env.SESSIONS.put(sessionKey(sid), JSON.stringify(record), {
-			expirationTtl: SESSION_TTL_SECONDS,
-		});
-		const cookie = buildSetCookie(sid, SESSION_TTL_SECONDS, c.env);
-		c.header("Set-Cookie", cookie, { append: true });
-		slidCookies.set(c, cookie);
+		const nextExpiresAt = now + SESSION_TTL_SECONDS * 1000;
+		try {
+			await c.env.SESSIONS.put(
+				sessionKey(sid),
+				JSON.stringify({ ...record, expires_at: nextExpiresAt }),
+				{ expirationTtl: SESSION_TTL_SECONDS },
+			);
+			record.expires_at = nextExpiresAt;
+			const cookie = buildSetCookie(sid, SESSION_TTL_SECONDS, c.env);
+			c.header("Set-Cookie", cookie, { append: true });
+			slidCookies.set(c, cookie);
+		} catch (err) {
+			// Best-effort: KV daily write exhaustion must not 500 read-side session
+			// validation. Skip the Set-Cookie slide so KV and browser expiry stay
+			// aligned, while keeping explicit issuance and revocation loud.
+			log.warn("session.slide_failed", { error: String(err) });
+		}
 	}
 	return { sid, user_id: record.user_id };
 };
