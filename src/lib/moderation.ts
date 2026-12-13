@@ -329,6 +329,11 @@ export const eraseUser = async (args: {
 		redactBodies: args.redactBodies,
 		now: Date.now(),
 	});
+	if (args.redactBodies) {
+		// Best-effort immediate R2 sweep (processes up to 1,000 globally eligible
+		// rows; any overflow or R2 error is retired by the cron).
+		await releaseDeletedImages(env);
+	}
 	// Their sessions carry a user_id that now resolves to an emptied identity.
 	// Revoke so nothing keeps acting as them, and so an open admin tab can't
 	// re-populate anything.
