@@ -32,6 +32,7 @@ import {
 	markModeratorNotificationsSent,
 	type PendingModeratorNotification,
 } from "../db/queries";
+import { CronBudget } from "./cron-budget";
 import { emailConfigured, sendEmail } from "./email";
 import { reserveSend, type SendBudget } from "./email-budget";
 import { log } from "./log";
@@ -165,6 +166,7 @@ const renderHtml = (params: {
 export const runModeratorDigest = async (
 	env: Bindings,
 	now: number = Date.now(),
+	budget: CronBudget = new CronBudget(),
 ): Promise<void> => {
 	if (!emailConfigured(env)) return;
 	const from = env.EMAIL_FROM;
@@ -185,6 +187,7 @@ export const runModeratorDigest = async (
 	);
 	if (recipients.length === 0) return;
 
+	if (!budget.tryReserve({ queries: 1 })) return;
 	const pending = await listPendingModeratorNotifications(
 		env.DB,
 		now - DEBOUNCE_MS,
@@ -197,9 +200,12 @@ export const runModeratorDigest = async (
 	if (items.length === 0) {
 		// Everything was handled inside the debounce window. Clear the rows so the
 		// next tick doesn't rescan them forever.
+		if (!budget.tryReserve({ queries: 1 })) return;
 		await markModeratorNotificationsSent(env.DB, ids);
 		return;
 	}
+
+	if (!budget.tryReserve({ fetches: recipients.length, queries: 2 })) return;
 
 	const html = renderHtml({ adminBase: publicBase, items });
 	const subject =

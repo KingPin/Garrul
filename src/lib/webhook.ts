@@ -52,6 +52,7 @@ import {
 	type WebhookEndpoint,
 } from "../db/queries";
 import { log } from "./log";
+import { CronBudget } from "./cron-budget";
 import { DISCORD_API, discordEnabled } from "./discord";
 import { SNOWFLAKE_RE } from "./opbot/codec";
 import { publicBaseUrl } from "./public-base";
@@ -511,27 +512,33 @@ const retryDelivery = async (
 	}
 };
 
-export const runWebhookRetries = async (env: WebhookEnv): Promise<void> => {
+export const runWebhookRetries = async (
+	env: WebhookEnv,
+	budget: CronBudget = new CronBudget(),
+): Promise<void> => {
 	const now = Date.now();
-	const due = await listPendingWebhookDeliveries(env.DB, now, RETRY_BATCH);
-	if (due.length === 0) return;
-	// Sequential rather than Promise.all: a single failing receiver can
-	// soak up the timeout budget; running serial means one stuck endpoint
-	// can't starve the others by exhausting the worker's wallclock cap.
-	// 25 deliveries × 5s timeout = 125s max, well under the cron's 30s
-	// CPU budget because most calls return in <1s. Adjust if real-world
-	// traffic shows a long tail.
-	for (const delivery of due) {
-		try {
-			await retryDelivery(env, delivery);
-		} catch (err) {
-			log.error("webhook.retry_crash", {
-				delivery_id: delivery.id,
-				error: String(err),
-			});
+	if (budget.tryReserve({ queries: 1 })) {
+		const due = await listPendingWebhookDeliveries(env.DB, now, RETRY_BATCH);
+		// Sequential rather than Promise.all: a single failing receiver can
+		// soak up the timeout budget; running serial means one stuck endpoint
+		// can't starve the others by exhausting the worker's wallclock cap.
+		// Per-delivery getWebhookEndpoint reads stay live so auto-disable mid-tick
+		// stops subsequent deliveries to the same endpoint.
+		for (const delivery of due) {
+			if (!budget.tryReserve({ fetches: 1, queries: 3 })) break;
+			try {
+				await retryDelivery(env, delivery);
+			} catch (err) {
+				log.error("webhook.retry_crash", {
+					delivery_id: delivery.id,
+					error: String(err),
+				});
+			}
 		}
 	}
-	await pruneWebhookDeliveries(env.DB, Date.now() - PRUNE_AFTER_MS).catch(
-		(err) => log.warn("webhook.prune_failed", { error: String(err) }),
-	);
+	if (budget.tryReserve({ queries: 1 })) {
+		await pruneWebhookDeliveries(env.DB, Date.now() - PRUNE_AFTER_MS, 500).catch(
+			(err) => log.warn("webhook.prune_failed", { error: String(err) }),
+		);
+	}
 };

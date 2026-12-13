@@ -8,6 +8,7 @@
  */
 import { getSetting, setSetting } from "../db/queries";
 import type { Bindings } from "../index";
+import { CronBudget } from "./cron-budget";
 import { discordApi, discordEnabled } from "./discord";
 import { log } from "./log";
 import { collectDigest, relativeAge } from "./opbot/readouts";
@@ -43,11 +44,16 @@ const renderDigest = async (env: Bindings, now: number): Promise<string> => {
 	return lines.join("\n");
 };
 
-export const runDiscordDigest = async (env: Bindings, now: number = Date.now()): Promise<void> => {
+export const runDiscordDigest = async (
+	env: Bindings,
+	now: number = Date.now(),
+	budget: CronBudget = new CronBudget(),
+): Promise<void> => {
 	const token = env.DISCORD_BOT_TOKEN;
 	if (!token || !discordEnabled(env)) return;
 
 	// Daily gate. A missing or garbage stored value reads as "never sent".
+	if (!budget.tryReserve({ queries: 1 })) return;
 	const last = Number(await getSetting(env.DB, LAST_SENT_KEY));
 	if (Number.isFinite(last) && last > 0 && now - last < INTERVAL_MS) return;
 
@@ -55,6 +61,8 @@ export const runDiscordDigest = async (env: Bindings, now: number = Date.now()):
 	// tick after an operator picks a channel posts a digest.
 	const { digestChannelId } = await loadDiscordSettings(env);
 	if (!digestChannelId) return;
+
+	if (!budget.tryReserve({ fetches: 1, queries: 5 })) return;
 
 	const content = await renderDigest(env, now);
 	const res = await discordApi(token, "POST", `/channels/${digestChannelId}/messages`, {

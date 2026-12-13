@@ -20,6 +20,7 @@
  */
 import { getSetting, listTelegramDigestLinks, setSetting } from "../db/queries";
 import type { Bindings } from "../index";
+import { CronBudget } from "./cron-budget";
 import { log } from "./log";
 import { collectDigest, relativeAge } from "./opbot/readouts";
 import { publicBaseUrl } from "./public-base";
@@ -87,19 +88,24 @@ const renderDigest = async (env: DigestEnv, now: number): Promise<string> => {
 export const runTelegramDigest = async (
 	env: DigestEnv,
 	now: number = Date.now(),
+	budget: CronBudget = new CronBudget(),
 ): Promise<void> => {
 	const token = env.TELEGRAM_BOT_TOKEN;
 	if (!token) return;
 
 	// Daily gate. A missing/garbage stored value reads as "never sent", so the
 	// first eligible tick after a deploy sends one and stamps the clock.
+	if (!budget.tryReserve({ queries: 1 })) return;
 	const last = Number(await getSetting(env.DB, LAST_SENT_KEY));
 	if (Number.isFinite(last) && last > 0 && now - last < INTERVAL_MS) return;
 
+	if (!budget.tryReserve({ queries: 1 })) return;
 	const recipients = await listTelegramDigestLinks(env.DB);
 	// No opted-in operators: do nothing and DON'T stamp the clock, so the first
 	// person to opt in gets a digest on the next tick rather than waiting a day.
 	if (recipients.length === 0) return;
+
+	if (!budget.tryReserve({ fetches: recipients.length, queries: 5 })) return;
 
 	const text = await renderDigest(env, now);
 
