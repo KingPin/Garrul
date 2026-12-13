@@ -178,7 +178,7 @@ describe("busy cron tick shared budget (#5)", () => {
 			"fetch",
 			vi.fn(async (url: string, init?: RequestInit) => {
 				calls.push(url);
-				if (url.includes("api.resend.com")) {
+				if (new URL(url).hostname === "api.resend.com") {
 					const body = JSON.parse(String(init?.body)) as { to: string[] };
 					if (body.to[0] === "s2@example.com") {
 						return new Response(JSON.stringify({ name: "rate_limit" }), { status: 429 });
@@ -231,8 +231,8 @@ describe("busy cron tick shared budget (#5)", () => {
 			expect(
 				sqlite.prepare("SELECT COUNT(*) AS n FROM notifications WHERE sent_at IS NULL").get(),
 			).toEqual({ n: 0 });
-			expect(calls.some((u) => u.includes("api.telegram.org"))).toBe(true);
-			expect(calls.some((u) => u.includes("discord.com"))).toBe(true);
+			expect(calls.some((u) => new URL(u).hostname === "api.telegram.org")).toBe(true);
+			expect(calls.some((u) => new URL(u).hostname === "discord.com")).toBe(true);
 		} finally {
 			warnSpy.mockRestore();
 		}
