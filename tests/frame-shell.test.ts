@@ -38,11 +38,17 @@ describe("frameShellCsp", () => {
 	const directive = (csp: string, name: string) =>
 		csp.split(";").map((d) => d.trim()).find((d) => d.startsWith(`${name} `));
 
-	it("pins framing to self and the allowlist, and allows no inline script", () => {
+	it("pins framing to self and the allowlist, locks script/connect/frame to self + Turnstile, and allows no inline script", () => {
 		const csp = frameShellCsp({ allowed: ["https://a.example"] });
 		expect(directive(csp, "frame-ancestors")).toBe("frame-ancestors 'self' https://a.example");
 		expect(directive(csp, "script-src")).toBe(
-			"script-src 'self' https://a.example https://challenges.cloudflare.com",
+			"script-src 'self' https://challenges.cloudflare.com",
+		);
+		expect(directive(csp, "connect-src")).toBe(
+			"connect-src 'self' https://challenges.cloudflare.com",
+		);
+		expect(directive(csp, "frame-src")).toBe(
+			"frame-src 'self' https://challenges.cloudflare.com",
 		);
 		expect(csp).toContain("default-src 'none'");
 	});

@@ -49,10 +49,10 @@ export const frameConfig = (
 	if (!slug || slug.length > 200) return null;
 	const allowed = new Set(env.allowed);
 
-	// `?api=` must be in ALLOWED_ORIGINS, or a crafted link could load
-	// attacker-controlled JS into the frame.
-	const override = safeApiOrigin(q.get("api") ?? "");
-	const apiBase = override && allowed.has(override) ? override : selfOrigin;
+	// `?api=` is intentionally ignored: allowing an embedder origin here
+	// forced the iframe CSP to permit every allowed site in script-src and
+	// connect-src, letting an allowlisted host site serve the frame's JS.
+	const apiBase = selfOrigin;
 
 	// Validated, not merely escaped: it reaches a CSS declaration.
 	const themeRaw = q.get("theme") ?? "auto";
