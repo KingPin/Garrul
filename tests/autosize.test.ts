@@ -148,12 +148,18 @@ describe("autoSizeTextarea", () => {
 
 	it("scales the cap with the viewport", () => {
 		const short = fakeTextarea(5000);
-		autoSizeTextarea(short, 500);
+		autoSizeTextarea(short, 600);
 		const tall = fakeTextarea(5000);
 		autoSizeTextarea(tall, 1400);
 		expect(Number.parseFloat(short.style.height)).toBeLessThan(
 			Number.parseFloat(tall.style.height),
 		);
+	});
+
+	it("floors the viewport cap at 240px on very short viewports", () => {
+		const ta = fakeTextarea(5000);
+		autoSizeTextarea(ta, 300);
+		expect(ta.style.height).toBe("240px");
 	});
 
 	it("always writes an integer pixel height", () => {
