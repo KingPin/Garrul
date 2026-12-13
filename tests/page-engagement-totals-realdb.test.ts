@@ -109,27 +109,24 @@ describe("page-engagement totals", () => {
 		expect(await listPageReactions(db, "nope")).toEqual([]);
 	});
 
-	it("recounts page_reaction_totals once on toggle-on and once (not twice) on toggle-off (#11)", async () => {
-		const prepared: string[] = [];
-		const origPrepare = db.prepare.bind(db);
-		const spiedDb = {
-			prepare(sql: string) {
-				prepared.push(sql);
-				return origPrepare(sql);
-			},
-			batch: db.batch.bind(db),
-		} as unknown as D1Database;
+	it("keeps page_reactions and page_reaction_totals atomic when recount fails on toggle-on", async () => {
+		sqlite.exec(`
+			CREATE TRIGGER abort_page_reaction_totals_insert
+			BEFORE INSERT ON page_reaction_totals
+			BEGIN
+				SELECT RAISE(ABORT, 'recount failed');
+			END;
+		`);
 
-		await togglePageReaction(spiedDb, SLUG, "u0", "fire");
-		expect(
-			prepared.filter((s) => s.includes("INSERT INTO page_reaction_totals")),
-		).toHaveLength(1);
+		await expect(togglePageReaction(db, SLUG, "u0", "fire")).rejects.toThrow("recount failed");
 
-		prepared.length = 0;
-		const off = await togglePageReaction(spiedDb, SLUG, "u0", "fire");
-		expect(off).toEqual({ added: false });
-		expect(
-			prepared.filter((s) => s.includes("INSERT INTO page_reaction_totals")),
-		).toHaveLength(1);
+		const sourceCount = sqlite
+			.prepare("SELECT COUNT(*) AS n FROM page_reactions")
+			.get() as { n: number };
+		const totalCount = sqlite
+			.prepare("SELECT COUNT(*) AS n FROM page_reaction_totals")
+			.get() as { n: number };
+		expect(sourceCount.n).toBe(0);
+		expect(totalCount.n).toBe(0);
 	});
 });
