@@ -824,7 +824,6 @@ const buildWritePreview = (
 	if (uploadsSignedIn && imageUploadsOn()) {
 		const status = el("span", "gr-upload-status");
 		status.setAttribute("role", "status");
-		status.hidden = true;
 		const { busy } = attachImageControls(
 			textarea,
 			toolbar,
@@ -848,7 +847,6 @@ const buildWritePreview = (
 			},
 			(msg) => {
 				status.textContent = msg ?? "";
-				status.hidden = msg === null;
 			},
 			(p) => {
 				const q = p.then(
@@ -4423,10 +4421,9 @@ const insertPostedNode = (
 		// No `setTimeout(0)` here, unlike loadOnce's arbitration. That delay exists
 		// because `root.replaceChildren()` had just built a brand-new live region,
 		// and a region has to be in the accessibility tree *before* its text
-		// changes. This path never destroys the tree, so the box has been sitting
-		// there all along and the write announces on the spot.
-		const statusEl = ctx.root.querySelector(".gr-error") as HTMLElement | null;
-		if (statusEl) showStatus(statusEl, s("w.posted"), "notice");
+		// changes. This path never destroys the tree, so writePageStatus writes
+		// synchronously to the mounted box (or preserves a sticky Turnstile error).
+		writePageStatus(ctx.root, s("w.posted"), "notice");
 		return true;
 	};
 
@@ -5099,7 +5096,7 @@ const loadOnce = async (
 		// never mounted. Querying the live tree instead gives that case a real
 		// `null` — a write into a detached box, or a `.focus()` that silently
 		// does nothing, is the exact bug this mechanism exists to close.
-		const statusEl = root.querySelector(".gr-error") as HTMLElement | null;
+		const statusEl = permalinkStatus(root);
 		if (!revealed && statusEl) {
 			// Comment not in the rendered tree (paged thread, hard-deleted row,
 			// or no id at all) — fall back to the status box so a keyboard user
