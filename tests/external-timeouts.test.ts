@@ -179,7 +179,7 @@ describe("external call timeouts", () => {
 				.mockResolvedValueOnce({
 					ok: true,
 					status: 200,
-					json: async () => ({ id: 1, login: "octo", name: "Octo", avatar_url: null }),
+					json: async () => ({ id: 1, login: "test-user", name: "Test User", avatar_url: null }),
 				})
 				.mockRejectedValueOnce(new DOMException("timed out", "TimeoutError"));
 			vi.stubGlobal("fetch", ghFetch);
