@@ -23,6 +23,7 @@ const FNS = [
 	"apply_id",
 	"create_d1",
 	"create_kv",
+	"prune_placeholder_kv",
 ];
 const EXTRACT = [...FNS.map((f) => `/^${f}() {/,/^}/p`), "/^ANY_VALUE=/p"].join(";");
 
@@ -286,5 +287,113 @@ describe("select_account", () => {
 		const r = run(`wrangler() { return 1; }\n${show}`);
 		expect(r.status, r.stderr).toBe(0);
 		expect(r.stderr).toContain("could not read your Cloudflare login");
+	});
+});
+
+describe("prune_placeholder_kv", () => {
+	const PH = "PASTE_FROM_WRANGLER_KV_CREATE";
+
+	it("removes top-level RATE_LIMITS block when id is still the placeholder", () => {
+		writeFileSync(join(dir, "wrangler.toml"), toml(ACCOUNT_DB, PH));
+		const r = run("prune_placeholder_kv RATE_LIMITS");
+		expect(r.status, r.stderr).toBe(0);
+		const out = read("wrangler.toml");
+		expect(out).not.toContain('binding = "RATE_LIMITS"');
+		expect(out).not.toContain(PH);
+		expect(out).toContain('binding = "SESSIONS"');
+		expect(out).toContain('binding = "DB"');
+		expect(r.stdout).toContain("removed obsolete RATE_LIMITS placeholder");
+	});
+
+	it("handles single quotes and id before binding", () => {
+		writeFileSync(
+			join(dir, "wrangler.toml"),
+			`name = "garrul"
+
+[[kv_namespaces]]
+id = '${PH}'
+binding = 'RATE_LIMITS'
+
+[[kv_namespaces]]
+binding = "SESSIONS"
+id = "SESSIONSID"
+`,
+		);
+		const r = run("prune_placeholder_kv RATE_LIMITS");
+		expect(r.status, r.stderr).toBe(0);
+		const out = read("wrangler.toml");
+		expect(out).not.toContain("RATE_LIMITS");
+		expect(out).not.toContain(PH);
+		expect(out).toContain('binding = "SESSIONS"');
+	});
+
+	it("leaves RATE_LIMITS untouched when id is a real namespace id", () => {
+		writeFileSync(join(dir, "wrangler.toml"), toml(ACCOUNT_DB, ACCOUNT_KV));
+		const before = read("wrangler.toml");
+		const r = run("prune_placeholder_kv RATE_LIMITS");
+		expect(r.status, r.stderr).toBe(0);
+		expect(read("wrangler.toml")).toBe(before);
+		expect(r.stdout).toBe("");
+		expect(r.stderr).toBe("");
+	});
+
+	it("is a silent no-op when RATE_LIMITS is absent", () => {
+		writeFileSync(
+			join(dir, "wrangler.toml"),
+			`name = "garrul"
+
+[[kv_namespaces]]
+binding = "SESSIONS"
+id = "SESSIONSID"
+`,
+		);
+		const before = read("wrangler.toml");
+		const r = run("prune_placeholder_kv RATE_LIMITS");
+		expect(r.status, r.stderr).toBe(0);
+		expect(read("wrangler.toml")).toBe(before);
+		expect(r.stdout).toBe("");
+		expect(r.stderr).toBe("");
+	});
+
+	it("preserves # END:kv-namespaces and trailing commented sections", () => {
+		writeFileSync(
+			join(dir, "wrangler.toml"),
+			`name = "garrul"
+
+[[kv_namespaces]]
+binding = "SESSIONS"
+id = "SESSIONSID"
+
+[[kv_namespaces]]
+binding = "RATE_LIMITS"
+id = "${PH}"
+# END:kv-namespaces
+
+# Optional: image uploads
+# [[r2_buckets]]
+# binding = "IMAGES"
+`,
+		);
+		const r = run("prune_placeholder_kv RATE_LIMITS");
+		expect(r.status, r.stderr).toBe(0);
+		const out = read("wrangler.toml");
+		expect(out).not.toContain("RATE_LIMITS");
+		expect(out).toContain("# END:kv-namespaces");
+		expect(out).toContain("# [[r2_buckets]]");
+	});
+
+	it("leaves [[env.staging.kv_namespaces]] overrides byte-identical", () => {
+		const staging = `
+[[env.staging.kv_namespaces]]
+binding = "RATE_LIMITS"
+id = "${PH}"
+`;
+		writeFileSync(join(dir, "wrangler.toml"), toml(ACCOUNT_DB, PH) + staging);
+		const r = run("prune_placeholder_kv RATE_LIMITS");
+		expect(r.status, r.stderr).toBe(0);
+		const out = read("wrangler.toml");
+		expect(out).toContain('binding = "SESSIONS"');
+		expect(out.endsWith(staging)).toBe(true);
+		expect(out.indexOf("RATE_LIMITS")).toBe(out.indexOf("[[env.staging.kv_namespaces]]") + "[[env.staging.kv_namespaces]]\nbinding = \"".length);
 	});
 });
