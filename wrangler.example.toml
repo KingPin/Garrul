@@ -57,7 +57,7 @@ minify = true
 [assets]
 directory = "./public"
 
-# Used for build-time embed.js inlining of the API base URL.
+# Runtime environment variables (non-secret configuration).
 [vars]
 ENV = "production"
 EDIT_WINDOW_MINUTES = "15"

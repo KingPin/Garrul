@@ -359,12 +359,6 @@
 	cursor: pointer;
 	align-self: flex-start;
 }
-.gr-toolbar-btn:hover { background: var(--gr-hover); border-color: var(--gr-accent); }
-/* One focus ring for every interactive control in the shadow tree, including links. */
-button:focus-visible, textarea:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible {
-	outline: 2px solid var(--gr-accent);
-	outline-offset: 2px;
-}
 /* Motion. There were no transitions anywhere in this file, so every hover,
    vote, sort and collapse snapped between two states. One token drives all of
    them, which is what lets the reduced-motion block at the bottom switch the
@@ -377,13 +371,12 @@ button:focus-visible, textarea:focus-visible, input:focus-visible, select:focus-
 	transition: background-color var(--gr-motion), border-color var(--gr-motion),
 		color var(--gr-motion), opacity var(--gr-motion);
 }
-/* Press feedback. Nothing acknowledged a press: the widget went from normal to
-   hover to "request finished", and a touch device never produces hover at all,
-   so a tap on a vote button looked like nothing had happened until the count
-   moved. A brief dim is the one signal that reads on a filled button and a
-   bare text button alike and moves no layout — no transform, so there is
-   nothing for the reduced-motion block to undo. */
-button:active:not([disabled]) { opacity: 0.75; }
+.gr-toolbar-btn:hover { background: var(--gr-hover); border-color: var(--gr-accent); }
+/* One focus ring for every interactive control in the shadow tree, including links. */
+button:focus-visible, textarea:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible {
+	outline: 2px solid var(--gr-accent);
+	outline-offset: 2px;
+}
 .gr-md-hint { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0.5rem; font-size: 0.8em; color: var(--gr-muted); }
 /* Must stay after the rule above: same specificity, so source order is what
    lets Preview mode hide the row. */
@@ -414,13 +407,6 @@ button:active:not([disabled]) { opacity: 0.75; }
 .gr-staff-toggle { display: flex; align-items: center; gap: 0.4rem; font-size: 0.9em; cursor: pointer; }
 .gr-staff-toggle .gr-staff-cb { width: auto; }
 .gr-form .gr-email-input[hidden] { display: none; }
-/* The slot sits empty until the visitor focuses the composer and the frame
-   mounts. As a flex child of .gr-form (gap: 0.5rem) an empty div still
-   contributes its share of the gap, so collapse it while it has no children.
-   No min-height reservation is needed: .gr-turnstile-frame below carries
-   explicit dimensions and an iframe is a replaced element, so its box is
-   reserved at appendChild rather than at load. */
-.gr-turnstile:empty { display: none; }
 /* The frame is a fixed 300px, which barely fits a 320px phone even with no
    root padding. When the content box is narrower than 300px, pull the slot
    into the root's --garrul-padding (never past it) so opting into padding
@@ -428,6 +414,13 @@ button:active:not([disabled]) { opacity: 0.75; }
 .gr-turnstile {
 	margin-inline-start: max(calc(-1 * var(--gr-pad)), min(0px, calc(100% + var(--gr-pad) - 300px)));
 }
+/* The slot sits empty until the visitor focuses the composer and the frame
+   mounts. As a flex child of .gr-form (gap: 0.5rem) an empty div still
+   contributes its share of the gap, so collapse it while it has no children.
+   No min-height reservation is needed: .gr-turnstile-frame below carries
+   explicit dimensions and an iframe is a replaced element, so its box is
+   reserved at appendChild rather than at load. */
+.gr-turnstile:empty { display: none; }
 .gr-turnstile-frame {
 	border: 0;
 	width: 300px;
@@ -606,7 +599,6 @@ button:active:not([disabled]) { opacity: 0.75; }
 	background: var(--gr-surface);
 	border-radius: var(--gr-radius);
 }
-.gr-body pre code, .gr-preview pre code { background: none; padding: 0; font-size: inherit; }
 .gr-body code, .gr-preview code {
 	padding: 0.1em 0.3em;
 	background: var(--gr-surface);
@@ -615,6 +607,7 @@ button:active:not([disabled]) { opacity: 0.75; }
 	/* A long inline token (URL, hash) must break rather than widen the row. */
 	overflow-wrap: break-word;
 }
+.gr-body pre code, .gr-preview pre code { background: none; padding: 0; font-size: inherit; }
 .gr-deleted { color: var(--gr-muted); font-style: italic; }
 /* The <del> marks the tombstone programmatically; the bracket text already
    carries it visually, so no strikethrough on top. */
@@ -628,7 +621,6 @@ button:active:not([disabled]) { opacity: 0.75; }
 	padding: 0;
 	cursor: pointer;
 }
-.gr-actions button:hover { color: var(--gr-link); }
 /* Post-report confirmation that replaces the Report button in place. */
 .gr-reported { color: var(--gr-muted); font-size: 0.85em; }
 .gr-reported button { color: var(--gr-link); }
@@ -735,6 +727,8 @@ button:active:not([disabled]) { opacity: 0.75; }
 	border-radius: 999px;
 	width: 1.8em;
 	height: 1.8em;
+	min-width: 24px;
+	min-height: 24px;
 	padding: 0;
 	line-height: 1;
 	cursor: pointer;
@@ -883,20 +877,6 @@ button:active:not([disabled]) { opacity: 0.75; }
    would let a drag push the box wider than the thread. */
 .gr-reply-form textarea { min-height: 5em; resize: vertical; }
 .gr-reply-form .gr-reply-actions { display: flex; gap: 0.5rem; }
-.gr-reply-form .gr-reply-actions button {
-	font: inherit;
-	border-radius: var(--gr-radius);
-	padding: 0.4rem 0.9rem;
-	cursor: pointer;
-	border: 1px solid var(--gr-border);
-	background: var(--gr-input-bg);
-	color: var(--gr-fg);
-}
-.gr-reply-form .gr-reply-actions button[type="submit"] {
-	background: var(--gr-accent);
-	color: var(--gr-accent-fg);
-	border-color: var(--gr-accent);
-}
 .gr-empty { color: var(--gr-muted); margin: 0; text-align: center; padding: 1.5rem 1rem; }
 .gr-loadmore {
 	font: inherit;
@@ -941,7 +921,6 @@ button:active:not([disabled]) { opacity: 0.75; }
 	padding: 0.4rem 0.8rem;
 	cursor: pointer;
 }
-.gr-signin button:hover { background: var(--gr-hover); border-color: var(--gr-accent); }
 .gr-signed { display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap; color: var(--gr-muted); font-size: 0.9em; }
 /* Same treatment as .gr-name: a long unbroken provider name wraps inside the
    composer instead of widening it. */
@@ -954,6 +933,20 @@ button:active:not([disabled]) { opacity: 0.75; }
 	padding: 0;
 	cursor: pointer;
 	text-decoration: underline;
+}
+.gr-reply-form .gr-reply-actions button {
+	font: inherit;
+	border-radius: var(--gr-radius);
+	padding: 0.4rem 0.9rem;
+	cursor: pointer;
+	border: 1px solid var(--gr-border);
+	background: var(--gr-input-bg);
+	color: var(--gr-fg);
+}
+.gr-reply-form .gr-reply-actions button[type="submit"] {
+	background: var(--gr-accent);
+	color: var(--gr-accent-fg);
+	border-color: var(--gr-accent);
 }
 .gr-skel { background: var(--gr-skel); border-radius: 6px; animation: gr-pulse 1.2s ease-in-out infinite; }
 .gr-skel-line { height: 0.9em; }
@@ -980,26 +973,26 @@ button:active:not([disabled]) { opacity: 0.75; }
 	text-align: end;
 	margin: 0.5rem 0 0;
 }
-.gr-attribution a { color: inherit; text-decoration: none; }
-.gr-attribution a:hover { text-decoration: underline; }
-/* WCAG 2.2 target size (2.5.8): every standalone pointer target needs 24 CSS
-   px in both axes. The controls below run 0.8–0.85em text, which leaves them a
-   few px short. A min-height tops them up without changing their resting look
-   — browsers center a button's content once it has a height — and the vote
-   circle gets a min-width to stay round. Kept as one block, not spread across
-   the base rules, so the whole floor is visible (and removable) in one place. */
-.gr-actions button, .gr-reaction, .gr-collapse, .gr-showmore, .gr-form .gr-notify,
-.gr-subscribe-manage, .gr-signed button, .gr-low-score, .gr-subscribe-drop {
-	min-height: 24px;
-}
-.gr-vote {
-	min-width: 24px;
-	min-height: 24px;
-}
 /* The attribution link is an inline box, so vertical padding grows its hit
    target without moving the line it sits on. 6px each side clears 24px total
    at the 0.8em footer size. */
-.gr-attribution a { padding-block: 6px; }
+.gr-attribution a { color: inherit; text-decoration: none; padding-block: 6px; }
+.gr-attribution a:hover { text-decoration: underline; }
+.gr-actions button:hover { color: var(--gr-link); }
+.gr-signin button:hover { background: var(--gr-hover); border-color: var(--gr-accent); }
+/* Press feedback. Nothing acknowledged a press: the widget went from normal to
+   hover to "request finished", and a touch device never produces hover at all,
+   so a tap on a vote button looked like nothing had happened until the count
+   moved. A brief dim is the one signal that reads on a filled button and a
+   bare text button alike and moves no layout — no transform, so there is
+   nothing for the reduced-motion block to undo. */
+button:active:not([disabled]) { opacity: 0.75; }
+/* WCAG 2.2 target size (2.5.8): every standalone pointer target needs 24 CSS
+   px in both axes. Kept as one block so the floor is visible in one place. */
+/* biome-ignore lint/style/noDescendingSpecificity: WCAG 2.2 2.5.8 24px floor kept grouped */
+.gr-actions button, .gr-reaction, .gr-collapse, .gr-showmore, .gr-form .gr-notify, .gr-subscribe-manage, .gr-signed button, .gr-low-score, .gr-subscribe-drop {
+	min-height: 24px;
+}
 /* Touch screens: WCAG 2.5.5 (AAA) asks for 44px targets, and a reader reported
    misclicking Report next to Reply on a phone. Coarse pointers only, so the
    desktop layout stays as it is. */
@@ -1016,13 +1009,15 @@ button:active:not([disabled]) { opacity: 0.75; }
 		min-height: 44px;
 	}
 	/* Icon-sized and short-word buttons (vote, bell, Reply) also need the width. */
+	/* biome-ignore lint/style/noDescendingSpecificity: coarse-pointer catch-all intentionally overrides base sizes */
 	button, button[class], .gr-actions button, .gr-signed button, .gr-form .gr-forget { min-width: 44px; }
 	/* Up and down votes sit side by side: keep a mis-tap from landing on the
 	   other one. */
 	.gr-votes, .gr-page-votes { gap: 8px; }
-	/* iOS Safari zooms the page when a field under 16px is focused. The
-	   !important beats the .9em set on the subscribe form's input. */
-	input, textarea, select { font-size: max(16px, 1em) !important; }
+	/* iOS Safari zooms the page when a field under 16px is focused. Matching
+	   .gr-subscribe-form input specificity beats its 0.9em without !important. */
+	/* biome-ignore lint/style/noDescendingSpecificity: coarse-pointer catch-all prevents iOS auto-zoom without !important */
+	input, textarea, select, .gr-form input, .gr-form textarea, .gr-subscribe-form input { font-size: max(16px, 1em); }
 }
 @media (max-width: 480px) {
 	.gr-replies { padding-inline-start: 0.75rem; }

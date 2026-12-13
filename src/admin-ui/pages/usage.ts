@@ -224,9 +224,12 @@ export const renderUsageSetup = (byHost: CommentsByHostRow[] = []): string => `
       page (or run <code>wrangler whoami</code>).
     </li>
     <li>
-      Set the two secrets and redeploy:
+      Set <code>CF_API_TOKEN</code> as a Worker secret and
+      <code>CF_ACCOUNT_ID</code> under <code>[vars]</code> in
+      <code>wrangler.toml</code>, then redeploy:
       <pre><code>wrangler secret put CF_API_TOKEN
-wrangler secret put CF_ACCOUNT_ID</code></pre>
+# in wrangler.toml [vars]:
+# CF_ACCOUNT_ID = "your-account-id"</code></pre>
     </li>
   </ol>
   <p class="muted">

@@ -1,4 +1,4 @@
-import { escapeHtml, formatTs } from "../escape";
+import { escapeHtml, formatTs, jsLiteralRaw } from "../escape";
 
 export type TelegramPageData = {
 	/** TELEGRAM_BOT_TOKEN is set — outbound + interactive both need it. */
@@ -102,7 +102,7 @@ const linkedCard = (data: TelegramPageData): string => {
 
 const linkCard = (data: TelegramPageData): string => {
 	const deepLinkJs = data.botUsername
-		? `'https://t.me/${data.botUsername}?start=' + j.code`
+		? `${jsLiteralRaw(`https://t.me/${data.botUsername}?start=`)} + j.code`
 		: "null";
 	const instruction = data.botUsername
 		? `Tap the link below (or send <code>/start &lt;code&gt;</code> to the bot manually).`

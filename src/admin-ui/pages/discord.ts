@@ -20,16 +20,20 @@ const setupCard = (d: DiscordPageData): string => `
 <div class="card">
   <h3 style="margin-top:0">Bot configuration</h3>
   <p class="muted">
-    The Discord bot is configured with Worker secrets, not in this panel.
-    Paste the endpoint URL below into the Discord developer portal as the
-    <em>Interactions Endpoint URL</em>.
+    The Discord bot is configured via Worker environment bindings
+    (<code>DISCORD_BOT_TOKEN</code> as a secret; <code>DISCORD_PUBLIC_KEY</code>
+    and <code>DISCORD_CLIENT_ID</code> in <code>wrangler.toml [vars]</code>),
+    not in this panel. Paste the endpoint URL below into the Discord developer
+    portal as the <em>Interactions Endpoint URL</em>.
   </p>
   <table>
     <tbody>
-      <tr><td><code>DISCORD_BOT_TOKEN</code></td><td>${pill(d.botTokenSet)}</td></tr>
-      <tr><td><code>DISCORD_PUBLIC_KEY</code></td><td>${pill(d.publicKeySet)}</td></tr>
+      <tr><td><code>DISCORD_BOT_TOKEN</code></td><td>${pill(d.botTokenSet)}</td>
+          <td class="muted">Worker secret (<code>wrangler secret put</code>).</td></tr>
+      <tr><td><code>DISCORD_PUBLIC_KEY</code></td><td>${pill(d.publicKeySet)}</td>
+          <td class="muted">Worker var (<code>wrangler.toml [vars]</code>).</td></tr>
       <tr><td><code>DISCORD_CLIENT_ID</code></td><td>${pill(d.clientIdSet, "pending")}</td>
-          <td class="muted">Application id, needed to register commands.</td></tr>
+          <td class="muted">Worker var (<code>wrangler.toml [vars]</code>); application id needed to register commands.</td></tr>
     </tbody>
   </table>
   <p>Interactions endpoint URL:
@@ -42,9 +46,9 @@ const setupCard = (d: DiscordPageData): string => `
   ${
 		d.configured
 			? ""
-			: `<p style="color:var(--warn)">Set <code>DISCORD_BOT_TOKEN</code> and
-         <code>DISCORD_PUBLIC_KEY</code> via <code>wrangler secret put</code>
-         to enable the bot.</p>`
+			: `<p style="color:var(--warn)">Set <code>DISCORD_BOT_TOKEN</code> via
+         <code>wrangler secret put</code> and <code>DISCORD_PUBLIC_KEY</code> in
+         <code>wrangler.toml [vars]</code> to enable the bot.</p>`
 	}
 </div>`;
 

@@ -47,10 +47,12 @@ describe("renderUsageSetup", () => {
 		expect(html).toContain("Workers KV Storage");
 	});
 
-	it("shows both wrangler secret put commands", () => {
+	it("shows how to set CF_API_TOKEN and CF_ACCOUNT_ID", () => {
 		const html = renderUsageSetup();
 		expect(html).toContain("wrangler secret put CF_API_TOKEN");
-		expect(html).toContain("wrangler secret put CF_ACCOUNT_ID");
+		expect(html).toContain("CF_ACCOUNT_ID");
+		expect(html).toContain("[vars]");
+		expect(html).toContain("wrangler.toml");
 	});
 
 	it("explains the token never leaves the worker", () => {

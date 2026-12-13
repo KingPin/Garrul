@@ -55,7 +55,7 @@ const CASES: {
 	},
 	{
 		surface: "GET /page-engagement — invalid slug",
-		path: "/api/v1/page-engagement?slug=" + encodeURIComponent("no spaces?"),
+		path: `/api/v1/page-engagement?slug=${encodeURIComponent("no spaces?")}`,
 		key: "err.post.invalid",
 	},
 	{
