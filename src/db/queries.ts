@@ -1613,17 +1613,16 @@ export const togglePageReaction = async (
 	kind: string,
 ): Promise<{ added: boolean }> => {
 	const now = Date.now();
-	const [ins] = await db.batch([
-		db
-			.prepare(
-				`INSERT INTO page_reactions (post_slug, user_id, kind, created_at)
-				 VALUES (?, ?, ?, ?)
-				 ON CONFLICT(post_slug, user_id, kind) DO NOTHING`,
-			)
-			.bind(post_slug, user_id, kind, now),
-		recountPageReaction(db, post_slug, kind),
-	]);
-	if (ins?.meta.changes && ins.meta.changes > 0) {
+	const ins = await db
+		.prepare(
+			`INSERT INTO page_reactions (post_slug, user_id, kind, created_at)
+			 VALUES (?, ?, ?, ?)
+			 ON CONFLICT(post_slug, user_id, kind) DO NOTHING`,
+		)
+		.bind(post_slug, user_id, kind, now)
+		.run();
+	if (ins.meta?.changes && ins.meta.changes > 0) {
+		await recountPageReaction(db, post_slug, kind).run();
 		return { added: true };
 	}
 	await db.batch([
