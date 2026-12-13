@@ -13,6 +13,20 @@ let configured = false;
 let base: string | null = null;
 let loading: Promise<Fn | null> | null = null;
 const claimed = new WeakSet<Element>();
+const styledRoots = new WeakSet<Node>();
+
+const ensureHighlightStyles = (el: Element): void => {
+	const css = window.__garrulHighlightCss;
+	if (!css || typeof el.getRootNode !== "function") return;
+	const hostRoot = el.getRootNode();
+	if (!hostRoot || hostRoot === document || styledRoots.has(hostRoot)) return;
+	if (typeof (hostRoot as ShadowRoot).appendChild !== "function") return;
+	const st = document.createElement("style");
+	st.setAttribute("data-garrul-hl", "");
+	st.textContent = css;
+	(hostRoot as ShadowRoot).appendChild(st);
+	styledRoots.add(hostRoot);
+};
 
 // highlight.js time grows quadratically on some inputs: a crafted 2,000-char
 // Java block takes about 40 ms on a fast desktop, 80 ms at 3,000. Blocks over
@@ -66,6 +80,7 @@ const run = async (blocks: Element[]): Promise<void> => {
 		// A re-render (sort, reload) can detach queued blocks while the script
 		// loads; they must not spend the budget the new tree needs.
 		if (!code.isConnected) continue;
+		ensureHighlightStyles(code);
 		if (spent >= BUDGET_MS) return;
 		const t0 = performance.now();
 		try {

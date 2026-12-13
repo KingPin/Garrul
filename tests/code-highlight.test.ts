@@ -31,7 +31,7 @@ const root = (blocks: Block[]) => ({ querySelectorAll: () => blocks }) as unknow
 const settle = () => new Promise((r) => setTimeout(r, 20));
 
 let scripts: Script[];
-let win: { __garrulHighlight?: Fn };
+let win: { __garrulHighlight?: Fn; __garrulHighlightCss?: string };
 
 beforeEach(() => {
 	vi.resetModules();
@@ -180,5 +180,39 @@ describe("code-highlight loader", () => {
 		expect(old.html).toBeUndefined();
 		expect(fresh.html).toBe("frag:fresh");
 		expect(fn).toHaveBeenCalledTimes(1);
+	});
+
+	it("injects __garrulHighlightCss once into the owning shadow root (#17c)", async () => {
+		const appendedStyles: { attrs: Record<string, string>; textContent: string }[] = [];
+		const shadowRoot = {
+			appendChild(el: { attrs: Record<string, string>; textContent: string }) {
+				appendedStyles.push(el);
+			},
+		};
+		vi.stubGlobal("document", {
+			createElement: () => ({
+				attrs: {} as Record<string, string>,
+				textContent: "",
+				setAttribute(k: string, v: string) {
+					this.attrs[k] = v;
+				},
+			}),
+			head: { appendChild: (s: Script) => scripts.push(s) },
+			createRange: () => ({ createContextualFragment: (html: string) => `frag:${html}` }),
+		});
+
+		const m = await load();
+		m.setCodeHighlight("https://c.example");
+		const a = { ...block("a"), getRootNode: () => shadowRoot } as unknown as Block;
+		const b = { ...block("b"), getRootNode: () => shadowRoot } as unknown as Block;
+		m.highlightCode(root([a, b]));
+		win.__garrulHighlight = (code) => code;
+		win.__garrulHighlightCss = ".hljs-keyword{color:red}";
+		scripts[0]?.onload?.();
+		await settle();
+
+		expect(appendedStyles).toHaveLength(1);
+		expect(appendedStyles[0]?.attrs["data-garrul-hl"]).toBe("");
+		expect(appendedStyles[0]?.textContent).toBe(".hljs-keyword{color:red}");
 	});
 });

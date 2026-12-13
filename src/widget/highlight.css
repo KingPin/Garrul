@@ -1,0 +1,45 @@
+/* Syntax colors for fenced code, split out of styles.css into the lazy
+   embed-highlight.js bundle (#17c). Defaults are WCAG AA (4.5:1) against every
+   surface of their mode; tests/code-colors.test.ts enforces that. */
+:host {
+	--gr-code-keyword: var(--garrul-code-keyword, #cf222e);
+	--gr-code-string: var(--garrul-code-string, #0a3069);
+	--gr-code-comment: var(--garrul-code-comment, #57606a);
+	--gr-code-number: var(--garrul-code-number, #0550ae);
+	--gr-code-title: var(--garrul-code-title, #8250df);
+	--gr-code-type: var(--garrul-code-type, #953800);
+	--gr-code-attr: var(--garrul-code-attr, #0550ae);
+	--gr-code-tag: var(--garrul-code-tag, #116329);
+}
+@media (prefers-color-scheme: dark) {
+	:host(:not([data-theme="light"])) {
+		--gr-code-keyword: var(--garrul-code-keyword, #ff7b72);
+		--gr-code-string: var(--garrul-code-string, #a5d6ff);
+		--gr-code-comment: var(--garrul-code-comment, #8b949e);
+		--gr-code-number: var(--garrul-code-number, #79c0ff);
+		--gr-code-title: var(--garrul-code-title, #d2a8ff);
+		--gr-code-type: var(--garrul-code-type, #ffa657);
+		--gr-code-attr: var(--garrul-code-attr, #79c0ff);
+		--gr-code-tag: var(--garrul-code-tag, #7ee787);
+	}
+}
+:host([data-theme="dark"]) {
+	--gr-code-keyword: var(--garrul-code-keyword, #ff7b72);
+	--gr-code-string: var(--garrul-code-string, #a5d6ff);
+	--gr-code-comment: var(--garrul-code-comment, #8b949e);
+	--gr-code-number: var(--garrul-code-number, #79c0ff);
+	--gr-code-title: var(--garrul-code-title, #d2a8ff);
+	--gr-code-type: var(--garrul-code-type, #ffa657);
+	--gr-code-attr: var(--garrul-code-attr, #79c0ff);
+	--gr-code-tag: var(--garrul-code-tag, #7ee787);
+}
+/* Unscoped on purpose: only the highlighter emits hljs-* classes, and the
+   sanitizer strips every other class. */
+.hljs-keyword, .hljs-built_in, .hljs-literal, .hljs-selector-tag, .hljs-deletion { color: var(--gr-code-keyword); }
+.hljs-string, .hljs-regexp, .hljs-symbol { color: var(--gr-code-string); }
+.hljs-comment, .hljs-quote, .hljs-meta { color: var(--gr-code-comment); font-style: italic; }
+.hljs-number, .hljs-variable, .hljs-template-variable { color: var(--gr-code-number); }
+.hljs-title, .hljs-section, .hljs-selector-id, .hljs-selector-class { color: var(--gr-code-title); }
+.hljs-type, .hljs-params { color: var(--gr-code-type); }
+.hljs-attr, .hljs-attribute { color: var(--gr-code-attr); }
+.hljs-name, .hljs-tag, .hljs-addition { color: var(--gr-code-tag); }

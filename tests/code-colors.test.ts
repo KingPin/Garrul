@@ -15,7 +15,9 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
-const css = readFileSync(join(ROOT, "src/widget/styles.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+const stripComments = (s: string) => s.replace(/\/\*[\s\S]*?\*\//g, "");
+const stylesCss = stripComments(readFileSync(join(ROOT, "src/widget/styles.css"), "utf8"));
+const css = stripComments(readFileSync(join(ROOT, "src/widget/highlight.css"), "utf8"));
 
 interface Rule {
 	selector: string;
@@ -66,12 +68,13 @@ function leafRules(src: string): Rule[] {
 	return out;
 }
 
-const anchor = css.indexOf("* {");
+const anchor = stylesCss.indexOf("* {");
 if (anchor < 0) {
 	throw new Error("the '* {' rule that ends the token section is gone; update the scanner");
 }
-const tokenSection = css.slice(0, anchor);
-const rules = leafRules(tokenSection);
+const tokenSection = stylesCss.slice(0, anchor);
+const surfaceRules = leafRules(tokenSection);
+const codeRules = leafRules(css);
 const isDark = (r: Rule) => /prefers-color-scheme:\s*dark|\[data-theme="dark"\]/.test(`${r.context} ${r.selector}`);
 
 const CODE_NAMES = ["keyword", "string", "comment", "number", "title", "type", "attr", "tag"];
@@ -115,20 +118,22 @@ function contrast(a: string, b: string): number {
 	return (hi + 0.05) / (lo + 0.05);
 }
 
-const lightRules = rules.filter((r) => !isDark(r));
-const darkRules = rules.filter(isDark);
+const lightRules = surfaceRules.filter((r) => !isDark(r));
+const darkRules = surfaceRules.filter(isDark);
+const lightCodeRules = codeRules.filter((r) => !isDark(r));
+const darkCodeRules = codeRules.filter(isDark);
 
 const lightHost = required(
-	lightRules.find((r) => r.selector === ":host"),
-	"the light :host block",
+	lightCodeRules.find((r) => r.selector === ":host"),
+	"the light :host block in highlight.css",
 );
 const darkMedia = required(
-	darkRules.find((r) => r.selector === ':host(:not([data-theme="light"]))'),
-	"the prefers-color-scheme dark block",
+	darkCodeRules.find((r) => r.selector === ':host(:not([data-theme="light"]))'),
+	"the prefers-color-scheme dark block in highlight.css",
 );
 const darkForced = required(
-	darkRules.find((r) => r.selector === ':host([data-theme="dark"])'),
-	"the data-theme dark block",
+	darkCodeRules.find((r) => r.selector === ':host([data-theme="dark"])'),
+	"the data-theme dark block in highlight.css",
 );
 
 describe("code highlight color tokens", () => {
@@ -183,5 +188,10 @@ describe("code highlight color tokens", () => {
 		for (const bg of surfaces(darkRules)) {
 			expect(contrast("#000000", bg)).toBeLessThan(4.5);
 		}
+	});
+
+	it("keeps syntax-highlight tokens and .hljs-* rules out of styles.css (#17c)", () => {
+		expect(stylesCss).not.toContain("--gr-code-");
+		expect(stylesCss).not.toContain(".hljs-");
 	});
 });
