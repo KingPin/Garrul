@@ -291,6 +291,7 @@ const postOnce = async (
 		// opaque-redirect placeholder), so `ok` is already false — this only
 		// replaces the `http_3xx` tag with something an operator can act on.
 		if (res.status >= 300 && res.status < 400) {
+			await res.body?.cancel().catch(() => {});
 			return { ok: false, status: res.status, error: "redirect_refused" };
 		}
 		if (res.status === 429 && isDiscordAdapter(endpoint.adapter)) {
@@ -301,6 +302,7 @@ const postOnce = async (
 				...(retryAfterMs === undefined ? {} : { retryAfterMs }),
 			};
 		}
+		await res.body?.cancel().catch(() => {});
 		return { ok: res.ok, status: res.status };
 	} catch (err) {
 		// The telegram target URL embeds the bot token; some runtimes include the
