@@ -61,15 +61,13 @@
 import { Hono } from "hono";
 import type { Bindings } from "../index";
 import {
-	getPageVote,
 	getSubscriptionForEmailAndSlug,
 	getUser,
-	listPageReactions,
-	listUserPageReactions,
 } from "../db/queries";
 import { isActiveUser } from "../lib/active-user";
+import { loadPageEngagement } from "../lib/page-engagement-cache";
 import { readSession } from "../lib/session";
-import { loadSettings, type ResolvedFlags } from "../lib/settings";
+import { loadSettings } from "../lib/settings";
 import { putCache, tryWaitUntil } from "../lib/response-cache";
 import { TREE_CACHE_TTL } from "../lib/tree-cache";
 import {
@@ -79,7 +77,6 @@ import {
 	SLUG_RE,
 } from "./api.comments";
 import { buildConfigPayload, resolveConfigLocale } from "./api.config";
-import { reactionTotals } from "./api.page-engagement";
 import { publicUser } from "./auth";
 import { FALLBACK_LOCALE, tFor } from "../i18n";
 import type { LocaleVars } from "../lib/locale";
@@ -96,31 +93,6 @@ const bootstrap = new Hono<{
 	Bindings: Bindings;
 	Variables: SessionVars & LocaleVars;
 }>();
-
-/**
- * Page-level reactions/votes, byte-identical to GET /page-engagement. Absent
- * (undefined) when neither surface is on, so the common install pays nothing.
- * Anonymous viewers get totals only — no ghost is minted on a GET.
- */
-const engagementSection = async (
-	db: D1Database,
-	flags: ResolvedFlags,
-	slug: string,
-	userId: string | null,
-): Promise<Record<string, unknown> | undefined> => {
-	if (!flags.page_reactions_enabled && !flags.page_votes_enabled) return undefined;
-	const engagement: Record<string, unknown> = {};
-	if (flags.page_reactions_enabled) {
-		engagement.reactions = reactionTotals(await listPageReactions(db, slug));
-		engagement.my_reactions = userId
-			? [...(await listUserPageReactions(db, slug, userId))]
-			: [];
-	}
-	if (flags.page_votes_enabled) {
-		engagement.votes = await getPageVote(db, slug, userId);
-	}
-	return engagement;
-};
 
 bootstrap.get("/", async (c) => {
 	// Shadows the module-level English `t` for the whole handler, so an error
@@ -183,11 +155,13 @@ bootstrap.get("/", async (c) => {
 			config: buildConfigPayload(c.env, resolved, locale),
 			user: user ? publicUser(user) : null,
 		};
-		const engagement = await engagementSection(
+		const engagement = await loadPageEngagement(
 			c.env.DB,
+			c.req.url,
 			flags,
 			slug,
 			session?.user_id ?? null,
+			tryWaitUntil(c),
 		);
 		if (engagement) out.engagement = engagement;
 		return c.json(out);
@@ -247,11 +221,13 @@ bootstrap.get("/", async (c) => {
 
 	// Page-level reactions/votes, both default OFF. Omitted entirely when
 	// neither surface is on, so the common install pays no bytes for them.
-	const engagement = await engagementSection(
+	const engagement = await loadPageEngagement(
 		c.env.DB,
+		c.req.url,
 		flags,
 		slug,
 		session?.user_id ?? null,
+		tryWaitUntil(c),
 	);
 	if (engagement) payload.engagement = engagement;
 
