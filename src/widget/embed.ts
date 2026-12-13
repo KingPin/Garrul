@@ -1165,6 +1165,30 @@ const destroyTopComposerTurnstile = (): void => {
 	topComposerTurnstile = null;
 };
 
+const replyDisposers = new Map<HTMLElement, () => void>();
+
+const disposeReplyForm = (form: HTMLElement): void => {
+	const fn = replyDisposers.get(form);
+	if (!fn) return;
+	replyDisposers.delete(form);
+	fn();
+};
+
+const disposeSubtreeReplyForms = (rootEl: ParentNode): void => {
+	if (rootEl instanceof HTMLElement && rootEl.classList.contains("gr-reply-form")) {
+		disposeReplyForm(rootEl);
+	}
+	for (const f of rootEl.querySelectorAll<HTMLElement>(".gr-reply-form")) {
+		disposeReplyForm(f);
+	}
+};
+
+const disposeAllReplyForms = (): void => {
+	const entries = [...replyDisposers.values()];
+	replyDisposers.clear();
+	for (const fn of entries) fn();
+};
+
 /**
  * The Turnstile record for `form`, or null when it belongs to a superseded
  * render. Guards against a stale record outliving its form for the window
@@ -2885,11 +2909,12 @@ const buildReplyForm = (parent: TreeNode, ctx: WidgetCtx): HTMLElement => {
 		});
 		tsGate.arm();
 		const cleanupObserver = new MutationObserver(() => {
-			if (!wrap.isConnected) {
-				tsGate?.dispose();
-				tsHandle?.destroy();
-				cleanupObserver.disconnect();
-			}
+			if (!wrap.isConnected) disposeReplyForm(wrap);
+		});
+		replyDisposers.set(wrap, () => {
+			tsGate?.dispose();
+			tsHandle?.destroy();
+			cleanupObserver.disconnect();
 		});
 		queueMicrotask(() => {
 			if (wrap.parentNode) {
@@ -2899,16 +2924,15 @@ const buildReplyForm = (parent: TreeNode, ctx: WidgetCtx): HTMLElement => {
 	}
 
 	// Escape and the Cancel button are the same act, so they run the same
-	// teardown: disposing the Turnstile gate and removing the form. An Escape
-	// that only hid the box would leak the gate's global message listener for
-	// the rest of the page's life. The draft survives a cancel, so reopening
-	// Reply restores it: the cancel flushes first, because the debounced save
-	// may not have run yet and the reopened form reads storage at once. A
-	// successful post drops the draft instead (see the submit path), so its
-	// teardown is `dismiss` alone.
+	// teardown: disposing only this form's Turnstile gate/observer and removing
+	// the form. An Escape that only hid the box would leak the gate's global
+	// message listener for the rest of the page's life. The draft survives a
+	// cancel, so reopening Reply restores it: the cancel flushes first, because
+	// the debounced save may not have run yet and the reopened form reads storage
+	// at once. A successful post drops the draft instead (see the submit path),
+	// so its teardown is `dismiss` alone.
 	const dismiss = (): void => {
-		tsGate?.dispose();
-		tsHandle?.destroy();
+		disposeReplyForm(wrap);
 		wrap.remove();
 	};
 	const parentReplyBtn = (): HTMLElement | null =>
@@ -3387,6 +3411,7 @@ const swapCtx = (ctx: WidgetCtx, ownKey?: string): SwapCtx<HTMLElement> => ({
 		});
 		if (forms.some((f) => f.key !== ownKey && busyKeys.has(f.key))) return false;
 		for (const ta of old.querySelectorAll("textarea")) draftOf.get(ta)?.dispose();
+		disposeSubtreeReplyForms(old);
 		if (next) old.replaceWith(next);
 		else old.remove();
 		for (const f of forms) {
@@ -3627,6 +3652,16 @@ const startOauth = (
 		"garrul-oauth",
 		"width=520,height=640,menubar=no,toolbar=no",
 	);
+	stopPreviousRecovery?.();
+	let stopRecovery: (() => void) | null = null;
+	const stopAll = (): void => {
+		window.removeEventListener("message", handler);
+		stopRecovery?.();
+		stopRecovery = null;
+		if (stopPreviousRecovery === stopAll) stopPreviousRecovery = null;
+	};
+	stopPreviousRecovery = stopAll;
+
 	const handler = (e: MessageEvent): void => {
 		const apiOrigin = new URL(apiBase).origin;
 		// Accept the message only from the API origin AND from our popup window
@@ -3639,9 +3674,9 @@ const startOauth = (
 			handoff?: string | null;
 		} | null;
 		if (!data || data.type !== "garrul:auth") return;
-		window.removeEventListener("message", handler);
 		if (!data.ok) {
-			stopRecovery();
+			stopAll();
+			onProblem(s("w.signin_failed"));
 			return;
 		}
 		// The popup's Set-Cookie is in its own (api-origin) CHIPS partition and
@@ -3651,17 +3686,18 @@ const startOauth = (
 		// through to onSuccess (same-site embeds still see the popup cookie).
 		const handoff = typeof data.handoff === "string" ? data.handoff : "";
 		if (!handoff) {
-			stopRecovery();
+			stopAll();
 			onSuccess();
 			return;
 		}
+		window.removeEventListener("message", handler);
 		void apiJson(apiBase, "/api/v1/auth/session/exchange", { token: handoff })
 			.then((res) => {
 				if (!res.ok) {
 					onProblem(s("w.signin_failed"));
 					return;
 				}
-				stopRecovery();
+				stopAll();
 				onSuccess();
 			})
 			// Leave the recovery watcher armed on a failed exchange: the popup
@@ -3677,11 +3713,10 @@ const startOauth = (
 	//
 	// Armed before the message listener so `handler` can never observe
 	// `stopRecovery` in its temporal dead zone.
-	stopPreviousRecovery?.();
-	const stopRecovery = watchForSignIn({
+	stopRecovery = watchForSignIn({
 		checkSignedIn: () => fetchMe(apiBase).then((me) => me != null),
 		onSignedIn: () => {
-			window.removeEventListener("message", handler);
+			stopAll();
 			onSuccess();
 		},
 		win: window,
@@ -3691,14 +3726,12 @@ const startOauth = (
 		// than passing undefined — exactOptionalPropertyTypes is on.
 		...(popup ? { popupClosed: () => popup.closed } : {}),
 	});
-	stopPreviousRecovery = stopRecovery;
 	window.addEventListener("message", handler);
 	if (!popup) {
 		// Blocked: say so and stay put. A top-level redirect never returned the
 		// reader and set the cookie in the wrong partition. The provider button
 		// stays, so the next click is a fresh user gesture.
-		stopRecovery();
-		window.removeEventListener("message", handler);
+		stopAll();
 		onProblem(s("w.signin_popup_blocked"));
 	}
 };
@@ -3844,6 +3877,8 @@ const onlineRetry = new WeakMap<ShadowRoot, () => void>();
 
 const renderError = (root: ShadowRoot, err: unknown, retry: () => void) => {
 	mountCtx.delete(root);
+	destroyTopComposerTurnstile();
+	disposeAllReplyForms();
 	root.replaceChildren();
 	const style = el("style");
 	style.textContent = STYLE_CSS;
@@ -4796,6 +4831,7 @@ const loadOnce = async (
 	}
 	heldForms.clear();
 	destroyTopComposerTurnstile();
+	disposeAllReplyForms();
 	// The textareas are about to be detached: save what is pending, retire the
 	// savers so a stale timer cannot re-save text from a dead field.
 	disposeAllDrafts();
