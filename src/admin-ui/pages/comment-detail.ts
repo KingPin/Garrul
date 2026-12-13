@@ -19,7 +19,7 @@ import { replyHint } from "./queue";
 const formatTs = (ts: number): string =>
 	new Date(ts).toISOString().slice(0, 16).replace("T", " ");
 
-const authorBlock = (c: AdminComment): string => {
+const authorBlock = (c: AdminComment, isAdmin = true): string => {
 	const name = c.author_name ?? "(deleted user)";
 	const avatar = c.author_avatar_url
 		? `<img class="author-avatar" src="${escapeHtml(c.author_avatar_url)}" alt="" width="40" height="40">`
@@ -27,21 +27,29 @@ const authorBlock = (c: AdminComment): string => {
 	const badges: string[] = [];
 	if (c.author_is_admin) badges.push('<span class="pill admin">admin</span>');
 	if (c.author_is_banned) badges.push('<span class="pill banned">banned</span>');
+	const nameHtml = isAdmin
+		? `<a href="/admin/users/${escapeHtml(c.user_id)}">${escapeHtml(name)}</a>`
+		: escapeHtml(name);
 	return `
 <div class="author-cell" style="max-width:none">
   ${avatar}
   <span class="author-meta">
-    <span class="author-name"><a href="/admin/users/${escapeHtml(c.user_id)}">${escapeHtml(name)}</a> ${badges.join(" ")}</span>
+    <span class="author-name">${nameHtml} ${badges.join(" ")}</span>
     <span class="author-sub muted">${escapeHtml(c.author_provider ?? "anon")} · <code>${escapeHtml(c.user_id)}</code></span>
   </span>
 </div>`;
 };
 
-const commentCard = (c: AdminComment, heading: string, imageOrigin: string | undefined): string => `
+const commentCard = (
+	c: AdminComment,
+	heading: string,
+	imageOrigin: string | undefined,
+	isAdmin = true,
+): string => `
 <div class="comment-card">
   <div class="muted" style="font-size:0.75rem">${heading}</div>
   <div class="comment-card-head">
-    ${authorBlock(c)}
+    ${authorBlock(c, isAdmin)}
     <span class="pill ${c.status}">${c.status}</span>
   </div>
   <div class="muted" style="font-size:0.75rem">
@@ -168,8 +176,12 @@ const auditSection = (rows: AuditRowWithAdmin[], title: string): string => {
  * ban blocks the hashed IP, i.e. the whole network egress — behind CGNAT or a
  * shared IP that can catch bystanders, so the confirm copy spells that out.
  */
-const banAuthorAction = (c: AdminComment, isAdmin: boolean): string => {
-	if (!isAdmin) return "";
+const banAuthorAction = (
+	c: AdminComment,
+	isAdmin: boolean,
+	viewerId = "",
+): string => {
+	if (!isAdmin || (viewerId !== "" && c.user_id === viewerId)) return "";
 	if (c.author_is_banned) {
 		return `<div class="muted" style="margin-top:0.5rem">Author is already banned.</div>`;
 	}
@@ -186,8 +198,9 @@ const banAuthorAction = (c: AdminComment, isAdmin: boolean): string => {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ banned: true, from_comment: ${jsLiteral(c.id)} }),
-    }).then(r => {
-      if (!r.ok) throw new Error('ban failed: ' + r.status);
+    }).then(async r => {
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(j.error || ('ban failed: ' + r.status));
       this.$dispatch('toast', { text: 'Author banned' });
       setTimeout(() => location.reload(), 600);
     }).catch(e => {
@@ -218,7 +231,7 @@ const actionsFor = (c: AdminComment): string => {
 		);
 	if (status !== "deleted")
 		parts.push(
-			`<button :disabled="busy" class="bad" @click="busy=true; act('delete').finally(()=>busy=false)">Delete</button>`,
+			`<button :disabled="busy" class="bad" @click="if (confirm('Delete this comment?')) { busy=true; act('delete').finally(()=>busy=false) }">Delete</button>`,
 		);
 	// Pin: approved top-level only. `pinned_at` is undefined on SELECTs that
 	// don't fetch it; `!= null` treats that as unpinned.
@@ -245,12 +258,12 @@ export const renderCommentDetail = (
 ): string => {
 	const { comment, parent, replies, ip_siblings, user_recent, verdicts, reports, audit } = d;
 	const parentSection = parent
-		? `<div class="card">${commentCard(parent, "Parent", imageOrigin)}</div>`
+		? `<div class="card">${commentCard(parent, "Parent", imageOrigin, isAdmin)}</div>`
 		: "";
 	const repliesSection = replies.length
 		? `<div class="card">
 		     <h3>Replies (${replies.length})</h3>
-		     ${replies.map((r) => commentCard(r, `Reply`, imageOrigin)).join("")}
+		     ${replies.map((r) => commentCard(r, `Reply`, imageOrigin, isAdmin)).join("")}
 		   </div>`
 		: "";
 	const siblingsSection = ip_siblings.length
@@ -260,22 +273,22 @@ export const renderCommentDetail = (
 		       <span class="muted" x-text="open ? '▼' : '▶'"></span>
 		     </h3>
 		     <div x-show="open" x-cloak>
-		       ${ip_siblings.map((s) => commentCard(s, `Same IP-hash`, imageOrigin)).join("")}
+		       ${ip_siblings.map((s) => commentCard(s, `Same IP-hash`, imageOrigin, isAdmin)).join("")}
 		     </div>
 		   </div>`
 		: "";
 	const userRecentSection = user_recent.length
 		? `<div class="card">
 		     <h3>Other comments by this author (latest 5)</h3>
-		     ${user_recent.map((s) => commentCard(s, `Recent`, imageOrigin)).join("")}
+		     ${user_recent.map((s) => commentCard(s, `Recent`, imageOrigin, isAdmin)).join("")}
 		   </div>`
 		: "";
-	// Same gate the action buttons use: there is nothing to answer on a deleted
-	// comment. Unlike the queue's modal this composer is always mounted — this
-	// page is where a considered reply gets written, with the thread, the spam
-	// verdicts and any reader reports all on screen.
+	// Same gate the queue uses: there is nothing to answer on a deleted or
+	// spam comment. Unlike the queue's modal this composer is always mounted —
+	// this page is where a considered reply gets written, with the thread, the
+	// spam verdicts and any reader reports all on screen.
 	const replySection =
-		comment.status === "deleted"
+		comment.status === "deleted" || comment.status === "spam"
 			? ""
 			: `<div class="card">
 	     <h3>Reply</h3>
@@ -306,9 +319,9 @@ export const renderCommentDetail = (
       if (!r.ok) return r.json().catch(() => ({})).then(j => {
         throw new Error(j.error === 'too_many'
           ? 'Thread too large (over 100 comments). Use bulk spam.'
-          : 'action failed: ' + r.status);
+          : (j.error || ('action failed: ' + r.status)));
       });
-      this.$dispatch('toast', { text: action === 'pin' ? 'Pinned' : action === 'unpin' ? 'Unpinned' : action === 'spam_thread' ? 'Thread marked spam' : action + 'd' });
+      this.$dispatch('toast', { text: ({ approve: 'Approved', spam: 'Marked as spam', delete: 'Deleted', pin: 'Pinned', unpin: 'Unpinned', spam_thread: 'Thread marked spam' }[action] || (action + 'd')) });
       setTimeout(() => location.reload(), 600);
     }).catch(e => {
       this.$dispatch('toast', { text: e.message, kind: 'bad' });
@@ -316,9 +329,9 @@ export const renderCommentDetail = (
   }
 }">
   <h2>Comment${replyHint(comment)}</h2>
-  ${commentCard(comment, "Selected", imageOrigin)}
+  ${commentCard(comment, "Selected", imageOrigin, isAdmin)}
   <div class="actions" style="margin-top:0.5rem">${actionsFor(comment)}</div>
-  ${banAuthorAction(comment, isAdmin)}
+  ${banAuthorAction(comment, isAdmin, viewerId)}
 </div>
 
 ${moderatorNotes({

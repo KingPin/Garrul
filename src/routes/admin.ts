@@ -530,6 +530,8 @@ admin.get("/queue", async (c) => {
 				user.name,
 				{ comment: commentNoteCounts, user: userNoteCounts },
 				imageOriginFor(c.env),
+				user.role === "admin",
+				cursorTs != null && cursorId != null,
 			),
 			user,
 			updateInfo,
@@ -594,7 +596,7 @@ admin.get("/users", async (c) => {
 		rows.length > 50 && last ? `${last.created_at}|${last.id}` : null;
 	const updateInfo = await peekCachedLatestVersion(c.env);
 	return c.html(
-		renderPage(c, "Users", renderUsers(trimmed, q, nextCursor), user, updateInfo),
+		renderPage(c, "Users", renderUsers(trimmed, q, nextCursor, user.id), user, updateInfo),
 	);
 });
 

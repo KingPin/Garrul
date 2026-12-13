@@ -5,6 +5,7 @@ export const renderUsers = (
 	rows: User[],
 	q: string,
 	nextCursor: string | null,
+	viewerId = "",
 ): string => {
 	const rolePill = (u: User): string => {
 		if (u.role === "admin") return '<span class="pill admin">admin</span>';
@@ -14,7 +15,18 @@ export const renderUsers = (
 	const rowsHtml = rows.length
 		? rows
 				.map(
-					(u) => `
+					(u) => {
+						const isSelf = viewerId !== "" && u.id === viewerId;
+						const banWarn =
+							u.provider === "anon"
+								? "Ban this anonymous user? This blocks their hashed IP (the whole network egress) — behind shared IPs/CGNAT it can also block bystanders. Continue?"
+								: "Ban this user? They will no longer be able to comment. Continue?";
+						const banBtn = isSelf
+							? ""
+							: `<template x-if="!banned">
+      <button :disabled="busy" class="bad" @click="if (confirm(${jsLiteral(banWarn)})) { busy=true; setBanned(${jsLiteral(u.id)}, true).then(()=>{banned=true; $dispatch('toast',{text:'User banned'})}).catch(e=>$dispatch('toast',{text:e.message||'Action failed',kind:'bad'})).finally(()=>busy=false) }">Ban</button>
+    </template>`;
+						return `
 <tr x-data="{ busy: false, banned: ${u.is_banned} }">
   <td>
     <div><a href="/admin/users/${escapeHtml(u.id)}">${escapeHtml(u.name)}</a> ${rolePill(u)}
@@ -24,14 +36,13 @@ export const renderUsers = (
   <td>${escapeHtml(u.provider)}</td>
   <td class="muted">${new Date(u.created_at).toISOString().slice(0, 10)}</td>
   <td class="actions">
-    <template x-if="!banned">
-      <button :disabled="busy" class="bad" @click="busy=true; setBanned(${jsLiteral(u.id)}, true).then(()=>{banned=true}).finally(()=>busy=false)">Ban</button>
-    </template>
+    ${banBtn}
     <template x-if="banned">
-      <button :disabled="busy" @click="busy=true; setBanned(${jsLiteral(u.id)}, false).then(()=>{banned=false}).finally(()=>busy=false)">Unban</button>
+      <button :disabled="busy" @click="busy=true; setBanned(${jsLiteral(u.id)}, false).then(()=>{banned=false; $dispatch('toast',{text:'User unbanned'})}).catch(e=>$dispatch('toast',{text:e.message||'Action failed',kind:'bad'})).finally(()=>busy=false)">Unban</button>
     </template>
   </td>
-</tr>`,
+</tr>`;
+					},
 				)
 				.join("")
 		: `<tr><td colspan="4" class="muted">No users match.</td></tr>`;
@@ -48,8 +59,9 @@ export const renderUsers = (
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ banned }),
-    }).then(r => {
-      if (!r.ok) throw new Error('action failed: ' + r.status);
+    }).then(async r => {
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(j.error || ('action failed: ' + r.status));
     });
   }
 }">

@@ -1214,7 +1214,7 @@ describe("queue keyboard shortcuts", () => {
 		// spent. A row button that only flipped its own `gone` flag left a
 		// hidden row the cursor still landed on — and then acted on twice.
 		expect(html).toContain(
-			'@bulk-done.window="$event.detail.ids.forEach(i => { done[i] = true; })"',
+			'@bulk-done.window="$event.detail.ids.forEach(i => { done[i] = true; }); selected = selected.filter(i => !done[i]);"',
 		);
 		expect(html).toContain("$dispatch('bulk-done',{ids:[");
 		expect(html).not.toContain("gone=true;}");
