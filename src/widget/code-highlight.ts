@@ -8,10 +8,25 @@ declare const __GARRUL_HL_HASH__: string;
 
 type Fn = (code: string, lang: string) => string | null;
 
+const LOAD_TIMEOUT_MS = 20000;
 let configured = false;
 let base: string | null = null;
 let loading: Promise<Fn | null> | null = null;
 const claimed = new WeakSet<Element>();
+const styledRoots = new WeakSet<Node>();
+
+const ensureHighlightStyles = (el: Element): void => {
+	const css = window.__garrulHighlightCss;
+	if (!css || typeof el.getRootNode !== "function") return;
+	const hostRoot = el.getRootNode();
+	if (!hostRoot || hostRoot === document || styledRoots.has(hostRoot)) return;
+	if (typeof (hostRoot as ShadowRoot).appendChild !== "function") return;
+	const st = document.createElement("style");
+	st.setAttribute("data-garrul-hl", "");
+	st.textContent = css;
+	(hostRoot as ShadowRoot).appendChild(st);
+	styledRoots.add(hostRoot);
+};
 
 // highlight.js time grows quadratically on some inputs: a crafted 2,000-char
 // Java block takes about 40 ms on a fast desktop, 80 ms at 3,000. Blocks over
@@ -32,13 +47,22 @@ export const setCodeHighlight = (b: string | null): void => {
 };
 
 const load = (): Promise<Fn | null> => {
-	// One attempt per page, kept even when it resolves null.
+	if (window.__garrulHighlight) return Promise.resolve(window.__garrulHighlight);
 	loading ??= new Promise((resolve) => {
 		const s = document.createElement("script");
 		s.async = true;
 		s.src = `${base}/embed-highlight.js?h=${__GARRUL_HL_HASH__}`;
-		s.onload = () => resolve(window.__garrulHighlight ?? null);
-		s.onerror = () => resolve(null);
+		const finish = (fn: Fn | null): void => {
+			clearTimeout(timer);
+			if (!fn) loading = null;
+			resolve(fn);
+		};
+		const timer = setTimeout(
+			() => finish(window.__garrulHighlight ?? null),
+			LOAD_TIMEOUT_MS,
+		);
+		s.onload = () => finish(window.__garrulHighlight ?? null);
+		s.onerror = () => finish(null);
 		document.head.appendChild(s);
 	});
 	return loading;
@@ -46,13 +70,17 @@ const load = (): Promise<Fn | null> => {
 
 const run = async (blocks: Element[]): Promise<void> => {
 	const fn = await load();
-	if (!fn) return;
+	if (!fn) {
+		for (const c of blocks) claimed.delete(c);
+		return;
+	}
 	for (const code of blocks) {
 		// One block per task so a long thread never blocks the main thread.
 		await new Promise((r) => setTimeout(r, 0));
 		// A re-render (sort, reload) can detach queued blocks while the script
 		// loads; they must not spend the budget the new tree needs.
 		if (!code.isConnected) continue;
+		ensureHighlightStyles(code);
 		if (spent >= BUDGET_MS) return;
 		const t0 = performance.now();
 		try {

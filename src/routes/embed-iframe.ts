@@ -413,21 +413,15 @@ const renderShell = (c: Context<{ Bindings: Bindings }>, slug: string) => {
   if (!parentOrigin) return;
   var lastHeight = 0;
   var post = function () {
-    var h = Math.max(
-      document.documentElement.scrollHeight,
-      document.body.scrollHeight
-    );
+    // Measure body (not the root element viewport) so the frame can shrink back.
+    var h = document.body.scrollHeight;
     if (h === lastHeight) return;
     lastHeight = h;
     window.parent.postMessage({ type: "garrul:height", height: h }, parentOrigin);
   };
-  // Initial + ResizeObserver covers most cases. MutationObserver catches
-  // Shadow DOM widget updates that don't trigger a body resize (e.g. the
-  // skeleton-to-tree swap, which can shrink the page).
+  // ResizeObserver tracks Shadow DOM host size changes across growth and collapse.
   var ro = new ResizeObserver(post);
   ro.observe(document.body);
-  var mo = new MutationObserver(post);
-  mo.observe(document.body, { childList: true, subtree: true });
   window.addEventListener("load", post);
   setTimeout(post, 100);
   // The frame is as tall as its content, so the widget's scrollIntoView on a

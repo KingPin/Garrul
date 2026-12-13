@@ -75,16 +75,18 @@ export const frameConfig = (
 		if (env.dev || parentRaw === selfOrigin || allowed.has(parentRaw)) parentOrigin = parentRaw;
 	}
 
+	const title = q.get("title") ?? "";
+	const url = q.get("url") ?? "";
 	const data: [string, string][] = [
 		["slug", slug],
 		["api", apiBase],
-		["title", q.get("title") ?? ""],
-		["url", q.get("url") ?? ""],
 	];
+	if (title) data.push(["title", title]);
+	if (url) data.push(["url", url]);
 	if (published) data.push(["published", published]);
 	data.push(["theme", theme]);
 	if (preset) data.push(["preset", preset]);
-	data.push(["lang", lang]);
+	if (lang) data.push(["lang", lang]);
 	if (mode) data.push(["mode", mode]);
 
 	return { apiBase, theme, docLang, parentOrigin, data };

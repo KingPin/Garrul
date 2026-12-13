@@ -20,9 +20,11 @@ import {
 	type PostedEcho,
 	type SwapCtx,
 	type TreeNode,
+	expandShowMoreFocus,
 	mergeEdited,
 	readPostedEcho,
 	prependAnchor,
+	removeProvisionalThread,
 	replaceCommentInPlace,
 	replaceThreadInPlace,
 	replySlot,
@@ -379,5 +381,87 @@ describe("in-place swaps", () => {
 		expect(replaceThreadInPlace(ctx, "a", null)).toBe(false);
 		expect(replaceCommentInPlace(ctx, "a", node("a"))).toBe(false);
 		expect(log).toEqual([]);
+	});
+});
+
+describe("removeProvisionalThread", () => {
+	it("disposes open subtree reply forms before removing the provisional thread", () => {
+		const events: string[] = [];
+		const thread = {
+			id: "t1",
+			remove() {
+				events.push("remove");
+			},
+		};
+		let turnstileDestroyed = 0;
+		const disposeSubtree = (el: typeof thread) => {
+			events.push(`dispose:${el.id}`);
+			turnstileDestroyed++;
+		};
+
+		removeProvisionalThread(thread, disposeSubtree);
+
+		expect(turnstileDestroyed).toBe(1);
+		expect(events).toEqual(["dispose:t1", "remove"]);
+	});
+});
+
+describe("expandShowMoreFocus", () => {
+	it("moves focus to the first revealed control when the expander held ShadowRoot focus", () => {
+		let removed = false;
+		let focused = 0;
+		const root: { activeElement: unknown } = { activeElement: null };
+		const more = {
+			getRootNode: () => root,
+			remove() {
+				removed = true;
+			},
+		};
+		root.activeElement = more;
+
+		expandShowMoreFocus(more, null, () => {
+			focused++;
+		});
+
+		expect(removed).toBe(true);
+		expect(focused).toBe(1);
+	});
+
+	it("moves focus when the expander held Document focus outside a ShadowRoot", () => {
+		let removed = false;
+		let focused = 0;
+		const more = {
+			getRootNode: () => ({}),
+			remove() {
+				removed = true;
+			},
+		};
+
+		expandShowMoreFocus(more, more, () => {
+			focused++;
+		});
+
+		expect(removed).toBe(true);
+		expect(focused).toBe(1);
+	});
+
+	it("does not steal focus when expanded programmatically (e.g. hash permalink seek)", () => {
+		let removed = false;
+		let focused = 0;
+		const otherControl = { id: "other" };
+		const root = { activeElement: otherControl };
+		const more = {
+			getRootNode: () => root,
+			remove() {
+				removed = true;
+			},
+		};
+
+		expandShowMoreFocus(more, otherControl, () => {
+			focused++;
+		});
+
+		expect(removed).toBe(true);
+		expect(focused).toBe(0);
 	});
 });

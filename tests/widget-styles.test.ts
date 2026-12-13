@@ -166,4 +166,33 @@ describe("widget stylesheet minification", () => {
 		expect(minified).toContain(".gr-collapse:dir(rtl) .gr-caret");
 		expect(minified).toMatch(/@media\(hover:none\)\{\.gr-permalink\{text-decoration:underline/);
 	});
+
+	it("keeps elevated coarse-pointer floor selectors, mobile breakpoint, and empty utility rules", () => {
+		expect(minified).toContain(".gr-actions{display:flex;flex-wrap:wrap;");
+		expect(minified).toMatch(/\.gr-upload-status:empty\{[^}]*clip-path:inset\(50%\)/);
+		expect(minified).toContain(".gr-reactions:empty{display:none}");
+		expect(minified).toContain("@media(max-width:480px){");
+		const coarseStart = minified.indexOf("@media(pointer:coarse){");
+		const coarseSection = minified.slice(coarseStart);
+		for (const sel of [".gr-actions button", ".gr-signed button", ".gr-form .gr-forget", ".gr-staff-toggle"]) {
+			expect(coarseSection).toContain(sel);
+		}
+	});
+
+	it("meets WCAG AA contrast (4.5:1) on updated muted and accent-hover tokens", () => {
+		const lum = (hex: string): number => {
+			const n = [1, 3, 5].map((i) => {
+				const c = Number.parseInt(hex.slice(i, i + 2), 16) / 255;
+				return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+			});
+			return 0.2126 * n[0]! + 0.7152 * n[1]! + 0.0722 * n[2]!;
+		};
+		const ratio = (a: string, b: string): number => {
+			const [l1, l2] = [lum(a), lum(b)].sort((x, y) => y - x);
+			return (l1! + 0.05) / (l2! + 0.05);
+		};
+		expect(ratio("#60a5fa", "#0b1220")).toBeGreaterThanOrEqual(4.5);
+		expect(ratio("#c4b5fd", "#1a1024")).toBeGreaterThanOrEqual(4.5);
+		expect(ratio("#59606d", "#eef0f3")).toBeGreaterThanOrEqual(4.5);
+	});
 });

@@ -41,7 +41,7 @@
 	--gr-input-bg: var(--garrul-input-bg, #fff);
 	--gr-border: var(--garrul-border, #d0d3d8);
 	--gr-radius: var(--garrul-radius, 6px);
-	--gr-muted: var(--garrul-muted, #6b7280);
+	--gr-muted: var(--garrul-muted, #59606d);
 	--gr-accent: var(--garrul-accent, #2563eb);
 	--gr-accent-fg: var(--garrul-accent-fg, #fff);
 	--gr-link: var(--garrul-link, #2563eb);
@@ -56,16 +56,6 @@
 	--gr-accent-hover: var(--garrul-accent-hover, #1d4ed8);
 	--gr-vote-active: var(--garrul-vote-active, var(--gr-badge-bg));
 	--gr-shadow: var(--garrul-shadow, 0 1px 2px rgba(0,0,0,.06));
-	/* Code syntax colors, one per hljs token group. Defaults are AA (4.5:1)
-	   on every surface of their mode; tests/code-colors.test.ts pins that. */
-	--gr-code-keyword: var(--garrul-code-keyword, #cf222e);
-	--gr-code-string: var(--garrul-code-string, #0a3069);
-	--gr-code-comment: var(--garrul-code-comment, #57606a);
-	--gr-code-number: var(--garrul-code-number, #0550ae);
-	--gr-code-title: var(--garrul-code-title, #8250df);
-	--gr-code-type: var(--garrul-code-type, #953800);
-	--gr-code-attr: var(--garrul-code-attr, #0550ae);
-	--gr-code-tag: var(--garrul-code-tag, #116329);
 	/* Duration for every state transition in the widget. Short on purpose:
 	   long enough to read as a transition, short enough that a fast clicker
 	   never waits on it. Set --garrul-motion: 0ms to opt out entirely; the
@@ -102,16 +92,8 @@
 		--gr-skel: var(--garrul-skel, #2a2f36);
 		--gr-surface: var(--garrul-surface, #1b1f24);
 		--gr-hover: var(--garrul-hover, #23282e);
-		--gr-accent-hover: var(--garrul-accent-hover, #2563eb);
+		--gr-accent-hover: var(--garrul-accent-hover, #60a5fa);
 		--gr-shadow: var(--garrul-shadow, 0 1px 2px rgba(0,0,0,.5));
-		--gr-code-keyword: var(--garrul-code-keyword, #ff7b72);
-		--gr-code-string: var(--garrul-code-string, #a5d6ff);
-		--gr-code-comment: var(--garrul-code-comment, #8b949e);
-		--gr-code-number: var(--garrul-code-number, #79c0ff);
-		--gr-code-title: var(--garrul-code-title, #d2a8ff);
-		--gr-code-type: var(--garrul-code-type, #ffa657);
-		--gr-code-attr: var(--garrul-code-attr, #79c0ff);
-		--gr-code-tag: var(--garrul-code-tag, #7ee787);
 	}
 }
 :host([data-theme="dark"]) {
@@ -131,16 +113,8 @@
 	--gr-skel: var(--garrul-skel, #2a2f36);
 	--gr-surface: var(--garrul-surface, #1b1f24);
 	--gr-hover: var(--garrul-hover, #23282e);
-	--gr-accent-hover: var(--garrul-accent-hover, #2563eb);
+	--gr-accent-hover: var(--garrul-accent-hover, #60a5fa);
 	--gr-shadow: var(--garrul-shadow, 0 1px 2px rgba(0,0,0,.5));
-	--gr-code-keyword: var(--garrul-code-keyword, #ff7b72);
-	--gr-code-string: var(--garrul-code-string, #a5d6ff);
-	--gr-code-comment: var(--garrul-code-comment, #8b949e);
-	--gr-code-number: var(--garrul-code-number, #79c0ff);
-	--gr-code-title: var(--garrul-code-title, #d2a8ff);
-	--gr-code-type: var(--garrul-code-type, #ffa657);
-	--gr-code-attr: var(--garrul-code-attr, #79c0ff);
-	--gr-code-tag: var(--garrul-code-tag, #7ee787);
 }
 /* The light half of the forced-theme pair. Almost every --gr-* token is
    already the :host default, so only two things need saying. `color-scheme:
@@ -214,7 +188,7 @@
 @media (prefers-color-scheme: dark) {
 	:host([data-preset="soft"]:not([data-theme="light"])) {
 		--gr-accent: var(--garrul-accent, #a78bfa);
-		--gr-accent-hover: var(--garrul-accent-hover, #8b5cf6);
+		--gr-accent-hover: var(--garrul-accent-hover, #c4b5fd);
 		--gr-accent-fg: var(--garrul-accent-fg, #1a1024);
 		--gr-link: var(--garrul-link, #c4b5fd);
 		--gr-border: var(--garrul-border, #38304a);
@@ -227,7 +201,7 @@
 }
 :host([data-preset="soft"][data-theme="dark"]) {
 	--gr-accent: var(--garrul-accent, #a78bfa);
-	--gr-accent-hover: var(--garrul-accent-hover, #8b5cf6);
+	--gr-accent-hover: var(--garrul-accent-hover, #c4b5fd);
 	--gr-accent-fg: var(--garrul-accent-fg, #1a1024);
 	--gr-link: var(--garrul-link, #c4b5fd);
 	--gr-border: var(--garrul-border, #38304a);
@@ -422,8 +396,6 @@ button:active:not([disabled]) { opacity: 0.75; }
    composer's status box, which is polite and only speaks once. */
 .gr-count[hidden] { display: none; }
 .gr-count.is-over { color: var(--gr-error); font-weight: 600; }
-.gr-preview p { margin: 0.3em 0; }
-.gr-preview a { color: var(--gr-link); }
 /* Physical left, deliberately: top is what keeps this out of scrollable
    overflow, and an inline-axis offset would scroll on an RTL page. */
 .gr-honeypot { position: absolute; left: -9999px; top: -9999px; }
@@ -583,6 +555,9 @@ button:active:not([disabled]) { opacity: 0.75; }
    second link competing with the author name. Colour and weight are inherited;
    only hover reveals that it is clickable. */
 .gr-permalink {
+	display: inline-block;
+	min-height: 24px;
+	padding-block: 4px;
 	color: inherit;
 	text-decoration: none;
 }
@@ -595,18 +570,35 @@ button:active:not([disabled]) { opacity: 0.75; }
 	border-radius: 999px;
 }
 /* A body's direction belongs to whoever typed it, not to the site: plaintext
-   takes it per paragraph, from the first strong character. */
-.gr-body { margin: 0.25rem 0 0; unicode-bidi: plaintext; }
-.gr-body p { margin: 0.3em 0; }
-.gr-body a { color: var(--gr-link); }
+   takes it per paragraph, from the first strong character. Share formatting
+   with .gr-preview so Preview matches rendered comments cleanly. */
+.gr-body { margin: 0.25rem 0 0; }
+.gr-body, .gr-preview { unicode-bidi: plaintext; overflow-wrap: break-word; }
+.gr-body p, .gr-preview p { margin: 0.3em 0; }
+.gr-body a, .gr-preview a { color: var(--gr-link); }
+.gr-body blockquote, .gr-preview blockquote {
+	margin: 0.4em 0;
+	padding: 0.25em 0.75em;
+	border-inline-start: 3px solid var(--gr-border);
+	color: var(--gr-muted);
+}
 .gr-body img, .gr-preview img { max-width: 100%; max-height: 480px; height: auto; display: block; }
 .gr-upload-status { margin-inline-start: 0.5rem; }
+.gr-upload-status:empty {
+	position: absolute;
+	width: 1px;
+	height: 1px;
+	padding: 0;
+	border: 0;
+	overflow: hidden;
+	clip-path: inset(50%);
+}
 /* Fenced code blocks. A UA-default <pre> neither wraps nor scrolls, so one long
    line grew the widget past its column and pushed the *host page* into
    horizontal scroll on narrow viewports. Scroll inside the block instead.
    .gr-main already carries min-width: 0, without which this flex child would
    refuse to shrink below its content and the rule would do nothing. */
-.gr-body pre {
+.gr-body pre, .gr-preview pre {
 	margin: 0.4em 0;
 	padding: 0.6em 0.75em;
 	max-width: 100%;
@@ -614,8 +606,8 @@ button:active:not([disabled]) { opacity: 0.75; }
 	background: var(--gr-surface);
 	border-radius: var(--gr-radius);
 }
-.gr-body pre code { background: none; padding: 0; font-size: inherit; }
-.gr-body code {
+.gr-body pre code, .gr-preview pre code { background: none; padding: 0; font-size: inherit; }
+.gr-body code, .gr-preview code {
 	padding: 0.1em 0.3em;
 	background: var(--gr-surface);
 	border-radius: var(--gr-radius);
@@ -623,24 +615,11 @@ button:active:not([disabled]) { opacity: 0.75; }
 	/* A long inline token (URL, hash) must break rather than widen the row. */
 	overflow-wrap: break-word;
 }
-/* Syntax colors for fenced code. Public overrides: --garrul-code-keyword,
-   --garrul-code-string, --garrul-code-comment, --garrul-code-number,
-   --garrul-code-title, --garrul-code-type, --garrul-code-attr, --garrul-code-tag.
-   Unscoped on purpose: only the highlighter emits hljs-* classes, and the
-   sanitizer strips every other class. */
-.hljs-keyword, .hljs-built_in, .hljs-literal, .hljs-selector-tag, .hljs-deletion { color: var(--gr-code-keyword); }
-.hljs-string, .hljs-regexp, .hljs-symbol { color: var(--gr-code-string); }
-.hljs-comment, .hljs-quote, .hljs-meta { color: var(--gr-code-comment); font-style: italic; }
-.hljs-number, .hljs-variable, .hljs-template-variable { color: var(--gr-code-number); }
-.hljs-title, .hljs-section, .hljs-selector-id, .hljs-selector-class { color: var(--gr-code-title); }
-.hljs-type, .hljs-params { color: var(--gr-code-type); }
-.hljs-attr, .hljs-attribute { color: var(--gr-code-attr); }
-.hljs-name, .hljs-tag, .hljs-addition { color: var(--gr-code-tag); }
 .gr-deleted { color: var(--gr-muted); font-style: italic; }
 /* The <del> marks the tombstone programmatically; the bracket text already
    carries it visually, so no strikethrough on top. */
 .gr-deleted del { text-decoration: none; }
-.gr-actions { display: flex; gap: 0.75rem; margin-top: 0.35rem; font-size: 0.85em; }
+.gr-actions { display: flex; flex-wrap: wrap; gap: 0.75rem; margin-top: 0.35rem; font-size: 0.85em; }
 .gr-actions button {
 	font: inherit;
 	background: transparent;
@@ -698,6 +677,7 @@ button:active:not([disabled]) { opacity: 0.75; }
    this helpful?" are the same kind of label sitting in the same kind of slot. */
 .gr-page-vote-label, .gr-page-react-prompt { color: var(--gr-muted); font-size: 0.9em; }
 .gr-reactions { display: flex; gap: 0.4rem; flex-wrap: wrap; margin-top: 0.4rem; }
+.gr-reactions:empty { display: none; }
 .gr-reaction {
 	font: inherit;
 	background: var(--gr-input-bg);
@@ -734,7 +714,7 @@ button:active:not([disabled]) { opacity: 0.75; }
    inside the button instead. */
 .gr-reaction-labelled {
 	display: inline-flex;
-	flex-direction: column;
+	flex-direction: column-reverse;
 	align-items: center;
 	gap: 0.15em;
 	border-radius: 10px;
@@ -1031,17 +1011,23 @@ button:active:not([disabled]) { opacity: 0.75; }
 	   tabs, toolbar, submit/cancel and Load more. button[class] is there to
 	   outrank the single-class 24px floor rules above (same specificity as
 	   .gr-vote and friends, later in the sheet). */
-	button, button[class], select, input:not([type="checkbox"]), .gr-form .gr-notify {
+	button, button[class], select, input:not([type="checkbox"]), .gr-form .gr-notify,
+	.gr-actions button, .gr-signed button, .gr-form .gr-forget, .gr-staff-toggle {
 		min-height: 44px;
 	}
 	/* Icon-sized and short-word buttons (vote, bell, Reply) also need the width. */
-	button, button[class] { min-width: 44px; }
+	button, button[class], .gr-actions button, .gr-signed button, .gr-form .gr-forget { min-width: 44px; }
 	/* Up and down votes sit side by side: keep a mis-tap from landing on the
 	   other one. */
 	.gr-votes, .gr-page-votes { gap: 8px; }
 	/* iOS Safari zooms the page when a field under 16px is focused. The
 	   !important beats the .9em set on the subscribe form's input. */
 	input, textarea, select { font-size: max(16px, 1em) !important; }
+}
+@media (max-width: 480px) {
+	.gr-replies { padding-inline-start: 0.75rem; }
+	.gr-avatar { width: 32px; height: 32px; }
+	.gr-comment { gap: 0.5rem; }
 }
 /* No hover on touch, so the permalink's hover-only underline never shows: keep
    it visible so the timestamp reads as a link. */

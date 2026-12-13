@@ -4,6 +4,7 @@
  * declaration of that global.
  */
 import { type PrepResult, prepareImage } from "./image-prep";
+import { runImageUpload } from "./upload-core";
 
 declare global {
 	interface Window {
@@ -11,7 +12,9 @@ declare global {
 			file: File,
 			opts: { maxEdge: number; maxBytes: number },
 		) => Promise<PrepResult>;
+		__garrulImageUpload?: typeof runImageUpload;
 	}
 }
 
 window.__garrulImagePrep = prepareImage;
+window.__garrulImageUpload = runImageUpload;

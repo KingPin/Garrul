@@ -41,15 +41,17 @@ if (!cfg) {
 	if (window.parent !== window && parentOrigin) {
 		let lastHeight = 0;
 		const post = () => {
-			const h = Math.max(root.scrollHeight, document.body.scrollHeight);
+			// Measure document.body rather than documentElement: documentElement.scrollHeight
+			// floors at the current iframe viewport height, blocking shrink-back when
+			// threads or panels collapse.
+			const h = document.body.scrollHeight;
 			if (h === lastHeight) return;
 			lastHeight = h;
 			window.parent.postMessage({ type: "garrul:height", height: h }, parentOrigin);
 		};
-		// ResizeObserver covers most changes; MutationObserver catches Shadow DOM
-		// updates that don't resize the body (the skeleton-to-tree swap).
+		// ResizeObserver on document.body tracks widget growth and shrink-back inside
+		// the host element; a light-DOM MutationObserver cannot observe Shadow DOM.
 		new ResizeObserver(post).observe(document.body);
-		new MutationObserver(post).observe(document.body, { childList: true, subtree: true });
 		window.addEventListener("load", post);
 		setTimeout(post, 100);
 		// The frame is as tall as its content, so the widget's scrollIntoView on

@@ -3,7 +3,7 @@
  * frame-ancestors is the only thing stopping any site from framing the
  * comment page, so what reaches the header is pinned here.
  */
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { FRAME_SHELL_HTML, frameShellCsp, frameShellHeaders, readFrameEnv } from "../scripts/frame-shell";
 import worker from "../src/index";
 
@@ -103,5 +103,68 @@ describe("frameShellCsp", () => {
 describe("FRAME_SHELL_HTML", () => {
 	it("targets links at the top window", () => {
 		expect(FRAME_SHELL_HTML).toContain('<base target="_top">');
+	});
+});
+
+describe("static iframe frame.ts resize reporting (#8)", () => {
+	afterEach(() => {
+		vi.unstubAllGlobals();
+		vi.restoreAllMocks();
+	});
+
+	it("reports smaller body scrollHeight on shrink-back even when documentElement stays tall", async () => {
+		vi.resetModules();
+		let resizeCb: (() => void) | undefined;
+		const postMessage = vi.fn();
+		const body = { scrollHeight: 800, append: vi.fn() };
+		const docEl = { scrollHeight: 800, lang: "", style: {} as Record<string, string> };
+
+		vi.stubGlobal("__GARRUL_FRAME_ENV__", {
+			allowed: ["https://blog.example.com"],
+			locales: ["en"],
+			dev: false,
+		});
+		vi.stubGlobal("location", {
+			search: "?slug=hello&parent_origin=https%3A%2F%2Fblog.example.com",
+			origin: "https://comments.example.com",
+		});
+		vi.stubGlobal("window", {
+			parent: { postMessage },
+			addEventListener: vi.fn(),
+			scrollY: 0,
+		});
+		vi.stubGlobal("document", {
+			documentElement: docEl,
+			body,
+			createElement: () => ({ id: "", src: "", setAttribute: vi.fn() }),
+		});
+		vi.stubGlobal("Element", { prototype: { scrollIntoView: vi.fn() } });
+		vi.stubGlobal(
+			"ResizeObserver",
+			class {
+				constructor(cb: () => void) {
+					resizeCb = cb;
+				}
+				observe() {}
+			},
+		);
+
+		const framePath = "../src/widget/frame";
+		await import(framePath);
+
+		expect(resizeCb).toBeDefined();
+		resizeCb!();
+		expect(postMessage).toHaveBeenLastCalledWith(
+			{ type: "garrul:height", height: 800 },
+			"https://blog.example.com",
+		);
+
+		// Viewport-sized documentElement stays at 800 while body shrinks to 240.
+		body.scrollHeight = 240;
+		resizeCb!();
+		expect(postMessage).toHaveBeenLastCalledWith(
+			{ type: "garrul:height", height: 240 },
+			"https://blog.example.com",
+		);
 	});
 });
