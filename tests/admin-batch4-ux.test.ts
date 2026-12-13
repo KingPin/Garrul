@@ -92,10 +92,13 @@ afterEach(() => {
 });
 
 describe("#14 Admin UX", () => {
-	it("renders Details -> link on every queue row and single Delete confirmation", () => {
+	it("renders Details -> link on every queue row and single Delete confirmation via data attributes", () => {
 		const html = renderQueue([mkComment({ id: "c/special" })], emptyQueueFilters, null);
 		expect(html).toContain('href="/admin/comments/c%2Fspecial">Details →</a>');
-		expect(html).toContain("if (!confirm('Delete this comment?')) return;");
+		expect(html).toContain(
+			'data-id="c/special" data-action="delete" data-toast="Deleted" @click="runRowAct($el.dataset, v => { busy = v; })"',
+		);
+		expect(html).toContain("confirm('Delete this comment?')");
 	});
 
 	it("filters done rows out of queue select-all and prunes completed ids from selected before bulk submit", () => {

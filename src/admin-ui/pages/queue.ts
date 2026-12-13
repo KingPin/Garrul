@@ -191,22 +191,6 @@ const metaCell = (c: AdminComment): string => {
 // opens the same modal from a cursor position with no row element in hand.
 const openReply = (id: string): string => `openReply(${jsLiteral(id)})`;
 
-const rowAct = (
-	id: string,
-	action: "approve" | "spam" | "delete",
-	successText: string,
-): string => {
-	// Hiding the row is `bulk-done`'s job, not a local `gone=true`: the card
-	// listens for the same event to mark the id spent, and the keyboard cursor
-	// reads that map to decide what to skip. A mouse click that only set the
-	// row-local flag left a hidden row the cursor would still land on — and
-	// then act on a second time.
-	const run = `busy=true; act(${jsLiteral(id)},${jsLiteral(action)}).then(()=>{$dispatch('toast',{text:${jsLiteral(successText)}}); $dispatch('bulk-done',{ids:[${jsLiteral(id)}]});}).catch(e=>$dispatch('toast',{text:e.message||'Action failed',kind:'bad'})).finally(()=>busy=false)`;
-	return action === "delete"
-		? `if (!confirm('Delete this comment?')) return; ${run}`
-		: run;
-};
-
 /**
  * The lifecycle transitions a row offers, per current status, with the toast
  * each one earns.
@@ -253,7 +237,7 @@ export const rowActionToasts = (): Record<string, Record<string, string>> =>
 const actionButtons = (c: AdminComment): string => {
 	const parts: string[] = ROW_ACTIONS[c.status].map(
 		({ action, label, toast }) =>
-			`<button :disabled="busy"${action === "approve" ? "" : ' class="bad"'} @click="${rowAct(c.id, action, toast)}">${label}</button>`,
+			`<button :disabled="busy"${action === "approve" ? "" : ' class="bad"'} data-id="${escapeHtml(c.id)}" data-action="${action}" data-toast="${escapeHtml(toast)}" @click="runRowAct($el.dataset, v => { busy = v; })">${label}</button>`,
 	);
 	// Reply opens the free-text composer — mods only see it on
 	// approved/pending comments. No point replying to deleted/spam.
@@ -536,6 +520,22 @@ ${shortcutStrip()}
       if (!r.ok) throw new Error('action failed: ' + r.status);
       return r.json();
     });
+  },
+  // Hiding the row is bulk-done's job, not a local gone=true: the card
+  // listens for the same event to mark the id spent, and the keyboard cursor
+  // reads that map to decide what to skip.
+  runRowAct(ds, setBusy) {
+    const id = ds.id;
+    const action = ds.action;
+    const text = ds.toast;
+    if (action === 'delete' && !confirm('Delete this comment?')) return;
+    setBusy(true);
+    return this.act(id, action).then(() => {
+      this.$dispatch('toast', { text });
+      this.$dispatch('bulk-done',{ids:[id]});
+    }).catch(e => {
+      this.$dispatch('toast', { text: e.message || 'Action failed', kind: 'bad' });
+    }).finally(() => { setBusy(false); });
   },
   bulk(action) {
     const ids = this.selected.filter(i => !this.done[i]);
