@@ -27,6 +27,7 @@ import {
 } from "../lib/session";
 import {
 	ADMIN_ACTIONS,
+	AUDIT_TARGET_KINDS,
 	adminBulkUpdateCommentStatus,
 	adminCommentsByHost,
 	adminGetCommentDetail,
@@ -74,6 +75,7 @@ import {
 	isWebhookAdapter,
 	deleteModeratorNote,
 	listModeratorNotes,
+	listRecentWebhookDeliveries,
 	listSavedRepliesForUser,
 	listWebhookEndpoints,
 	markSubscriptionUnsubscribed,
@@ -86,6 +88,7 @@ import {
 	updateWebhookEndpoint,
 	upsertPost,
 	type AdminAction,
+	type AdminUsersFilter,
 	type AuditTargetKind,
 	type CommentStatus,
 	type ModeratorNoteTarget,
@@ -95,7 +98,8 @@ import {
 	type WebhookAdapter,
 	type WebhookEndpoint,
 } from "../db/queries";
-import { fireWebhook, fireWebhooks, type WebhookEvent } from "../lib/webhook";
+import { fireWebhook, fireWebhooks, sendWebhookTest, type WebhookEvent } from "../lib/webhook";
+import { checkRateLimit } from "../lib/ratelimit";
 import {
 	banUser,
 	type CommentAction,
@@ -136,7 +140,7 @@ import {
 	renderSavedReplyForm,
 } from "../admin-ui/pages/saved-replies";
 import { renderUserDetail } from "../admin-ui/pages/user-detail";
-import { renderUsers } from "../admin-ui/pages/users";
+import { renderUsers, type UsersFilters } from "../admin-ui/pages/users";
 import { renderOperator } from "../admin-ui/pages/operator";
 import { SNOWFLAKE_RE, discordApi, discordEnabled, validateDiscordChannel } from "../lib/discord";
 import { renderTelegram } from "../admin-ui/pages/telegram";
@@ -175,6 +179,7 @@ import {
 import {
 	fetchUsageSnapshot,
 	isUsageConfigured,
+	peekUsageSnapshot,
 	verifyToken,
 } from "../lib/cf-usage";
 import {
@@ -392,6 +397,7 @@ admin.get("/", async (c) => {
 		numbers,
 		strings,
 		texts,
+		user.role === "admin",
 	);
 	return c.html(renderPage(c, "Dashboard", body, user, updateInfo));
 });
@@ -531,6 +537,8 @@ admin.get("/queue", async (c) => {
 				user.name,
 				{ comment: commentNoteCounts, user: userNoteCounts },
 				imageOriginFor(c.env),
+				user.role === "admin",
+				cursorTs != null && cursorId != null,
 			),
 			user,
 			updateInfo,
@@ -569,10 +577,17 @@ admin.get("/comments/:id", async (c) => {
 	);
 });
 
+const USER_PROVIDERS = new Set(["github", "google", "facebook", "x", "discord", "anon"]);
+
 admin.get("/users", async (c) => {
 	const user = await requireAdmin(c);
 	if (user instanceof Response) return user;
 	const q = (c.req.query("q") ?? "").trim();
+	const roleRaw = (c.req.query("role") ?? "").trim();
+	const role: UsersFilters["role"] = isUserRole(roleRaw) ? roleRaw : "";
+	const banned = parseTriState(c.req.query("banned"));
+	const providerRaw = (c.req.query("provider") ?? "").trim();
+	const provider = USER_PROVIDERS.has(providerRaw) ? providerRaw : "";
 	const before = c.req.query("before");
 	let cursorTs: number | null = null;
 	let cursorId: string | null = null;
@@ -588,14 +603,27 @@ admin.get("/users", async (c) => {
 			}
 		}
 	}
-	const rows = await adminListUsers(c.env.DB, q || null, 51, cursorTs, cursorId);
+	const dbFilter: AdminUsersFilter = {};
+	if (q) dbFilter.q = q;
+	if (role) dbFilter.role = role;
+	if (banned === "yes") dbFilter.banned = true;
+	else if (banned === "no") dbFilter.banned = false;
+	if (provider) dbFilter.provider = provider;
+	const rows = await adminListUsers(c.env.DB, dbFilter, 51, cursorTs, cursorId);
 	const trimmed = rows.slice(0, 50);
 	const last = trimmed[trimmed.length - 1];
 	const nextCursor =
 		rows.length > 50 && last ? `${last.created_at}|${last.id}` : null;
 	const updateInfo = await peekCachedLatestVersion(c.env);
+	const filters: UsersFilters = { q, role, banned, provider };
 	return c.html(
-		renderPage(c, "Users", renderUsers(trimmed, q, nextCursor), user, updateInfo),
+		renderPage(
+			c,
+			"Users",
+			renderUsers(trimmed, filters, nextCursor, user.id, cursorTs != null && cursorId != null),
+			user,
+			updateInfo,
+		),
 	);
 });
 
@@ -638,7 +666,13 @@ admin.get("/users/:id", async (c) => {
 		renderPage(
 			c,
 			detail.user.name,
-			renderUserDetail(detail, user, notes, imageOriginFor(c.env)),
+			renderUserDetail(
+				detail,
+				user,
+				notes,
+				imageOriginFor(c.env),
+				cursorTs != null && cursorId != null,
+			),
 			user,
 			updateInfo,
 		),
@@ -677,15 +711,10 @@ admin.get("/audit", async (c) => {
 		}
 	}
 
-	const validKinds: AuditTargetKind[] = [
-		"comment",
-		"user",
-		"subscription",
-		"system",
-	];
-	const kindFilter: AuditTargetKind | undefined = validKinds.includes(
-		targetKindRaw as AuditTargetKind,
-	)
+	const validKinds = AUDIT_TARGET_KINDS;
+	const kindFilter: AuditTargetKind | undefined = (
+		validKinds as ReadonlyArray<string>
+	).includes(targetKindRaw)
 		? (targetKindRaw as AuditTargetKind)
 		: undefined;
 	const actionFilter: AdminAction | undefined = (
@@ -724,7 +753,14 @@ admin.get("/audit", async (c) => {
 	return c.html(
 		renderPage(c,
 			"Audit",
-			renderAudit(trimmed, filters, nextCursor, ADMIN_ACTIONS, hosts),
+			renderAudit(
+				trimmed,
+				filters,
+				nextCursor,
+				ADMIN_ACTIONS,
+				hosts,
+				cursorTs != null && cursorId != null,
+			),
 			user,
 			updateInfo,
 		),
@@ -793,7 +829,13 @@ admin.get("/subscriptions", async (c) => {
 	return c.html(
 		renderPage(c,
 			"Subscriptions",
-			renderSubscriptions(rows, filters, nextCursor, hosts),
+			renderSubscriptions(
+				rows,
+				filters,
+				nextCursor,
+				hosts,
+				cursorCreatedAt != null && cursorId != null,
+			),
 			user,
 			updateInfo,
 		),
@@ -1301,15 +1343,22 @@ const isEnvShimActive = (env: Bindings, endpoints: WebhookEndpoint[]): boolean =
 admin.get("/webhooks", async (c) => {
 	const user = await requireAdmin(c);
 	if (user instanceof Response) return user;
-	const updateInfo = await peekCachedLatestVersion(c.env);
-	const endpoints = await listWebhookEndpoints(c.env.DB);
+	const [updateInfo, endpoints, deliveries] = await Promise.all([
+		peekCachedLatestVersion(c.env),
+		listWebhookEndpoints(c.env.DB),
+		listRecentWebhookDeliveries(c.env.DB, 50),
+	]);
 	return c.html(
 		renderPage(c, 
 			"Webhooks",
-			renderWebhooksList(endpoints, {
-				active: isEnvShimActive(c.env, endpoints),
-				url: c.env.WEBHOOK_URL ?? "",
-			}),
+			renderWebhooksList(
+				endpoints,
+				{
+					active: isEnvShimActive(c.env, endpoints),
+					url: c.env.WEBHOOK_URL ?? "",
+				},
+				deliveries,
+			),
 			user,
 			updateInfo,
 		),
@@ -1558,20 +1607,29 @@ admin.get("/usage", async (c) => {
 			renderPage(c, "Usage", renderUsageSetup(byHost), user, updateInfo),
 		);
 	}
-	// Verify the token before hitting GraphQL — surfaces revoked / wrong-
-	// scope tokens with a clear error instead of cryptic GraphQL failures.
-	const tokenOk = await verifyToken(
-		c.env.CF_API_TOKEN as string,
-		c.env.CF_ACCOUNT_ID as string,
-	);
-	if (!tokenOk.ok || tokenOk.status !== "active") {
-		const errMsg = tokenOk.ok ? `status:${tokenOk.status}` : tokenOk.error;
-		return c.html(
-			renderPage(c, "Usage", renderUsageTokenError(errMsg, byHost), user, updateInfo),
-		);
-	}
+	const skipCache = c.req.query("refresh") === "1";
 	try {
-		const snapshot = await fetchUsageSnapshot(c.env);
+		if (!skipCache) {
+			const cached = await peekUsageSnapshot(c.env);
+			if (cached) {
+				return c.html(
+					renderPage(c, "Usage", renderUsageDashboard(cached, byHost), user, updateInfo),
+				);
+			}
+		}
+		// Cache miss or explicit Refresh: verify the token before hitting GraphQL
+		// — surfaces revoked / wrong-scope tokens instead of cryptic GraphQL failures.
+		const tokenOk = await verifyToken(
+			c.env.CF_API_TOKEN as string,
+			c.env.CF_ACCOUNT_ID as string,
+		);
+		if (!tokenOk.ok || tokenOk.status !== "active") {
+			const errMsg = tokenOk.ok ? `status:${tokenOk.status}` : tokenOk.error;
+			return c.html(
+				renderPage(c, "Usage", renderUsageTokenError(errMsg, byHost), user, updateInfo),
+			);
+		}
+		const snapshot = await fetchUsageSnapshot(c.env, { skipCache: true });
 		return c.html(
 			renderPage(c, "Usage", renderUsageDashboard(snapshot, byHost), user, updateInfo),
 		);
@@ -1580,6 +1638,41 @@ admin.get("/usage", async (c) => {
 			renderPage(c, "Usage", renderUsageTokenError(String(err), byHost), user, updateInfo),
 		);
 	}
+});
+
+admin.post("/api/webhooks/:id/test", async (c) => {
+	const user = await requireAdmin(c);
+	if (user instanceof Response) return user;
+	const rl = await checkRateLimit(c.req.url, `user:${user.id}`, {
+		scope: "webhook_test",
+		env: c.env,
+		config: {
+			short: { max: 3, windowSec: 30 },
+			long: { max: 20, windowSec: 3600 },
+		},
+	});
+	if (!rl.ok) return c.json({ error: "rate_limited" }, 429);
+	const id = c.req.param("id");
+	const existing = await getWebhookEndpoint(c.env.DB, id);
+	if (!existing) return c.json({ error: "not_found" }, 404);
+	const res = await sendWebhookTest(c.env, existing);
+	await adminInsertAudit(c.env.DB, {
+		admin_id: user.id,
+		action: "webhook.test",
+		target_kind: "webhook",
+		target_id: id,
+		meta: {
+			adapter: existing.adapter,
+			ok: res.ok,
+			status: res.status,
+			...(res.error ? { error: res.error } : {}),
+		},
+	});
+	return c.json({
+		ok: res.ok,
+		status: res.status,
+		...(res.error ? { error: res.error } : {}),
+	});
 });
 
 admin.delete("/api/webhooks/:id", async (c) => {
@@ -1713,7 +1806,9 @@ admin.get("/saved-replies/:id", async (c) => {
 		);
 	}
 	// Read visibility: owner can always see it; non-owners only if shared.
-	// Private replies are not enumerable across mods.
+	// Private replies are not enumerable across mods. Non-owners who are
+	// mods (not admin) still get read-only on shared replies in the list,
+	// while admins may edit/delete shared replies left by departed/erased mods.
 	if (reply.owner_id !== user.id && reply.scope !== "shared") {
 		return c.html(
 			accessDeniedHtml(404, "That saved reply no longer exists."),
@@ -1725,7 +1820,11 @@ admin.get("/saved-replies/:id", async (c) => {
 		renderPage(
 			c,
 			"Edit saved reply",
-			renderSavedReplyForm({ existing: reply, error: null }),
+			renderSavedReplyForm({
+				existing: reply,
+				error: null,
+				canChangeScope: reply.owner_id === user.id,
+			}),
 			user,
 			updateInfo,
 		),
@@ -1778,17 +1877,23 @@ admin.patch("/api/saved-replies/:id", async (c) => {
 	const id = c.req.param("id");
 	const existing = await getSavedReply(c.env.DB, id);
 	if (!existing) return c.json({ error: "not_found" }, 404);
-	// Owner-only mutation. Even an admin cannot edit another mod's private
-	// reply through the API — the WHERE clause in updateSavedReply enforces
-	// this in SQL too, but we 403 cleanly here for a better error.
-	if (existing.owner_id !== user.id) {
+	// Owners can mutate their own replies; admins can also maintain `shared`
+	// replies left behind by departed or erased moderators (still never private).
+	const isOwner = existing.owner_id === user.id;
+	const allowAdminShared = user.role === "admin" && existing.scope === "shared";
+	if (!isOwner && !allowAdminShared) {
 		return c.json({ error: "not_owner" }, 403);
 	}
 	const body = await c.req.json<SavedReplyBody>().catch(() => null);
 	if (!body) return c.json({ error: "invalid_body" }, 400);
 	const parsed = parseSavedReplyBody(body);
 	if (!parsed.ok) return c.json({ error: parsed.error }, 400);
-	const changed = await updateSavedReply(c.env.DB, id, user.id, parsed.fields);
+	if (!isOwner && parsed.fields.scope !== "shared") {
+		return c.json({ error: "cannot_privatize_other_owner" }, 400);
+	}
+	const changed = await updateSavedReply(c.env.DB, id, user.id, parsed.fields, {
+		allowAdminShared,
+	});
 	if (!changed) return c.json({ error: "not_found" }, 404);
 	await adminInsertAudit(c.env.DB, {
 		admin_id: user.id,
@@ -1810,10 +1915,13 @@ admin.delete("/api/saved-replies/:id", async (c) => {
 	const id = c.req.param("id");
 	const existing = await getSavedReply(c.env.DB, id);
 	if (!existing) return c.json({ error: "not_found" }, 404);
-	if (existing.owner_id !== user.id) {
+	const allowAdminShared = user.role === "admin" && existing.scope === "shared";
+	if (existing.owner_id !== user.id && !allowAdminShared) {
 		return c.json({ error: "not_owner" }, 403);
 	}
-	const deleted = await deleteSavedReply(c.env.DB, id, user.id);
+	const deleted = await deleteSavedReply(c.env.DB, id, user.id, {
+		allowAdminShared,
+	});
 	if (!deleted) return c.json({ error: "not_found" }, 404);
 	await adminInsertAudit(c.env.DB, {
 		admin_id: user.id,
@@ -2738,6 +2846,23 @@ admin.post("/api/ops/audit-retention", async (c) => {
 // Worker; larger imports should go through the CLI
 // (`npm run import-disqus`).
 
+// Bound per-slug invalidation so a large multi-post import doesn't spend hundreds
+// of cache deletes before clearing the site-wide feeds; excess slugs expire via TTL.
+const MAX_IMPORT_CACHE_BUST_SLUGS = 25;
+
+const bustImportCaches = async (
+	env: Bindings,
+	reqUrl: string,
+	slugs: string[],
+): Promise<void> => {
+	if (slugs.length === 0) return;
+	await bustSiteFeeds(env, reqUrl);
+	const numbers = await loadNumbers(env).catch(() => undefined);
+	for (const slug of slugs.slice(0, MAX_IMPORT_CACHE_BUST_SLUGS)) {
+		await bustTreeCache(env, reqUrl, slug, numbers, { siteFeeds: false });
+	}
+};
+
 admin.post("/api/ops/import-disqus", async (c) => {
 	const user = await requireAdmin(c);
 	if (user instanceof Response) return user;
@@ -2785,11 +2910,18 @@ admin.post("/api/ops/import-disqus", async (c) => {
 	if (!secret) return c.json({ error: "ip_hash_secret_missing" }, 500);
 
 	try {
+		let touchedSlugs: string[] = [];
 		const plan = await runDisqusImport(c.env.DB, xml, secret, {
 			dry_run: dryRun,
 			include_deleted: includeDeleted,
 			include_spam: includeSpam,
+			onTouchedSlugs: (slugs) => {
+				touchedSlugs = slugs;
+			},
 		});
+		if (!dryRun && touchedSlugs.length > 0) {
+			await bustImportCaches(c.env, c.req.url, touchedSlugs);
+		}
 		await adminInsertAudit(c.env.DB, {
 			admin_id: user.id,
 			action: "import.disqus",
@@ -2862,11 +2994,18 @@ admin.post("/api/ops/import-remark42", async (c) => {
 	if (!secret) return c.json({ error: "ip_hash_secret_missing" }, 500);
 
 	try {
+		let touchedSlugs: string[] = [];
 		const plan = await runRemark42Import(c.env.DB, jsonl, secret, {
 			dry_run: dryRun,
 			include_deleted: includeDeleted,
 			include_spam: includeSpam,
+			onTouchedSlugs: (slugs) => {
+				touchedSlugs = slugs;
+			},
 		});
+		if (!dryRun && touchedSlugs.length > 0) {
+			await bustImportCaches(c.env, c.req.url, touchedSlugs);
+		}
 		await adminInsertAudit(c.env.DB, {
 			admin_id: user.id,
 			action: "import.remark42",
@@ -2948,12 +3087,19 @@ admin.post("/api/ops/import-comentario", async (c) => {
 	if (!secret) return c.json({ error: "ip_hash_secret_missing" }, 500);
 
 	try {
+		let touchedSlugs: string[] = [];
 		const plan = await runComentarioImport(c.env.DB, doc, secret, {
 			dry_run: dryRun,
 			include_deleted: includeDeleted,
 			include_spam: includeSpam,
 			domain,
+			onTouchedSlugs: (slugs) => {
+				touchedSlugs = slugs;
+			},
 		});
+		if (!dryRun && touchedSlugs.length > 0) {
+			await bustImportCaches(c.env, c.req.url, touchedSlugs);
+		}
 		await adminInsertAudit(c.env.DB, {
 			admin_id: user.id,
 			action: "import.comentario",
@@ -3034,12 +3180,19 @@ admin.post("/api/ops/import-isso", async (c) => {
 	if (!secret) return c.json({ error: "ip_hash_secret_missing" }, 500);
 
 	try {
+		let touchedSlugs: string[] = [];
 		const plan = await runIssoImport(c.env.DB, doc, secret, {
 			dry_run: dryRun,
 			include_deleted: includeDeleted,
 			include_spam: includeSpam,
 			site,
+			onTouchedSlugs: (slugs) => {
+				touchedSlugs = slugs;
+			},
 		});
+		if (!dryRun && touchedSlugs.length > 0) {
+			await bustImportCaches(c.env, c.req.url, touchedSlugs);
+		}
 		await adminInsertAudit(c.env.DB, {
 			admin_id: user.id,
 			action: "import.isso",
@@ -3114,13 +3267,20 @@ admin.post("/api/ops/import-cusdis", async (c) => {
 	if (!secret) return c.json({ error: "ip_hash_secret_missing" }, 500);
 
 	try {
+		let touchedSlugs: string[] = [];
 		const plan = await runCusdisImport(c.env.DB, doc, secret, {
 			dry_run: dryRun,
 			include_deleted: includeDeleted,
 			include_spam: includeSpam,
 			project,
 			site,
+			onTouchedSlugs: (slugs) => {
+				touchedSlugs = slugs;
+			},
 		});
+		if (!dryRun && touchedSlugs.length > 0) {
+			await bustImportCaches(c.env, c.req.url, touchedSlugs);
+		}
 		await adminInsertAudit(c.env.DB, {
 			admin_id: user.id,
 			action: "import.cusdis",

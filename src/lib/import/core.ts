@@ -306,6 +306,7 @@ export type ImportOptions = {
 	include_deleted?: boolean;
 	include_spam?: boolean;
 	slug_override?: string | null;
+	onTouchedSlugs?: (slugs: string[]) => void;
 };
 
 /**
@@ -757,6 +758,7 @@ export const runImport = async (
 	// may have moved or deleted its parent), and "imports write on INSERT,
 	// never UPDATE" is the rule that keeps a re-run from undoing that.
 	const insertedThisRun = new Set<string>();
+	const touchedSlugs = new Set<string>();
 	for (const c of parsed.comments) {
 		const skip = isSkipped(c.status, opts);
 		if (skip) {
@@ -789,6 +791,7 @@ export const runImport = async (
 			continue;
 		}
 		insertedThisRun.add(c.source_id);
+		touchedSlugs.add(slug);
 		await db
 			.prepare(
 				// parent_id and depth are both NULL/1 here: parents are linked in a
@@ -918,6 +921,10 @@ export const runImport = async (
 				)
 				.run();
 		}
+	}
+
+	if (!opts.dry_run && touchedSlugs.size > 0) {
+		opts.onTouchedSlugs?.([...touchedSlugs]);
 	}
 
 	return plan;

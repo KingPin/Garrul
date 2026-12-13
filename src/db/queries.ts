@@ -2004,37 +2004,57 @@ export const updateCommentStatus = async (
 		.run();
 };
 
+export type AdminUsersFilter = {
+	q?: string;
+	role?: UserRole;
+	banned?: boolean;
+	provider?: string;
+};
+
 /**
- * Admin: page through users, newest first. `search` matches on name OR
- * email (case-insensitive prefix). Pass null to list everyone.
+ * Admin: page through users, newest first. Accepts either a plain search string
+ * (matches name or email prefix) or structured filters.
  */
 export const adminListUsers = async (
 	db: D1Database,
-	search: string | null,
+	searchOrFilter: string | AdminUsersFilter | null,
 	limit: number,
 	cursorCreatedAt: number | null,
 	cursorId: string | null,
 ): Promise<User[]> => {
-	const pattern = search ? `${escapeLike(search.toLowerCase())}%` : null;
-	const filter = pattern
-		? "AND (LOWER(name) LIKE ? ESCAPE '\\' OR LOWER(email) LIKE ? ESCAPE '\\')"
-		: "";
-	const sql = cursorCreatedAt != null && cursorId != null
-		? `SELECT ${USER_COLS}
-		     FROM users
-		    WHERE (created_at, id) < (?, ?) ${filter}
-		    ORDER BY created_at DESC, id DESC
-		    LIMIT ?`
-		: `SELECT ${USER_COLS}
-		     FROM users
-		    WHERE 1=1 ${filter}
-		    ORDER BY created_at DESC, id DESC
-		    LIMIT ?`;
+	const f: AdminUsersFilter =
+		typeof searchOrFilter === "string"
+			? { q: searchOrFilter }
+			: searchOrFilter ?? {};
+	const pattern = f.q ? `${escapeLike(f.q.toLowerCase())}%` : null;
+	const clauses: string[] = [];
 	const binds: (string | number)[] = [];
 	if (cursorCreatedAt != null && cursorId != null) {
+		clauses.push("(created_at, id) < (?, ?)");
 		binds.push(cursorCreatedAt, cursorId);
 	}
-	if (pattern) binds.push(pattern, pattern);
+	if (pattern) {
+		clauses.push("(LOWER(name) LIKE ? ESCAPE '\\' OR LOWER(email) LIKE ? ESCAPE '\\')");
+		binds.push(pattern, pattern);
+	}
+	if (f.role) {
+		clauses.push("role = ?");
+		binds.push(f.role);
+	}
+	if (f.banned !== undefined) {
+		clauses.push("is_banned = ?");
+		binds.push(f.banned ? 1 : 0);
+	}
+	if (f.provider) {
+		clauses.push("provider = ?");
+		binds.push(f.provider);
+	}
+	const where = clauses.length ? `WHERE ${clauses.join(" AND ")}` : "";
+	const sql = `SELECT ${USER_COLS}
+	     FROM users
+	    ${where}
+	    ORDER BY created_at DESC, id DESC
+	    LIMIT ?`;
 	binds.push(limit);
 	const result = await db
 		.prepare(sql)
@@ -3331,14 +3351,16 @@ export const listStaleRendererComments = async (
 // detail-page rollups, subscriptions admin. Backed by migration 0004.
 // ---------------------------------------------------------------------------
 
-export type AuditTargetKind =
-	| "comment"
-	| "user"
-	| "subscription"
-	| "webhook"
-	| "saved_reply"
-	| "post"
-	| "system";
+export const AUDIT_TARGET_KINDS = [
+	"comment",
+	"user",
+	"subscription",
+	"webhook",
+	"saved_reply",
+	"post",
+	"system",
+] as const;
+export type AuditTargetKind = (typeof AUDIT_TARGET_KINDS)[number];
 
 export const ADMIN_ACTIONS = [
 	"approve",
@@ -3375,6 +3397,7 @@ export const ADMIN_ACTIONS = [
 	"webhook.create",
 	"webhook.update",
 	"webhook.delete",
+	"webhook.test",
 	"role.grant_mod",
 	"role.revoke_mod",
 	"role.grant_admin",
@@ -4636,6 +4659,36 @@ export const enqueueWebhookDelivery = async (
 	return id;
 };
 
+export type WebhookDeliveryWithEndpoint = WebhookDelivery & {
+	endpoint_url: string;
+	endpoint_adapter: WebhookAdapter;
+};
+
+export const listRecentWebhookDeliveries = async (
+	db: D1Database,
+	limit = 50,
+): Promise<WebhookDeliveryWithEndpoint[]> => {
+	const rs = await db
+		.prepare(
+			`SELECT d.id, d.endpoint_id, d.event, d.payload, d.status, d.attempts,
+			        d.last_error, d.next_attempt_at, d.created_at, d.delivered_at,
+			        e.url AS endpoint_url, e.adapter AS endpoint_adapter
+			   FROM webhook_deliveries d
+			   JOIN webhook_endpoints e ON e.id = d.endpoint_id
+			  ORDER BY d.created_at DESC, d.id DESC
+			  LIMIT ?`,
+		)
+		.bind(limit)
+		.all<WebhookDeliveryRow & { endpoint_url: string; endpoint_adapter: string }>();
+	return (rs.results ?? []).map((row) => ({
+		...toWebhookDelivery(row),
+		endpoint_url: row.endpoint_url,
+		endpoint_adapter: isWebhookAdapter(row.endpoint_adapter)
+			? row.endpoint_adapter
+			: "generic",
+	}));
+};
+
 export const listPendingWebhookDeliveries = async (
 	db: D1Database,
 	now: number,
@@ -4939,13 +4992,17 @@ export const updateSavedReply = async (
 	id: string,
 	owner_id: string,
 	patch: { title: string; body_md: string; scope: SavedReplyScope },
+	opts?: { allowAdminShared?: boolean },
 ): Promise<boolean> => {
 	const now = Date.now();
+	const where = opts?.allowAdminShared
+		? `WHERE id = ? AND (owner_id = ? OR scope = 'shared')`
+		: `WHERE id = ? AND owner_id = ?`;
 	const result = await db
 		.prepare(
 			`UPDATE saved_replies
 			    SET title = ?, body_md = ?, scope = ?, updated_at = ?
-			  WHERE id = ? AND owner_id = ?`,
+			  ${where}`,
 		)
 		.bind(patch.title, patch.body_md, patch.scope, now, id, owner_id)
 		.run();
@@ -4956,9 +5013,13 @@ export const deleteSavedReply = async (
 	db: D1Database,
 	id: string,
 	owner_id: string,
+	opts?: { allowAdminShared?: boolean },
 ): Promise<boolean> => {
+	const where = opts?.allowAdminShared
+		? `WHERE id = ? AND (owner_id = ? OR scope = 'shared')`
+		: `WHERE id = ? AND owner_id = ?`;
 	const result = await db
-		.prepare(`DELETE FROM saved_replies WHERE id = ? AND owner_id = ?`)
+		.prepare(`DELETE FROM saved_replies ${where}`)
 		.bind(id, owner_id)
 		.run();
 	return (result.meta?.changes ?? 0) > 0;

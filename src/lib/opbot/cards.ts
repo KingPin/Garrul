@@ -48,6 +48,25 @@ export const buttonsFor = (
 	status: CommentStatus | null | undefined,
 	opts: { reported: boolean; queue?: boolean; banLabel?: "ban" | "banr" },
 ): OpButton[][] => {
+	const banBtn: OpButton = {
+		action: opts.banLabel ?? "ban",
+		label: "⛔ Ban author",
+		style: "danger",
+	};
+	const resolveBtn: OpButton = {
+		action: "resolve",
+		label: "📁 Resolve reports",
+		style: "secondary",
+	};
+	if (status === "deleted") {
+		const row: OpButton[] = [banBtn];
+		if (opts.reported) row.push(resolveBtn);
+		const rows: OpButton[][] = [row];
+		if (opts.queue) {
+			rows.push([{ action: "nx", label: "⏭ Next", style: "secondary" }]);
+		}
+		return rows;
+	}
 	// Unknown status falls back to the full triage: an idempotent Approve beats
 	// hiding a needed action.
 	let first: OpButton[];
@@ -63,15 +82,11 @@ export const buttonsFor = (
 	}
 	const second: OpButton[] = [
 		{ action: "delete", label: "🗑 Delete", style: "danger" },
-		{ action: opts.banLabel ?? "ban", label: "⛔ Ban author", style: "danger" },
+		banBtn,
 		{ action: "reply", label: "↩️ Reply", style: "primary" },
 	];
 	if (opts.reported) {
-		second.push({
-			action: "resolve",
-			label: "📁 Resolve reports",
-			style: "secondary",
-		});
+		second.push(resolveBtn);
 	}
 	const rows = [first, second];
 	if (opts.queue) {

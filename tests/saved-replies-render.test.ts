@@ -50,14 +50,32 @@ describe("renderSavedRepliesList", () => {
 		expect(html).toContain(">you<");
 	});
 
-	it("hides the Edit button for replies owned by someone else", () => {
-		const html = renderSavedRepliesList(
+	it("hides the Edit button for peer shared replies for mods, but shows Edit for admins", () => {
+		const modHtml = renderSavedRepliesList(
 			[mkReply({ owner_id: "u_bob", scope: "shared" })],
-			mkUser(),
+			mkUser({ role: "mod" }),
 			new Map([["u_bob", "Bob"]]),
 		);
-		expect(html).toContain("read-only");
-		expect(html).not.toMatch(/\/admin\/saved-replies\/01HWH/);
+		expect(modHtml).toContain("read-only");
+		expect(modHtml).not.toMatch(/\/admin\/saved-replies\/01HWH/);
+
+		const adminHtml = renderSavedRepliesList(
+			[mkReply({ owner_id: "u_bob", scope: "shared" })],
+			mkUser({ role: "admin", is_admin: true }),
+			new Map([["u_bob", "Bob"]]),
+		);
+		expect(adminHtml).not.toContain("read-only");
+		expect(adminHtml).toMatch(/\/admin\/saved-replies\/01HWH/);
+	});
+
+	it("omits the private scope option when canChangeScope is false", () => {
+		const html = renderSavedReplyForm({
+			existing: mkReply({ owner_id: "u_bob", scope: "shared" }),
+			error: null,
+			canChangeScope: false,
+		});
+		expect(html).not.toContain('value="private"');
+		expect(html).toContain('value="shared"');
 	});
 
 	it("shows scope pills correctly", () => {

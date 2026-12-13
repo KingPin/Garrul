@@ -303,6 +303,8 @@ ${seedCard}
   busy: false,
   result: null,
   error: null,
+  selectedFile: null,
+  selectedFileName: '',
   source: 'disqus',
   dryRun: true,
   includeDeleted: false,
@@ -503,9 +505,13 @@ ${seedCard}
       <input type="checkbox" x-model="includeSpam"> Include spam
     </label>
   </p>
-  <input type="file" :accept="accept"
-         :disabled="busy"
-         @change="run($event.target.files[0])">
+  <p style="display:flex;gap:0.5rem;align-items:center;flex-wrap:wrap">
+    <input type="file" :accept="accept"
+           :disabled="busy"
+           @change="selectedFile = $event.target.files[0] || null; selectedFileName = selectedFile ? selectedFile.name : ''; $event.target.value = ''; if (selectedFile) run(selectedFile)">
+    <button type="button" class="btn" :disabled="busy || !selectedFile" @click="run(selectedFile)">Run import</button>
+    <span class="muted" x-show="selectedFileName" x-text="selectedFileName"></span>
+  </p>
   <p class="muted" x-show="busy">Importing… don't navigate away.</p>
   <pre x-show="result" x-text="result &amp;&amp; JSON.stringify(result, null, 2)"
        style="background:var(--bg);padding:0.6rem;border-radius:4px;font-size:0.85rem"></pre>

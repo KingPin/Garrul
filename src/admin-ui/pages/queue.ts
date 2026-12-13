@@ -120,7 +120,7 @@ const queryString = (f: QueueFilters): string => {
 	return s ? `?${s}` : "";
 };
 
-const authorCell = (c: AdminComment, noteCount: number): string => {
+const authorCell = (c: AdminComment, noteCount: number, isAdmin = true): string => {
 	const name = c.author_name ?? "(deleted user)";
 	const provider = c.author_provider ?? "anon";
 	const avatar = c.author_avatar_url
@@ -129,14 +129,15 @@ const authorCell = (c: AdminComment, noteCount: number): string => {
 	const badges: string[] = [];
 	if (c.author_is_admin) badges.push('<span class="pill admin">admin</span>');
 	if (c.author_is_banned) badges.push('<span class="pill banned">banned</span>');
-	return `
-<a class="author-cell" href="/admin/users/${escapeHtml(c.user_id)}">
+	const inner = `
   ${avatar}
   <span class="author-meta">
     <span class="author-name">${escapeHtml(name)} ${badges.join(" ")}${noteBadge(noteCount, "this account")}</span>
     <span class="author-sub muted">${escapeHtml(provider)}</span>
-  </span>
-</a>`;
+  </span>`;
+	return isAdmin
+		? `\n<a class="author-cell" href="/admin/users/${escapeHtml(c.user_id)}">${inner}\n</a>`
+		: `\n<div class="author-cell">${inner}\n</div>`;
 };
 
 // Net vote score with up/down split. We render the net first (the value
@@ -179,6 +180,7 @@ const metaCell = (c: AdminComment): string => {
     <div class="muted" title="${escapeHtml(exact)} UTC">${relTime(c.created_at)}</div>
     ${title}
     ${whereLinked}
+    <div><a href="/admin/comments/${encodeURIComponent(c.id)}">Details →</a></div>
     <span class="cid muted" role="button" title="Copy comment ID"
           @click="navigator.clipboard.writeText(${jsLiteral(c.id)}); $dispatch('toast',{text:'ID copied'})">${escapeHtml(c.id)}</span>`;
 };
@@ -188,18 +190,6 @@ const metaCell = (c: AdminComment): string => {
 // `rowCtx` map rather than being inlined here, because the keyboard shortcut
 // opens the same modal from a cursor position with no row element in hand.
 const openReply = (id: string): string => `openReply(${jsLiteral(id)})`;
-
-const rowAct = (
-	id: string,
-	action: "approve" | "spam" | "delete",
-	successText: string,
-): string =>
-	// Hiding the row is `bulk-done`'s job, not a local `gone=true`: the card
-	// listens for the same event to mark the id spent, and the keyboard cursor
-	// reads that map to decide what to skip. A mouse click that only set the
-	// row-local flag left a hidden row the cursor would still land on — and
-	// then act on a second time.
-	`busy=true; act(${jsLiteral(id)},${jsLiteral(action)}).then(()=>{$dispatch('toast',{text:${jsLiteral(successText)}}); $dispatch('bulk-done',{ids:[${jsLiteral(id)}]});}).catch(e=>$dispatch('toast',{text:e.message||'Action failed',kind:'bad'})).finally(()=>busy=false)`;
 
 /**
  * The lifecycle transitions a row offers, per current status, with the toast
@@ -247,7 +237,7 @@ export const rowActionToasts = (): Record<string, Record<string, string>> =>
 const actionButtons = (c: AdminComment): string => {
 	const parts: string[] = ROW_ACTIONS[c.status].map(
 		({ action, label, toast }) =>
-			`<button :disabled="busy"${action === "approve" ? "" : ' class="bad"'} @click="${rowAct(c.id, action, toast)}">${label}</button>`,
+			`<button :disabled="busy"${action === "approve" ? "" : ' class="bad"'} data-id="${escapeHtml(c.id)}" data-action="${action}" data-toast="${escapeHtml(toast)}" @click="runRowAct($el.dataset, v => { busy = v; })">${label}</button>`,
 	);
 	// Reply opens the free-text composer — mods only see it on
 	// approved/pending comments. No point replying to deleted/spam.
@@ -287,6 +277,8 @@ export const renderQueue = (
 	noteCounts: QueueNoteCounts = { comment: {}, user: {} },
 	/** imageOriginFor(env): bucket images in bodies stay visible. */
 	imageOrigin?: string,
+	isAdmin = true,
+	hasCursor = false,
 ): string => {
 	const statusTabs = ["all", "approved", "pending", "spam", "deleted"]
 		.map((s) => {
@@ -377,7 +369,7 @@ export const renderQueue = (
     @bulk-done.window="if ($event.detail.ids.includes(${jsLiteral(c.id)})) gone = true">
   <td class="bulk-cell"><input type="checkbox" :value="${jsLiteral(c.id)}" x-model="selected" :disabled="busy"></td>
   <td><span class="pill ${c.status}">${c.status}</span>${reportBadge(reportCounts[c.id] ?? 0)}${replyHint(c)}${noteBadge(noteCounts.comment[c.id] ?? 0, "this comment")}</td>
-  <td>${authorCell(c, noteCounts.user[c.user_id] ?? 0)}</td>
+  <td>${authorCell(c, noteCounts.user[c.user_id] ?? 0, isAdmin)}</td>
   <td class="score-cell" title="up / down">${scoreCell(c)}</td>
   <td class="meta-cell">${metaCell(c)}</td>
   <td class="row-body">
@@ -408,12 +400,13 @@ export const renderQueue = (
 		.join(", ")}}`;
 
 	const qs = queryString(filters);
+	const firstLink = hasCursor ? `<a href="/admin/queue${qs}">← First</a> ` : "";
 	const nextHref = nextCursor
 		? `/admin/queue${qs}${qs ? "&" : "?"}before=${encodeURIComponent(nextCursor)}`
 		: null;
 	const next = nextHref
-		? `<a href="${nextHref}">Next →</a>`
-		: '<span class="muted">end</span>';
+		? `${firstLink}<a href="${nextHref}">Next →</a>`
+		: `${firstLink}<span class="muted">end</span>`;
 
 	return `
 <div class="filter-bar"><span class="muted">filter:</span> ${tabs}</div>
@@ -513,7 +506,10 @@ ${shortcutStrip()}
     else if (e.key === 'r') { e.preventDefault(); this.keyReply(); }
   },
   toggleAll(e) {
-    this.selected = e.target.checked ? this.allIds.slice() : [];
+    this.selected = e.target.checked ? this.liveIds() : [];
+  },
+  liveIds() {
+    return this.allIds.filter(i => !this.done[i]);
   },
   act(id, action) {
     return fetch('/admin/api/comments/' + id, {
@@ -525,11 +521,27 @@ ${shortcutStrip()}
       return r.json();
     });
   },
+  // Hiding the row is bulk-done's job, not a local gone=true: the card
+  // listens for the same event to mark the id spent, and the keyboard cursor
+  // reads that map to decide what to skip.
+  runRowAct(ds, setBusy) {
+    const id = ds.id;
+    const action = ds.action;
+    const text = ds.toast;
+    if (action === 'delete' && !confirm('Delete this comment?')) return;
+    setBusy(true);
+    return this.act(id, action).then(() => {
+      this.$dispatch('toast', { text });
+      this.$dispatch('bulk-done',{ids:[id]});
+    }).catch(e => {
+      this.$dispatch('toast', { text: e.message || 'Action failed', kind: 'bad' });
+    }).finally(() => { setBusy(false); });
+  },
   bulk(action) {
-    if (this.selected.length === 0) return;
-    if (!confirm(action + ' ' + this.selected.length + ' comment(s)?')) return;
+    const ids = this.selected.filter(i => !this.done[i]);
+    if (ids.length === 0) return;
+    if (!confirm(action + ' ' + ids.length + ' comment(s)?')) return;
     this.bulkBusy = true;
-    const ids = this.selected.slice();
     return fetch('/admin/api/comments/bulk', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
@@ -547,10 +559,10 @@ ${shortcutStrip()}
     }).finally(() => { this.bulkBusy = false; });
   }
 }" @keydown.window="onKey($event)"
-   @bulk-done.window="$event.detail.ids.forEach(i => { done[i] = true; })">
+   @bulk-done.window="$event.detail.ids.forEach(i => { done[i] = true; }); selected = selected.filter(i => !done[i]);">
   <table>
     <thead><tr>
-      <th class="bulk-cell"><input type="checkbox" @change="toggleAll($event)" :checked="selected.length > 0 && selected.length === allIds.length"></th>
+      <th class="bulk-cell"><input type="checkbox" @change="toggleAll($event)" :checked="liveIds().length > 0 && selected.length === liveIds().length"></th>
       <th>Status</th><th>Author</th><th title="Vote score">Score</th><th>Meta</th><th>Body</th><th>Actions</th>
     </tr></thead>
     <tbody>${rowsHtml}</tbody>

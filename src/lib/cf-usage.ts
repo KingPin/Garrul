@@ -396,6 +396,15 @@ const fetchAi = async (
 
 // -- public entry ------------------------------------------------------------
 
+export const peekUsageSnapshot = async (
+	env: UsageEnv,
+): Promise<UsageSnapshot | null> => {
+	const cached = await env.TREE_CACHE.get(CACHE_KEY, "json").catch(
+		() => null,
+	);
+	return (cached as UsageSnapshot | null) ?? null;
+};
+
 export const fetchUsageSnapshot = async (
 	env: UsageEnv,
 	opts: { skipCache?: boolean } = {},

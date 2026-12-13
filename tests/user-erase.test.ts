@@ -19,6 +19,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { admin } from "../src/routes/admin";
 import { installMockCaches, uninstallMockCaches } from "./helpers/mock-caches";
+import { runImageSweep } from "../src/lib/image-sweep";
 import { siteFeedCacheKey } from "../src/lib/tree-cache";
 import type { Bindings } from "../src/index";
 
@@ -600,6 +601,127 @@ describe("POST /admin/api/users/:id/erase — site-feed busts", () => {
 		);
 		expect(keys).toHaveLength(6);
 		for (const k of keys) expect(deletes.get(k)).toBe(1);
+	});
+});
+
+describe("POST /admin/api/users/:id/erase — immediate R2 image release", () => {
+	const insertUploadRow = (
+		id: string,
+		key: string,
+		userId: string,
+		commentId: string | null,
+		createdAt = 1_700_000_000_000,
+	) => {
+		sqlite
+			.prepare(
+				`INSERT INTO uploads (id, key, user_id, comment_id, content_type, bytes, created_at)
+				 VALUES (?, ?, ?, ?, 'image/webp', 512, ?)`,
+			)
+			.run(id, key, userId, commentId, createdAt);
+	};
+
+	const mockR2 = (keys: string[], opts: { failOnce?: boolean } = {}) => {
+		const stored = new Set(keys);
+		const deleteCalls: string[][] = [];
+		let shouldFail = Boolean(opts.failOnce);
+		const bucket = {
+			async delete(batch: string | string[]) {
+				const list = Array.isArray(batch) ? batch : [batch];
+				deleteCalls.push(list);
+				if (shouldFail) {
+					shouldFail = false;
+					throw new Error("r2 transient failure");
+				}
+				for (const k of list) stored.delete(k);
+			},
+		};
+		(env as unknown as Record<string, unknown>).IMAGES = bucket;
+		return { stored, deleteCalls };
+	};
+
+	it("immediately deletes attached images on redact_bodies: true", async () => {
+		const key = "u/img-immediate.webp";
+		insertUploadRow("01UPL1", key, TARGET_ID, TARGET_COMMENT);
+		const { stored, deleteCalls } = mockR2([key]);
+
+		const res = await erase({ confirm: "ERASE", redact_bodies: true });
+		expect(res.status).toBe(200);
+		expect(deleteCalls).toEqual([[key]]);
+		expect(stored.has(key)).toBe(false);
+		expect(
+			sqlite.prepare("SELECT COUNT(*) AS n FROM uploads WHERE id = '01UPL1'").get(),
+		).toEqual({ n: 0 });
+	});
+
+	it("handles >1,000 backlog overflow immediately for 1,000 rows and lets cron retire the rest", async () => {
+		const backlogKeys: string[] = [];
+		sqlite.exec("BEGIN");
+		const stmt = sqlite.prepare(
+			`INSERT INTO uploads (id, key, user_id, comment_id, content_type, bytes, created_at)
+			 VALUES (?, ?, ?, NULL, 'image/webp', 256, 0)`,
+		);
+		for (let i = 0; i < 1005; i++) {
+			const id = `01BACK${String(i).padStart(4, "0")}`;
+			const k = `u/backlog-${i}.webp`;
+			stmt.run(id, k, OTHER_ID);
+			backlogKeys.push(k);
+		}
+		sqlite.exec("COMMIT");
+		const targetKey = "u/target-overflow.webp";
+		insertUploadRow("01UTARGETOVER", targetKey, TARGET_ID, TARGET_COMMENT);
+		const { stored } = mockR2([...backlogKeys, targetKey]);
+
+		const res = await erase({ confirm: "ERASE", redact_bodies: true });
+		expect(res.status).toBe(200);
+		// Total 1,006 created_at=0 rows -> immediate sweep removes 1,000, leaving 6.
+		expect(
+			(sqlite.prepare("SELECT COUNT(*) AS n FROM uploads").get() as { n: number }).n,
+		).toBe(6);
+		expect(stored.size).toBe(6);
+
+		// Subsequent cron sweep retries and clears the remaining 6 rows cleanly.
+		const retiredByCron = await runImageSweep(env);
+		expect(retiredByCron).toBe(6);
+		expect(
+			(sqlite.prepare("SELECT COUNT(*) AS n FROM uploads").get() as { n: number }).n,
+		).toBe(0);
+		expect(stored.size).toBe(0);
+	});
+
+	it("still succeeds when R2 delete throws, keeping ledger rows for cron retry", async () => {
+		const key = "u/r2-fail.webp";
+		insertUploadRow("01UPLFAIL", key, TARGET_ID, TARGET_COMMENT);
+		const { stored } = mockR2([key], { failOnce: true });
+
+		const res = await erase({ confirm: "ERASE", redact_bodies: true });
+		expect(res.status).toBe(200);
+		// Trigger detached the row (comment_id=NULL, created_at=0), and failed R2
+		// kept it in uploads so cron retries.
+		expect(stored.has(key)).toBe(true);
+		expect(
+			sqlite.prepare("SELECT comment_id, created_at FROM uploads WHERE id = '01UPLFAIL'").get(),
+		).toEqual({ comment_id: null, created_at: 0 });
+
+		const retired = await runImageSweep(env);
+		expect(retired).toBe(1);
+		expect(stored.has(key)).toBe(false);
+		expect(
+			sqlite.prepare("SELECT COUNT(*) AS n FROM uploads WHERE id = '01UPLFAIL'").get(),
+		).toEqual({ n: 0 });
+	});
+
+	it("leaves attached images untouched on identity-only erasure (redact_bodies: false)", async () => {
+		const key = "u/keep-identity-only.webp";
+		insertUploadRow("01UPLKEEP", key, TARGET_ID, TARGET_COMMENT);
+		const { stored, deleteCalls } = mockR2([key]);
+
+		const res = await erase({ confirm: "ERASE", redact_bodies: false });
+		expect(res.status).toBe(200);
+		expect(deleteCalls).toHaveLength(0);
+		expect(stored.has(key)).toBe(true);
+		expect(
+			sqlite.prepare("SELECT comment_id FROM uploads WHERE id = '01UPLKEEP'").get(),
+		).toEqual({ comment_id: TARGET_COMMENT });
 	});
 });
 

@@ -1,4 +1,4 @@
-import type { AuditRowWithAdmin, AdminAction } from "../../db/queries";
+import { AUDIT_TARGET_KINDS, type AuditRowWithAdmin, type AdminAction } from "../../db/queries";
 import { renderHostFilter } from "../components/host-filter";
 import { escapeHtml } from "../escape";
 
@@ -43,6 +43,7 @@ export const renderAudit = (
 	nextCursor: string | null,
 	actions: ReadonlyArray<AdminAction>,
 	hosts: string[] = [],
+	hasCursor = false,
 ): string => {
 	const actionOptions = ["", ...actions]
 		.map(
@@ -50,7 +51,7 @@ export const renderAudit = (
 				`<option value="${escapeHtml(a)}"${a === filters.action ? " selected" : ""}>${a || "any action"}</option>`,
 		)
 		.join("");
-	const kindOptions = ["", "comment", "user", "subscription", "system"]
+	const kindOptions = ["", ...AUDIT_TARGET_KINDS]
 		.map(
 			(k) =>
 				`<option value="${escapeHtml(k)}"${k === filters.target_kind ? " selected" : ""}>${k || "any kind"}</option>`,
@@ -78,12 +79,13 @@ export const renderAudit = (
 		: `<tr><td colspan="7" class="muted">No audit rows.</td></tr>`;
 
 	const qs = queryString(filters);
+	const firstLink = hasCursor ? `<a href="/admin/audit${qs}">← First</a> ` : "";
 	const nextHref = nextCursor
 		? `/admin/audit${qs}${qs ? "&" : "?"}before=${encodeURIComponent(nextCursor)}`
 		: null;
 	const next = nextHref
-		? `<a href="${nextHref}">Next →</a>`
-		: '<span class="muted">end</span>';
+		? `${firstLink}<a href="${nextHref}">Next →</a>`
+		: `${firstLink}<span class="muted">end</span>`;
 
 	const hostHelper = filters.host
 		? `<span class="muted" style="font-size:0.85em">narrows to comment actions on this domain</span>`

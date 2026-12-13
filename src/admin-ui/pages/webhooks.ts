@@ -1,4 +1,4 @@
-import type { WebhookEndpoint } from "../../db/queries";
+import type { WebhookDeliveryWithEndpoint, WebhookEndpoint } from "../../db/queries";
 import { escapeHtml, jsLiteral, jsLiteralRaw } from "../escape";
 
 const formatTs = (ts: number | null): string =>
@@ -45,6 +45,7 @@ const endpointRow = (e: WebhookEndpoint): string => {
   <td class="muted">${formatTs(e.created_at)}</td>
   <td class="actions">
     <a href="/admin/webhooks/${escapeHtml(e.id)}" class="btn">Edit</a>
+    <button type="button" :disabled="busy" class="btn" @click="busy=true; sendTest(${jsLiteral(e.id)}).finally(()=>busy=false)">Send test</button>
     <button :disabled="busy" class="bad" @click="busy=true; del(${jsLiteral(e.id)}).finally(()=>busy=false)">Delete</button>
   </td>
 </tr>`;
@@ -64,13 +65,36 @@ const adapterSelect = (selected: string): string =>
 			`<option value="${escapeHtml(a.value)}"${a.value === selected ? " selected" : ""}>${escapeHtml(a.label)}</option>`,
 	).join("");
 
+const deliveryStatusPill = (status: WebhookDeliveryWithEndpoint["status"]): string => {
+	if (status === "delivered") return '<span class="pill approved">delivered</span>';
+	if (status === "giveup") return '<span class="pill spam">giveup</span>';
+	return '<span class="pill pending">pending</span>';
+};
+
+const deliveryRow = (d: WebhookDeliveryWithEndpoint): string => `
+<tr>
+  <td class="muted">${formatTs(d.delivered_at ?? d.created_at)}</td>
+  <td>
+    <div><code>${escapeHtml(d.endpoint_url)}</code></div>
+    <div class="muted" style="font-size:0.75rem">${escapeHtml(d.endpoint_adapter)}</div>
+  </td>
+  <td><code>${escapeHtml(d.event)}</code></td>
+  <td>${deliveryStatusPill(d.status)}</td>
+  <td>${d.attempts}</td>
+  <td class="muted">${d.last_error ? `<code>${escapeHtml(d.last_error)}</code>` : "—"}</td>
+</tr>`;
+
 export const renderWebhooksList = (
 	endpoints: WebhookEndpoint[],
 	envShim: { active: boolean; url: string },
+	deliveries: WebhookDeliveryWithEndpoint[] = [],
 ): string => {
 	const rows = endpoints.length
 		? endpoints.map(endpointRow).join("")
 		: '<tr><td colspan="5" class="muted">No webhook endpoints configured yet.</td></tr>';
+	const deliveryRows = deliveries.length
+		? deliveries.map(deliveryRow).join("")
+		: '<tr><td colspan="6" class="muted">No queued or recent delivery attempts recorded.</td></tr>';
 	const envBanner = envShim.active
 		? `
 <div class="card" style="border-left:3px solid var(--warn)">
@@ -84,6 +108,22 @@ export const renderWebhooksList = (
 		: "";
 	return `
 <div x-data="{
+  sendTest(id) {
+    return fetch('/admin/api/webhooks/' + id + '/test', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: '{}',
+    }).then(async r => {
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(j.error || ('test failed: ' + r.status));
+      if (j.ok) {
+        this.$dispatch('toast', { text: 'Test delivered (HTTP ' + j.status + ')' });
+      } else {
+        const detail = j.error || (j.status ? 'HTTP ' + j.status : 'delivery failed');
+        this.$dispatch('toast', { text: 'Test failed: ' + detail, kind: 'bad' });
+      }
+    }).catch(e => { this.$dispatch('toast', { text: e.message || 'Test failed', kind: 'bad' }); });
+  },
   del(id) {
     if (!confirm('Delete this webhook endpoint? Pending retries will be cancelled.')) return Promise.resolve();
     return fetch('/admin/api/webhooks/' + id, { method: 'DELETE', headers: { 'content-type': 'application/json' } })
@@ -113,6 +153,16 @@ ${envBanner}
   <table>
     <thead><tr><th>URL</th><th>Signed</th><th>Status</th><th>Created</th><th>Actions</th></tr></thead>
     <tbody>${rows}</tbody>
+  </table>
+</div>
+<div class="card">
+  <h3 style="margin-top:0">Recent deliveries</h3>
+  <p class="muted">
+    Retry queue entries and completed/given-up attempts across configured endpoints (latest 50).
+  </p>
+  <table>
+    <thead><tr><th>When</th><th>Endpoint</th><th>Event</th><th>Status</th><th>Attempts</th><th>Last error</th></tr></thead>
+    <tbody>${deliveryRows}</tbody>
   </table>
 </div>
 </div>`;

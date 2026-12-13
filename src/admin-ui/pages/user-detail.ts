@@ -41,7 +41,7 @@ const userHeader = (d: AdminUserDetail, viewer: User): string => {
       <button :disabled="busy" @click="busy=true; setRole('mod').then(r=>{role=r}).finally(()=>busy=false)">Make mod</button>
     </template>
     <template x-if="role !== 'admin'">
-      <button :disabled="busy" @click="busy=true; setRole('admin').then(r=>{role=r}).finally(()=>busy=false)">Make admin</button>
+      <button :disabled="busy" @click="if (confirm('Grant full admin role to this user? They will have access to settings, users, and erasure.')) { busy=true; setRole('admin').then(r=>{role=r}).finally(()=>busy=false) }">Make admin</button>
     </template>
   </div>`
 		: "";
@@ -64,9 +64,13 @@ const userHeader = (d: AdminUserDetail, viewer: User): string => {
     ${u.erased_at ? `<div class="muted">Personal data erased ${formatTs(u.erased_at)}.</div>` : ""}
   </div>
   <div class="actions" x-data="{ busy: false, banned: ${u.is_banned} }">
-    <template x-if="!banned">
-      <button :disabled="busy" class="bad" @click="busy=true; setBanned(true).then(()=>{banned=true}).finally(()=>busy=false)">Ban</button>
-    </template>
+    ${
+			viewer.id === u.id
+				? ""
+				: `<template x-if="!banned">
+      <button :disabled="busy" class="bad" @click="if (confirm(${jsLiteral(u.provider === "anon" ? "Ban this anonymous user? This blocks their hashed IP (the whole network egress) — behind shared IPs/CGNAT it can also block bystanders. Continue?" : "Ban this user? They will no longer be able to comment. Continue?")})) { busy=true; setBanned(true).then(()=>{banned=true}).finally(()=>busy=false) }">Ban</button>
+    </template>`
+		}
     <template x-if="banned">
       <button :disabled="busy" @click="busy=true; setBanned(false).then(()=>{banned=false}).finally(()=>busy=false)">Unban</button>
     </template>
@@ -193,17 +197,21 @@ export const renderUserDetail = (
 	notes: ModeratorNoteWithAuthor[] = [],
 	/** imageOriginFor(env): bucket images in bodies stay visible. */
 	imageOrigin?: string,
+	hasCursor = false,
 ): string => {
 	const u = d.user;
 	const commentsHtml = d.comments.length
 		? d.comments.map((c) => commentRow(c, imageOrigin)).join("")
 		: `<tr><td colspan="5" class="muted">No comments yet.</td></tr>`;
+	const firstLink = hasCursor
+		? `<a href="/admin/users/${escapeHtml(u.id)}">← First</a> `
+		: "";
 	const nextHref = d.next_cursor
 		? `/admin/users/${escapeHtml(u.id)}?before=${encodeURIComponent(d.next_cursor)}`
 		: null;
 	const next = nextHref
-		? `<a href="${nextHref}">Next →</a>`
-		: '<span class="muted">end</span>';
+		? `${firstLink}<a href="${nextHref}">Next →</a>`
+		: `${firstLink}<span class="muted">end</span>`;
 	return `
 <a href="/admin/users" class="muted">← back to users</a>
 <div class="card" x-data="{
@@ -212,8 +220,9 @@ export const renderUserDetail = (
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ banned }),
-    }).then(r => {
-      if (!r.ok) throw new Error('action failed: ' + r.status);
+    }).then(async r => {
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(j.error || ('action failed: ' + r.status));
       this.$dispatch('toast', { text: banned ? 'User banned' : 'User unbanned' });
     }).catch(e => {
       this.$dispatch('toast', { text: e.message, kind: 'bad' });
