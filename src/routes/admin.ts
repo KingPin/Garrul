@@ -74,6 +74,7 @@ import {
 	isWebhookAdapter,
 	deleteModeratorNote,
 	listModeratorNotes,
+	listRecentWebhookDeliveries,
 	listSavedRepliesForUser,
 	listWebhookEndpoints,
 	markSubscriptionUnsubscribed,
@@ -96,7 +97,8 @@ import {
 	type WebhookAdapter,
 	type WebhookEndpoint,
 } from "../db/queries";
-import { fireWebhook, fireWebhooks, type WebhookEvent } from "../lib/webhook";
+import { fireWebhook, fireWebhooks, sendWebhookTest, type WebhookEvent } from "../lib/webhook";
+import { checkRateLimit } from "../lib/ratelimit";
 import {
 	banUser,
 	type CommentAction,
@@ -1340,15 +1342,22 @@ const isEnvShimActive = (env: Bindings, endpoints: WebhookEndpoint[]): boolean =
 admin.get("/webhooks", async (c) => {
 	const user = await requireAdmin(c);
 	if (user instanceof Response) return user;
-	const updateInfo = await peekCachedLatestVersion(c.env);
-	const endpoints = await listWebhookEndpoints(c.env.DB);
+	const [updateInfo, endpoints, deliveries] = await Promise.all([
+		peekCachedLatestVersion(c.env),
+		listWebhookEndpoints(c.env.DB),
+		listRecentWebhookDeliveries(c.env.DB, 50),
+	]);
 	return c.html(
 		renderPage(c, 
 			"Webhooks",
-			renderWebhooksList(endpoints, {
-				active: isEnvShimActive(c.env, endpoints),
-				url: c.env.WEBHOOK_URL ?? "",
-			}),
+			renderWebhooksList(
+				endpoints,
+				{
+					active: isEnvShimActive(c.env, endpoints),
+					url: c.env.WEBHOOK_URL ?? "",
+				},
+				deliveries,
+			),
 			user,
 			updateInfo,
 		),
@@ -1628,6 +1637,41 @@ admin.get("/usage", async (c) => {
 			renderPage(c, "Usage", renderUsageTokenError(String(err), byHost), user, updateInfo),
 		);
 	}
+});
+
+admin.post("/api/webhooks/:id/test", async (c) => {
+	const user = await requireAdmin(c);
+	if (user instanceof Response) return user;
+	const rl = await checkRateLimit(c.req.url, `user:${user.id}`, {
+		scope: "webhook_test",
+		env: c.env,
+		config: {
+			short: { max: 3, windowSec: 30 },
+			long: { max: 20, windowSec: 3600 },
+		},
+	});
+	if (!rl.ok) return c.json({ error: "rate_limited" }, 429);
+	const id = c.req.param("id");
+	const existing = await getWebhookEndpoint(c.env.DB, id);
+	if (!existing) return c.json({ error: "not_found" }, 404);
+	const res = await sendWebhookTest(c.env, existing);
+	await adminInsertAudit(c.env.DB, {
+		admin_id: user.id,
+		action: "webhook.test",
+		target_kind: "webhook",
+		target_id: id,
+		meta: {
+			adapter: existing.adapter,
+			ok: res.ok,
+			status: res.status,
+			...(res.error ? { error: res.error } : {}),
+		},
+	});
+	return c.json({
+		ok: res.ok,
+		status: res.status,
+		...(res.error ? { error: res.error } : {}),
+	});
 });
 
 admin.delete("/api/webhooks/:id", async (c) => {

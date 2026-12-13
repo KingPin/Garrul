@@ -4516,6 +4516,36 @@ export const enqueueWebhookDelivery = async (
 	return id;
 };
 
+export type WebhookDeliveryWithEndpoint = WebhookDelivery & {
+	endpoint_url: string;
+	endpoint_adapter: WebhookAdapter;
+};
+
+export const listRecentWebhookDeliveries = async (
+	db: D1Database,
+	limit = 50,
+): Promise<WebhookDeliveryWithEndpoint[]> => {
+	const rs = await db
+		.prepare(
+			`SELECT d.id, d.endpoint_id, d.event, d.payload, d.status, d.attempts,
+			        d.last_error, d.next_attempt_at, d.created_at, d.delivered_at,
+			        e.url AS endpoint_url, e.adapter AS endpoint_adapter
+			   FROM webhook_deliveries d
+			   JOIN webhook_endpoints e ON e.id = d.endpoint_id
+			  ORDER BY d.created_at DESC, d.id DESC
+			  LIMIT ?`,
+		)
+		.bind(limit)
+		.all<WebhookDeliveryRow & { endpoint_url: string; endpoint_adapter: string }>();
+	return (rs.results ?? []).map((row) => ({
+		...toWebhookDelivery(row),
+		endpoint_url: row.endpoint_url,
+		endpoint_adapter: isWebhookAdapter(row.endpoint_adapter)
+			? row.endpoint_adapter
+			: "generic",
+	}));
+};
+
 export const listPendingWebhookDeliveries = async (
 	db: D1Database,
 	now: number,

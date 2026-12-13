@@ -535,3 +535,37 @@ export const runWebhookRetries = async (env: WebhookEnv): Promise<void> => {
 		(err) => log.warn("webhook.prune_failed", { error: String(err) }),
 	);
 };
+
+/**
+ * Send one synthetic test delivery to a stored webhook endpoint (never enqueues
+ * retries and never increments fail_count).
+ */
+export const sendWebhookTest = async (
+	env: WebhookEnv,
+	endpoint: WebhookEndpoint,
+): Promise<{ ok: boolean; status: number; error?: string }> => {
+	let body: string;
+	if (endpoint.adapter === "slack") {
+		body = JSON.stringify({ text: "Garrul webhook test delivery." });
+	} else if (
+		endpoint.adapter === "discord" ||
+		endpoint.adapter === "discord_bot"
+	) {
+		body = JSON.stringify({ content: "Garrul webhook test delivery." });
+	} else if (endpoint.adapter === "telegram") {
+		body = JSON.stringify({
+			chat_id: endpoint.url,
+			text: "Garrul webhook test delivery.",
+		});
+	} else {
+		body = JSON.stringify({
+			event: "webhook.test",
+			test: true,
+			comment_id: "01TEST00000000000000000000",
+			post_slug: "_garrul_test",
+			user_id: "01TESTUSER0000000000000000",
+			ts: Date.now(),
+		});
+	}
+	return postOnce(env, endpoint, body);
+};
