@@ -143,7 +143,8 @@ describe("static iframe frame.ts resize reporting (#8)", () => {
 			},
 		);
 
-		await import("../src/widget/frame");
+		const framePath = "../src/widget/frame";
+		await import(framePath);
 
 		expect(resizeCb).toBeDefined();
 		resizeCb!();

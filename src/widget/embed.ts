@@ -2732,6 +2732,68 @@ const openEditor = (n: TreeNode, ctx: WidgetCtx, main: HTMLElement): void => {
 	bodyEl.insertAdjacentElement("afterend", wrap);
 };
 
+const buildHoneypot = (): HTMLInputElement => {
+	const honey = el("input");
+	honey.className = "gr-honeypot";
+	honey.name = "website";
+	honey.type = "text";
+	honey.tabIndex = -1;
+	honey.setAttribute("aria-hidden", "true");
+	honey.autocomplete = "off";
+	// `readonly` makes browser autofill / password managers skip the field.
+	honey.readOnly = true;
+	return honey;
+};
+
+const buildTurnstileSlot = (): HTMLElement => {
+	const slot = el("div", "gr-turnstile");
+	slot.setAttribute("role", "group");
+	slot.setAttribute("aria-label", s("w.ts.title"));
+	return slot;
+};
+
+const buildNameInput = (cls?: string): HTMLInputElement => {
+	const name = el("input");
+	if (cls) {
+		name.className = cls;
+		name.name = "name";
+	}
+	name.type = "text";
+	name.placeholder = s("w.name_ph");
+	name.setAttribute("aria-label", s("w.name_ph"));
+	name.required = true;
+	// Overrides form-level autocomplete="off" for the display name field.
+	name.setAttribute("autocomplete", "nickname");
+	return name;
+};
+
+const waitForTurnstile = async (
+	gate: TurnstileGate,
+	submitBtn: HTMLButtonElement | null,
+	notice: (msg: string) => void,
+): Promise<string | null> => {
+	const label = submitBtn?.textContent ?? "";
+	if (submitBtn) submitBtn.textContent = s("w.ts.checking");
+	const waited = await gate.wait();
+	if (submitBtn) submitBtn.textContent = label;
+	if (!waited.ok) {
+		switch (waited.reason) {
+			case "interactive":
+				notice(s("w.ts.interactive"));
+				return null;
+			case "timeout":
+				notice(s("w.ts.timeout"));
+				return null;
+			case "retrying":
+				notice(s("w.ts.retrying"));
+				return null;
+			case "failed":
+				return null;
+		}
+	}
+	return waited.token;
+};
+
 const buildReplyForm = (parent: TreeNode, ctx: WidgetCtx): HTMLElement => {
 	// Mint the timing token now so the honeypot-timing heuristic has
 	// real elapsed seconds to measure when the user eventually submits.
@@ -2746,31 +2808,14 @@ const buildReplyForm = (parent: TreeNode, ctx: WidgetCtx): HTMLElement => {
 
 	let nameInput: HTMLInputElement | null = null;
 	if (!ctx.me) {
-		nameInput = el("input");
-		nameInput.type = "text";
-		nameInput.placeholder = s("w.name_ph");
-		nameInput.setAttribute("aria-label", s("w.name_ph"));
-		nameInput.required = true;
-		nameInput.setAttribute("autocomplete", "nickname");
+		nameInput = buildNameInput();
 		prefill(nameInput, readAuthor(authorStore(ctx.host), authorKey(ctx.apiOrigin)).name);
 		wrap.appendChild(nameInput);
 	}
 	if (isStaff(ctx.me)) wrap.appendChild(buildStaffToggle());
 	wrap.appendChild(buildWritePreview(ta, ctx.apiBase, true));
 
-	// Honeypot: mirrors the top-level form's anti-spam input. Hidden offscreen
-	// via .gr-honeypot, readonly to defeat browser autofill, tabIndex -1 so
-	// keyboard users skip it. Browser-driven bots that fill every visible
-	// input still get caught by the server's "website non-empty → reject"
-	// check; without this input, the reply surface had no such signal.
-	const honey = el("input");
-	honey.className = "gr-honeypot";
-	honey.name = "website";
-	honey.type = "text";
-	honey.tabIndex = -1;
-	honey.setAttribute("aria-hidden", "true");
-	honey.autocomplete = "off";
-	honey.readOnly = true;
+	const honey = buildHoneypot();
 	wrap.appendChild(honey);
 
 	// Placeholder for the Turnstile iframe. The mount is deferred until
@@ -2778,13 +2823,9 @@ const buildReplyForm = (parent: TreeNode, ctx: WidgetCtx): HTMLElement => {
 	// disable/notify them; we just reserve the DOM slot here.
 	const tsSlot =
 		ctx.turnstileSiteKey && (!ctx.me || ctx.turnstileAlways)
-			? el("div", "gr-turnstile")
+			? buildTurnstileSlot()
 			: null;
-	if (tsSlot) {
-		tsSlot.setAttribute("role", "group");
-		tsSlot.setAttribute("aria-label", s("w.ts.title"));
-		wrap.appendChild(tsSlot);
-	}
+	if (tsSlot) wrap.appendChild(tsSlot);
 
 	const actions = el("div", "gr-reply-actions");
 	const submit = el("button", undefined, s("w.post_reply"));
@@ -2901,29 +2942,9 @@ const buildReplyForm = (parent: TreeNode, ctx: WidgetCtx): HTMLElement => {
 		// token, which the API rejects outright.
 		let waitedToken = "";
 		if (tsGate) {
-			const label = submit.textContent ?? "";
-			submit.textContent = s("w.ts.checking");
-			const waited = await tsGate.wait();
-			submit.textContent = label;
-			if (!waited.ok) {
-				switch (waited.reason) {
-					case "interactive":
-						notice(s("w.ts.interactive"));
-						return;
-					case "timeout":
-						notice(s("w.ts.timeout"));
-						return;
-					case "retrying":
-						// Recoverable by construction: the gate has already asked the
-						// frame to re-challenge, so the next attempt has a real chance.
-						notice(s("w.ts.retrying"));
-						return;
-					case "failed":
-						// onFailed already wrote the message and disabled the button.
-						return;
-				}
-			}
-			waitedToken = waited.token;
+			const token = await waitForTurnstile(tsGate, submit, notice);
+			if (token === null) return;
+			waitedToken = token;
 		}
 
 		try {
@@ -3503,32 +3524,10 @@ const buildForm = (
 	form.appendChild(card);
 
 	if (!signedIn) {
-		const name = el("input");
-		name.className = "gr-name-input";
-		name.name = "name";
-		name.type = "text";
-		name.placeholder = s("w.name_ph");
-		name.setAttribute("aria-label", s("w.name_ph"));
-		name.required = true;
-		// Overrides the form-level "off": a display name is the one field here a
-		// browser's autofill should offer.
-		name.setAttribute("autocomplete", "nickname");
-		card.prepend(name);
+		card.prepend(buildNameInput("gr-name-input"));
 	}
 
-	const honey = el("input");
-	honey.className = "gr-honeypot";
-	honey.name = "website";
-	honey.type = "text";
-	honey.tabIndex = -1;
-	honey.setAttribute("aria-hidden", "true");
-	honey.autocomplete = "off";
-	// `readonly` makes browser autofill / password managers skip the field
-	// (they universally ignore readonly inputs). Naive form-spam bots that
-	// POST the form body directly still submit values for it, so the trap
-	// still fires — `autocomplete="off"` alone isn't honored by most fillers.
-	honey.readOnly = true;
-	form.appendChild(honey);
+	form.appendChild(buildHoneypot());
 
 	// Notify-me opt-in. No address on the session: an email field appears
 	// alongside the checkbox. With one: just the box, since we already have it.
@@ -3589,10 +3588,7 @@ const buildForm = (
 	if (staffEligible) card.appendChild(buildStaffToggle());
 
 	if (siteKey && (!signedIn || turnstileAlways)) {
-		const tsSlot = el("div", "gr-turnstile");
-		tsSlot.setAttribute("role", "group");
-		tsSlot.setAttribute("aria-label", s("w.ts.title"));
-		form.appendChild(tsSlot);
+		form.appendChild(buildTurnstileSlot());
 	}
 
 	const submit = el("button", "gr-submit", s("w.post_comment"));
@@ -5261,30 +5257,9 @@ const submit = async (
 	// focused nothing at all — the hidden input wouldn't even exist yet.
 	let waitedToken = "";
 	if (ts) {
-		const label = submitBtn?.textContent ?? "";
-		if (submitBtn) submitBtn.textContent = s("w.ts.checking");
-		const waited = await ts.gate.wait();
-		if (submitBtn) submitBtn.textContent = label;
-		if (!waited.ok) {
-			switch (waited.reason) {
-				case "interactive":
-					notice(s("w.ts.interactive"));
-					return;
-				case "timeout":
-					notice(s("w.ts.timeout"));
-					return;
-				case "retrying":
-					// Recoverable by construction: the gate has already asked the
-					// frame to re-challenge, so the next attempt has a real chance.
-					notice(s("w.ts.retrying"));
-					return;
-				case "failed":
-					// `onFailed` already wrote the message and disabled the button.
-					// Leave both alone.
-					return;
-			}
-		}
-		waitedToken = waited.token;
+		const token = await waitForTurnstile(ts.gate, submitBtn, notice);
+		if (token === null) return;
+		waitedToken = token;
 	}
 
 	// Read the fields *after* the wait. The body is read-only by now (postOnce),
