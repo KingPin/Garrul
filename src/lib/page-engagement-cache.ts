@@ -197,6 +197,9 @@ export const loadPageEngagement = async (
 		};
 	}
 
+	// Invalidation is best-effort within PAGE_ENGAGEMENT_CACHE_TTL (60s): an
+	// anonymous read that started before a write can complete its deferred
+	// cache.put after bustPageEngagementCache deletes the key.
 	await putCache(
 		key,
 		JSON.stringify(totals),

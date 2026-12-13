@@ -7,6 +7,7 @@ import { Hono } from "hono";
 import type { Bindings } from "../src/index";
 import { castPageVote, togglePageReaction } from "../src/db/queries";
 import {
+	bustPageEngagementCache,
 	pageEngagementCacheKey,
 	type PageEngagementSurfaces,
 } from "../src/lib/page-engagement-cache";
@@ -387,5 +388,58 @@ describe("shared anonymous page-engagement edge cache (#7)", () => {
 		expect(votePost.status).toBe(200);
 		expect(cache.store.has(slugKey)).toBe(false);
 		expect(cache.store.has(otherKey)).toBe(true);
+	});
+
+	it("pins best-effort invalidation when a deferred read cache.put completes after bustPageEngagementCache", async () => {
+		const app = buildApp();
+		const { env } = makeHarness();
+
+		const pendingWaitUntils: Promise<unknown>[] = [];
+		const delayedExecCtx = {
+			waitUntil(p: Promise<unknown>) {
+				pendingWaitUntils.push(p);
+			},
+			passThroughOnException() {},
+		} as unknown as ExecutionContext;
+
+		let releasePut!: () => void;
+		const putGate = new Promise<void>((resolve) => {
+			releasePut = resolve;
+		});
+		let putStarted!: () => void;
+		const putStartedPromise = new Promise<void>((resolve) => {
+			putStarted = resolve;
+		});
+		const origPut = cache.put.bind(cache);
+		cache.put = async (k, res) => {
+			putStarted();
+			await putGate;
+			return origPut(k, res);
+		};
+
+		const readRes = await app.request(
+			`http://localhost/api/v1/page-engagement?slug=${SLUG}`,
+			{},
+			env as unknown as Record<string, unknown>,
+			delayedExecCtx,
+		);
+		expect(readRes.status).toBe(200);
+		await putStartedPromise;
+
+		// Write + invalidation runs before the read's deferred cache.put finishes.
+		await togglePageReaction(env.DB, SLUG, MOD_ID, "fire");
+		await bustPageEngagementCache("http://localhost/", SLUG);
+
+		// Releasing the delayed put must not throw and leaves the TTL-bounded snapshot.
+		releasePut();
+		await expect(Promise.all(pendingWaitUntils)).resolves.toBeDefined();
+
+		const slugKey = pageEngagementCacheKey("http://localhost/", SLUG, {
+			reactions: true,
+			votes: true,
+		}).url;
+		expect(cache.store.has(slugKey)).toBe(true);
+		const cached = (await cache.store.get(slugKey)?.json()) as Record<string, unknown>;
+		expect(cached.reactions).toEqual({});
 	});
 });
