@@ -15,6 +15,7 @@ import { Hono } from "hono";
 import type { TestApp, } from "./helpers/app";
 import { reactions } from "../src/routes/api.reactions";
 import { bustSettingsCache } from "../src/lib/settings";
+import { treeCacheKey } from "../src/lib/tree-cache";
 import type { Bindings } from "../src/index";
 import { installMockCaches, uninstallMockCaches } from "./helpers/mock-caches";
 
@@ -287,5 +288,15 @@ describe("POST /reactions — only the operator's enabled kinds", () => {
 		const { app, env } = mkApp("approved", { page_reaction_kinds: "rocket" });
 		const res = await post(app, env, { comment_id: COMMENT_ID, kind: "rocket" });
 		expect(res.status).toBe(400);
+	});
+
+	it("leaves any cached comment tree entry intact (#7)", async () => {
+		const cache = installMockCaches();
+		const key = treeCacheKey("http://localhost/r", "hello", "new", 25).url;
+		cache.store.set(key, new Response('{"threads":[]}'));
+		const { app, env } = mkApp("approved");
+		const res = await post(app, env, { comment_id: COMMENT_ID, kind: "fire" });
+		expect(res.status).toBe(200);
+		expect(cache.store.has(key)).toBe(true);
 	});
 });
