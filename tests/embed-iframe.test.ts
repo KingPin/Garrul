@@ -348,4 +348,16 @@ describe("GET /embed (no slash)", () => {
 		expect(res.headers.get("x-frame-options")).toBeNull();
 		expect(directive(res, "frame-ancestors")).toBeDefined();
 	});
+
+	it("measures document.body.scrollHeight for shrink-back and omits dead MutationObserver (#8)", async () => {
+		const body = await (
+			await fetchPage("/embed/hello?parent_origin=https://blog.example.com", {
+				ALLOWED_ORIGINS: "https://blog.example.com",
+			})
+		).text();
+		expect(body).toContain("document.body.scrollHeight");
+		expect(body).not.toContain("documentElement.scrollHeight");
+		expect(body).toContain("new ResizeObserver(post)");
+		expect(body).not.toContain("MutationObserver");
+	});
 });
