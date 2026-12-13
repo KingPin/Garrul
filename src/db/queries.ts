@@ -1413,7 +1413,7 @@ export const updateCommentBodyStmt = (
 					`UPDATE comments
 					    SET body_md = ?, body_html = ?, renderer_version = ?,
 					        edited_at = ?
-					  WHERE id = ?`,
+					  WHERE id = ? AND status IN ('approved', 'pending')`,
 				)
 				.bind(body_md, body_html, renderer_version, now, id)
 		: db
@@ -1421,7 +1421,7 @@ export const updateCommentBodyStmt = (
 					`UPDATE comments
 					    SET body_md = ?, body_html = ?, renderer_version = ?,
 					        edited_at = ?, status = ?
-					  WHERE id = ?`,
+					  WHERE id = ? AND status IN ('approved', 'pending')`,
 				)
 				.bind(body_md, body_html, renderer_version, now, status, id);
 };
