@@ -2137,7 +2137,8 @@ export const eraseUserData = async (
 			.prepare(
 				`UPDATE users
 				    SET name = ?, email = NULL, avatar_url = NULL,
-				        provider_id = NULL, name_key = NULL, erased_at = ?
+				        provider_id = NULL, name_key = NULL, erased_at = ?,
+				        role = 'user', is_admin = 0
 				  WHERE id = ?`,
 			)
 			.bind(placeholderName, now, id),

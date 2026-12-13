@@ -239,7 +239,25 @@ const mintSession = async (
 export const issueSession = (
 	c: SessionCtx,
 	userId: string,
-): Promise<string> => mintSession(c, userId, Date.now());
+	issuedAt = Date.now(),
+): Promise<string> => mintSession(c, userId, issuedAt);
+
+/**
+ * Fail-closed check against `sessrev:<userId>`: true when the user has a
+ * revocation epoch at or after `issuedAt`, or an unparseable stamp.
+ */
+export const isUserSessionRevoked = async (
+	env: Pick<Env, "SESSIONS">,
+	userId: string,
+	issuedAt: number,
+): Promise<boolean> => {
+	const revoked = await env.SESSIONS.get(revocationKey(userId));
+	if (revoked === null) return false;
+	const epoch = Number(revoked);
+	// An unparseable stamp is treated as revoking everything: it can only come
+	// from our own write, and failing closed on a ban is the safe direction.
+	return !Number.isFinite(epoch) || issuedAt <= epoch;
+};
 
 /**
  * Delete the KV record for the session named by the request cookie, if any,
@@ -348,17 +366,11 @@ const loadSession = async (c: SessionCtx): Promise<SessionRead> => {
 	}
 	// Revocation, checked before the TTL slide below so a dead session is never
 	// refreshed on its way out.
-	const revoked = await c.env.SESSIONS.get(revocationKey(record.user_id));
-	if (revoked !== null) {
-		const epoch = Number(revoked);
-		// A record written before `issued_at` existed reads as 0, so any
-		// revocation kills it. An unparseable stamp is treated as revoking
-		// everything: it can only come from our own write, and failing closed on
-		// a ban is the safe direction.
-		if (!Number.isFinite(epoch) || (record.issued_at ?? 0) <= epoch) {
-			await c.env.SESSIONS.delete(sessionKey(sid)).catch(() => {}); // best-effort, see above
-			return null;
-		}
+	// A record written before `issued_at` existed reads as 0, so any
+	// revocation kills it.
+	if (await isUserSessionRevoked(c.env, record.user_id, record.issued_at ?? 0)) {
+		await c.env.SESSIONS.delete(sessionKey(sid)).catch(() => {}); // best-effort, see above
+		return null;
 	}
 	// Sliding TTL, but only re-write once the remaining lifetime drops below
 	// the refresh threshold — avoids a KV write on every authenticated request.

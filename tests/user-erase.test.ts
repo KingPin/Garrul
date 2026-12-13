@@ -602,3 +602,32 @@ describe("POST /admin/api/users/:id/erase — site-feed busts", () => {
 		for (const k of keys) expect(deletes.get(k)).toBe(1);
 	});
 });
+
+describe("erased moderator privilege revocation (#2)", () => {
+	it("demotes role and is_admin on erasure and rejects erased moderators in requireRole", async () => {
+		const res = await erase({ confirm: "ERASE", redact_bodies: false }, {
+			target: MOD_ID,
+		});
+		expect(res.status).toBe(200);
+		const erasedMod = userRow(MOD_ID);
+		expect(erasedMod.role).toBe("user");
+		expect(erasedMod.is_admin).toBe(0);
+		expect(erasedMod.erased_at).toEqual(expect.any(Number));
+
+		// Simulate the KV eventual-consistency window before sessrev propagates
+		// and a stale row that still had role='mod' alongside erased_at != null:
+		// requireRole must reject with 403 via isActiveUser().
+		sessionStore.delete(`sessrev:${MOD_ID}`);
+		sqlite.prepare("UPDATE users SET role = 'mod', is_admin = 1 WHERE id = ?").run(MOD_ID);
+		const adminRes = await app().request(
+			"/admin/queue",
+			{
+				method: "GET",
+				headers: { cookie: `__Host-garrul_sess=${MOD_SID}` },
+			},
+			env as unknown as Record<string, unknown>,
+			execCtx,
+		);
+		expect(adminRes.status).toBe(403);
+	});
+});

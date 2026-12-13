@@ -433,11 +433,12 @@ const HANDOFF_TTL = 60;
 export const issueHandoff = async (
 	kv: KVNamespace,
 	user_id: string,
+	created_at = Date.now(),
 ): Promise<string> => {
 	const token = randomHex(24);
 	await kv.put(
 		`oauth:handoff:${token}`,
-		JSON.stringify({ user_id, created_at: Date.now() }),
+		JSON.stringify({ user_id, created_at }),
 		{ expirationTtl: HANDOFF_TTL },
 	);
 	return token;
@@ -446,14 +447,23 @@ export const issueHandoff = async (
 export const consumeHandoff = async (
 	kv: KVNamespace,
 	token: string,
-): Promise<string | null> => {
+): Promise<{ user_id: string; created_at: number } | null> => {
 	if (!/^[0-9a-f]{48}$/.test(token)) return null;
 	const raw = await kv.get(`oauth:handoff:${token}`);
 	if (!raw) return null;
 	await kv.delete(`oauth:handoff:${token}`);
 	try {
-		const parsed = JSON.parse(raw) as { user_id?: string };
-		return parsed.user_id ?? null;
+		const parsed = JSON.parse(raw) as { user_id?: unknown; created_at?: unknown };
+		if (
+			typeof parsed.user_id !== "string" ||
+			parsed.user_id.length === 0 ||
+			typeof parsed.created_at !== "number" ||
+			!Number.isFinite(parsed.created_at) ||
+			parsed.created_at <= 0
+		) {
+			return null;
+		}
+		return { user_id: parsed.user_id, created_at: parsed.created_at };
 	} catch {
 		return null;
 	}
