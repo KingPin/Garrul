@@ -8,6 +8,7 @@ import { checkSpam, type SpamCheckInput } from "../src/lib/spam";
 import { verifyTurnstile } from "../src/lib/turnstile";
 import { sendEmail } from "../src/lib/email";
 import { exchangeCodeForToken, PROVIDERS, type ProviderId } from "../src/lib/oauth";
+import { getCachedLatestVersion, getCachedRecentReleases } from "../src/lib/version-check";
 
 const input: SpamCheckInput = {
 	body_md: "Hello world",
@@ -187,6 +188,30 @@ describe("external call timeouts", () => {
 			expect(ghFetch.mock.calls[0]?.[1]?.signal).toBeInstanceOf(AbortSignal);
 			expect(ghFetch.mock.calls[1]?.[1]?.signal).toBeInstanceOf(AbortSignal);
 		} finally {
+			timeout.mockRestore();
+		}
+	});
+
+	it("version-check GitHub fetches carry 8s timeouts and return null on timeout", async () => {
+		const timeout = vi.spyOn(AbortSignal, "timeout");
+		const warn = vi.spyOn(console, "log").mockImplementation(() => {});
+		try {
+			const kv = {
+				get: async () => null,
+				put: async () => {},
+			} as unknown as KVNamespace;
+			const timeoutFetch = vi.fn(async (_url: string, _init?: RequestInit) => {
+				throw new DOMException("timed out", "TimeoutError");
+			});
+			vi.stubGlobal("fetch", timeoutFetch);
+			await expect(getCachedLatestVersion({ TREE_CACHE: kv })).resolves.toBeNull();
+			await expect(getCachedRecentReleases({ TREE_CACHE: kv })).resolves.toBeNull();
+			expect(timeout).toHaveBeenCalledWith(8_000);
+			expect(timeoutFetch).toHaveBeenCalledTimes(2);
+			expect(timeoutFetch.mock.calls[0]?.[1]?.signal).toBeInstanceOf(AbortSignal);
+			expect(timeoutFetch.mock.calls[1]?.[1]?.signal).toBeInstanceOf(AbortSignal);
+		} finally {
+			warn.mockRestore();
 			timeout.mockRestore();
 		}
 	});
