@@ -75,7 +75,8 @@ describe("image-upload lazy loader (#9)", () => {
 				el.attrs[k] = v;
 			},
 			addEventListener(ev, fn) {
-				(el.listeners[ev] ??= []).push(fn);
+				if (!el.listeners[ev]) el.listeners[ev] = [];
+				el.listeners[ev].push(fn);
 			},
 			dispatch(ev, e) {
 				for (const fn of el.listeners[ev] ?? []) fn(e);
@@ -126,7 +127,8 @@ describe("image-upload lazy loader (#9)", () => {
 			readOnly: false,
 			disabled: false,
 			addEventListener(ev: string, fn: (e: unknown) => void) {
-				(taListeners[ev] ??= []).push(fn);
+				if (!taListeners[ev]) taListeners[ev] = [];
+				taListeners[ev].push(fn);
 			},
 		} as unknown as HTMLTextAreaElement;
 		const appended: MockEl[] = [];
