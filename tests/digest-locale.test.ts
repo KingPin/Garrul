@@ -15,6 +15,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { CronBudget } from "../src/lib/cron-budget";
 import { runDigest } from "../src/lib/digest";
 
 const MIGRATIONS_DIR = join(__dirname, "../src/db/migrations");
@@ -39,6 +40,18 @@ const makeD1 = (db: DatabaseSync): any => ({
 				return { results: stmt.all(...(bound as never[])) };
 			},
 		};
+	},
+	async batch(stmts: Array<{ run(): Promise<unknown> }>) {
+		db.exec("BEGIN");
+		try {
+			const out = [];
+			for (const s of stmts) out.push(await s.run());
+			db.exec("COMMIT");
+			return out;
+		} catch (err) {
+			db.exec("ROLLBACK");
+			throw err;
+		}
 	},
 });
 
@@ -201,5 +214,109 @@ describe("runDigest — images", () => {
 		expect(html).toContain(
 			'<a href="https://img.example.com/i/AAAAAAAAAAAAAAAAAAAAAA.webp" rel="nofollow ugc noopener" target="_blank">a</a>',
 		);
+	});
+});
+
+describe("runDigest — hoisted pooled lookups & CronBudget deferral", () => {
+	it("handles 3 full digests (150 distinct comments) under D1's 100-bind cap, handles mixed outcomes, and defers overflow", async () => {
+		// Replace DB with a 100-bind-enforcing D1 wrapper.
+		const d1 = {
+			prepare(sql: string) {
+				const stmt = sqlite.prepare(sql);
+				let bound: unknown[] = [];
+				return {
+					bind(...args: unknown[]) {
+						if (args.length > 100) {
+							throw new Error(`D1 bind limit exceeded: ${args.length}`);
+						}
+						bound = args;
+						return this;
+					},
+					async run() {
+						const r = stmt.run(...(bound as never[]));
+						return { success: true, meta: { changes: r.changes } };
+					},
+					async first() {
+						return stmt.get(...(bound as never[])) ?? null;
+					},
+					async all() {
+						return { results: stmt.all(...(bound as never[])) };
+					},
+				};
+			},
+			async batch(stmts: Array<{ run(): Promise<unknown> }>) {
+				sqlite.exec("BEGIN");
+				try {
+					const out = [];
+					for (const s of stmts) out.push(await s.run());
+					sqlite.exec("COMMIT");
+					return out;
+				} catch (err) {
+					sqlite.exec("ROLLBACK");
+					throw err;
+				}
+			},
+		};
+		const testEnv = { ...(env() as object), DB: d1 } as never;
+
+		const insSub = sqlite.prepare(
+			`INSERT INTO subscriptions (id, post_slug, email, token, confirm_token, confirmed_at, created_at)
+			 VALUES (?, ?, ?, ?, NULL, ?, ?)`,
+		);
+		const insComment = sqlite.prepare(
+			`INSERT INTO comments (id, post_slug, user_id, body_md, body_html, status, created_at)
+			 VALUES (?, ?, 'u1', 'hallo', '<p>hallo</p>', ?, ?)`,
+		);
+		const insNotif = sqlite.prepare(
+			`INSERT INTO notifications (id, subscription_id, comment_id, created_at, sent_at)
+			 VALUES (?, ?, ?, ?, NULL)`,
+		);
+
+		// 3 subscribers with 50 distinct comments each (150 comments total) + 1 intentionally empty + 1 deferred.
+		const subIds = ["subA", "subB", "subC", "subEmpty", "subFail"];
+		for (const sid of subIds) {
+			insSub.run(sid, SLUG, `${sid}@example.com`, `tok-${sid}`, T0, T0);
+		}
+		for (let s = 0; s < 3; s++) {
+			const sid = subIds[s]!;
+			for (let i = 0; i < 50; i++) {
+				const cid = `c_${s}_${i}`;
+				insComment.run(cid, SLUG, "approved", T0);
+				insNotif.run(`n_${s}_${String(i).padStart(2, "0")}`, sid, cid, T0 + s * 100 + i);
+			}
+		}
+		insComment.run("c_deleted", SLUG, "deleted", T0);
+		insNotif.run("n_empty", "subEmpty", "c_deleted", T0 + 150);
+		insNotif.run("n_fail", "subFail", "c_0_0", T0 + 500);
+
+		const fetchRecipients: string[] = [];
+		vi.stubGlobal("fetch", async (_url: string, init: RequestInit) => {
+			const payload = JSON.parse(String(init.body)) as { to: string[] };
+			const to = payload.to[0] ?? "";
+			fetchRecipients.push(to);
+			if (to.startsWith("subB@")) {
+				return new Response(JSON.stringify({ name: "rate_limit" }), { status: 429 });
+			}
+			return new Response(JSON.stringify({ id: "ok" }), { status: 200 });
+		});
+
+		// Allow 4 outbound fetches so subA, subEmpty, subB, subC are fetched while subFail is deferred.
+		const budget = new CronBudget({ maxFetches: 4, maxQueries: 40 });
+		await runDigest(testEnv, NOW, budget);
+
+		// subA (sent), subEmpty (intentionally empty -> marked sent), subB (failed -> stays pending), subC (sent), subFail (deferred -> stays pending).
+		expect(fetchRecipients).toEqual(["subA@example.com", "subB@example.com", "subC@example.com"]);
+		const pendingSubs = sqlite
+			.prepare("SELECT DISTINCT subscription_id FROM notifications WHERE sent_at IS NULL ORDER BY subscription_id")
+			.all() as Array<{ subscription_id: string }>;
+		expect(pendingSubs.map((r) => r.subscription_id)).toEqual(["subB", "subFail"]);
+
+		// Fresh tick retries subB and sends deferred subFail.
+		vi.stubGlobal("fetch", async () => new Response(JSON.stringify({ id: "ok" }), { status: 200 }));
+		await runDigest(testEnv, NOW, new CronBudget());
+		const remaining = sqlite
+			.prepare("SELECT COUNT(*) AS n FROM notifications WHERE sent_at IS NULL")
+			.get() as { n: number };
+		expect(remaining.n).toBe(0);
 	});
 });
