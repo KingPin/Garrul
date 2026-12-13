@@ -109,15 +109,24 @@ const engagementSection = async (
 	userId: string | null,
 ): Promise<Record<string, unknown> | undefined> => {
 	if (!flags.page_reactions_enabled && !flags.page_votes_enabled) return undefined;
+	const [reactionRows, myReactionSet, voteResult] = await Promise.all([
+		flags.page_reactions_enabled
+			? listPageReactions(db, slug)
+			: Promise.resolve(null),
+		flags.page_reactions_enabled && userId
+			? listUserPageReactions(db, slug, userId)
+			: Promise.resolve(null),
+		flags.page_votes_enabled
+			? getPageVote(db, slug, userId)
+			: Promise.resolve(null),
+	]);
 	const engagement: Record<string, unknown> = {};
-	if (flags.page_reactions_enabled) {
-		engagement.reactions = reactionTotals(await listPageReactions(db, slug));
-		engagement.my_reactions = userId
-			? [...(await listUserPageReactions(db, slug, userId))]
-			: [];
+	if (reactionRows !== null) {
+		engagement.reactions = reactionTotals(reactionRows);
+		engagement.my_reactions = myReactionSet ? [...myReactionSet] : [];
 	}
-	if (flags.page_votes_enabled) {
-		engagement.votes = await getPageVote(db, slug, userId);
+	if (voteResult !== null) {
+		engagement.votes = voteResult;
 	}
 	return engagement;
 };
@@ -174,21 +183,15 @@ bootstrap.get("/", async (c) => {
 		resolved.strings.default_locale,
 	);
 
-	// One row serving both the `user` section and the subscription gate below;
-	// `/auth/me` and `/subscribe/mine` each read it separately today.
-	const user = session ? await getUser(c.env.DB, session.user_id) : null;
-
 	if (view === "engagement") {
+		const [user, engagement] = await Promise.all([
+			session ? getUser(c.env.DB, session.user_id) : Promise.resolve(null),
+			engagementSection(c.env.DB, flags, slug, session?.user_id ?? null),
+		]);
 		const out: Record<string, unknown> = {
 			config: buildConfigPayload(c.env, resolved, locale),
 			user: user ? publicUser(user) : null,
 		};
-		const engagement = await engagementSection(
-			c.env.DB,
-			flags,
-			slug,
-			session?.user_id ?? null,
-		);
 		if (engagement) out.engagement = engagement;
 		return c.json(out);
 	}
@@ -201,7 +204,13 @@ bootstrap.get("/", async (c) => {
 		flags,
 		numbers,
 	};
-	let tree = await buildTreePage(c.env, c.req.url, treeOpts);
+	// One parallel wave for the three independent lookups: user row, tree page,
+	// and (when enabled) page-level reactions/votes.
+	let [user, tree, engagement] = await Promise.all([
+		session ? getUser(c.env.DB, session.user_id) : Promise.resolve(null),
+		buildTreePage(c.env, c.req.url, treeOpts),
+		engagementSection(c.env.DB, flags, slug, session?.user_id ?? null),
+	]);
 	// A hit is the exact body `/comments` would have served. Reviving it into the
 	// envelope keeps this section equal to that endpoint's for free — the values
 	// came from there — and skips the D1 read the miss path pays.
@@ -247,12 +256,6 @@ bootstrap.get("/", async (c) => {
 
 	// Page-level reactions/votes, both default OFF. Omitted entirely when
 	// neither surface is on, so the common install pays no bytes for them.
-	const engagement = await engagementSection(
-		c.env.DB,
-		flags,
-		slug,
-		session?.user_id ?? null,
-	);
 	if (engagement) payload.engagement = engagement;
 
 	// Bell state for this thread. Requires a session that may act (a banned or
