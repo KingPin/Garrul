@@ -137,7 +137,20 @@ describe("widget stylesheet minification", () => {
 		const wide = sels("min-width:44px");
 		expect(wide.has("button[class]")).toBe(true);
 		expect(sels("gap:8px").has(".gr-votes")).toBe(true);
-		expect(sels("font-size:max(16px,1em)").has("textarea")).toBe(true);
+		const font16 = sels("font-size:max(16px,1em)");
+		for (const s of [
+			"input",
+			"textarea",
+			"select",
+			".gr-form input",
+			".gr-form textarea",
+			".gr-reply-form input",
+			".gr-reply-form textarea",
+			".gr-subscribe-form input",
+			".gr-sort select",
+		]) {
+			expect(font16.has(s)).toBe(true);
+		}
 		// Every control the brief lists is still emitted as a button-class rule
 		// in the base sheet, so the bare `button` rule really does reach it.
 		for (const c of [

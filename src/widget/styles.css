@@ -1015,9 +1015,12 @@ button:active:not([disabled]) { opacity: 0.75; }
 	   other one. */
 	.gr-votes, .gr-page-votes { gap: 8px; }
 	/* iOS Safari zooms the page when a field under 16px is focused. Matching
-	   .gr-subscribe-form input specificity beats its 0.9em without !important. */
+	   each field rule's (0,1,1) specificity beats inherited/0.9em sizes without
+	   !important. */
 	/* biome-ignore lint/style/noDescendingSpecificity: coarse-pointer catch-all prevents iOS auto-zoom without !important */
-	input, textarea, select, .gr-form input, .gr-form textarea, .gr-subscribe-form input { font-size: max(16px, 1em); }
+	input, textarea, select, .gr-form input, .gr-form textarea,
+	.gr-reply-form input, .gr-reply-form textarea, .gr-subscribe-form input,
+	.gr-sort select { font-size: max(16px, 1em); }
 }
 @media (max-width: 480px) {
 	.gr-replies { padding-inline-start: 0.75rem; }
