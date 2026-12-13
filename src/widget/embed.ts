@@ -77,9 +77,11 @@ import {
 	type SwapCtx,
 	type TreeAuthor,
 	type TreeNode,
+	expandShowMoreFocus,
 	mergeEdited,
 	prependAnchor,
 	readPostedEcho,
+	removeProvisionalThread,
 	replaceCommentInPlace,
 	replaceThreadInPlace,
 	synthesizePosted,
@@ -3392,8 +3394,9 @@ const renderReplyList = (
 				if (!firstNew) firstNew = threadEl;
 				container.insertBefore(threadEl, more);
 			}
-			more.remove();
-			(firstNew ?? container).querySelector<HTMLElement>("button, a[href]")?.focus();
+			expandShowMoreFocus(more, document.activeElement, () => {
+				(firstNew ?? container).querySelector<HTMLElement>("button, a[href]")?.focus();
+			});
 		});
 		container.appendChild(more);
 	}
@@ -4000,7 +4003,7 @@ const appendThreads = (
 		const built = buildThread(t, ctx);
 		if (existing) {
 			built.dataset.posted = "1";
-			existing.remove();
+			removeProvisionalThread(existing, disposeSubtreeReplyForms);
 		}
 		onScreen.set(t.id, built);
 		list.appendChild(built);
