@@ -105,12 +105,21 @@ export const runTelegramDigest = async (
 	// person to opt in gets a digest on the next tick rather than waiting a day.
 	if (recipients.length === 0) return;
 
-	if (!budget.tryReserve({ fetches: recipients.length, queries: 5 })) return;
+	if (budget.maxFetches <= 0) return;
+	if (recipients.length > budget.maxFetches) {
+		log.warn("telegram.digest.recipients_capped", {
+			configured: recipients.length,
+			limit: budget.maxFetches,
+			dropped: recipients.length - budget.maxFetches,
+		});
+	}
+	const effectiveRecipients = recipients.slice(0, budget.maxFetches);
+	if (!budget.tryReserve({ fetches: effectiveRecipients.length, queries: 5 })) return;
 
 	const text = await renderDigest(env, now);
 
 	let sent = 0;
-	for (const link of recipients) {
+	for (const link of effectiveRecipients) {
 		const res = await sendMessage(token, link.tg_chat_id, text);
 		if (res.ok) sent++;
 	}
@@ -119,5 +128,5 @@ export const runTelegramDigest = async (
 	// counts — we don't want a single unreachable chat to re-trigger the whole
 	// digest every 15 minutes for the operators it DID reach.
 	await setSetting(env.DB, LAST_SENT_KEY, String(now));
-	log.info("telegram.digest.sent", { recipients: recipients.length, sent });
+	log.info("telegram.digest.sent", { recipients: effectiveRecipients.length, sent });
 };

@@ -21,6 +21,7 @@ import {
 	enqueueModeratorNotification,
 	listPendingModeratorNotifications,
 } from "../src/db/queries";
+import { CronBudget } from "../src/lib/cron-budget";
 import { runModeratorDigest } from "../src/lib/moderator-digest";
 import { makeKv } from "./helpers/kv";
 import type { Bindings } from "../src/index";
@@ -498,5 +499,43 @@ describe("runModeratorDigest — images", () => {
 			'<a href="https://img.example.com/i/AAAAAAAAAAAAAAAAAAAAAA.webp" rel="nofollow ugc noopener" target="_blank">a</a>',
 		);
 		expect(sent[0]!.html).toContain(">image</a>");
+	});
+});
+
+describe("runModeratorDigest — oversized recipient list", () => {
+	it("caps and warns at 40 recipients instead of stalling, while deferring when fewer fetches remain", async () => {
+		const recipients = Array.from({ length: 41 }, (_, i) => `mod${i}@example.com`);
+		env.MODERATOR_NOTIFY_EMAILS = recipients.join(", ");
+		await enqueueModeratorNotification(env.DB, addComment("c1", "pending"), "pending");
+
+		const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+		try {
+			// Busy tick with fewer than 40 fetches remaining defers cleanly without marking sent.
+			const tightBudget = new CronBudget({ maxFetches: 40, maxQueries: 45 });
+			tightBudget.record({ fetches: 5 });
+			await runModeratorDigest(env, AFTER_DEBOUNCE, tightBudget);
+			expect(sent).toHaveLength(0);
+			expect(pendingRows()[0]!.sent_at).toBeNull();
+
+			// Fresh tick caps fan-out to 40, logs a warning, sends 40, and marks batch sent.
+			await runModeratorDigest(env, AFTER_DEBOUNCE, new CronBudget());
+			expect(sent).toHaveLength(40);
+			expect(pendingRows()[0]!.sent_at).not.toBeNull();
+
+			const warnLogs = logSpy.mock.calls
+				.map((c) => String(c[0]))
+				.filter((line) => line.includes("moderator.digest.recipients_capped"));
+			expect(warnLogs.length).toBeGreaterThanOrEqual(1);
+			const parsed = JSON.parse(warnLogs[0]!) as {
+				configured: number;
+				limit: number;
+				dropped: number;
+			};
+			expect(parsed.configured).toBe(41);
+			expect(parsed.limit).toBe(40);
+			expect(parsed.dropped).toBe(1);
+		} finally {
+			logSpy.mockRestore();
+		}
 	});
 });

@@ -205,7 +205,16 @@ export const runModeratorDigest = async (
 		return;
 	}
 
-	if (!budget.tryReserve({ fetches: recipients.length, queries: 2 })) return;
+	if (budget.maxFetches <= 0) return;
+	if (recipients.length > budget.maxFetches) {
+		log.warn("moderator.digest.recipients_capped", {
+			configured: recipients.length,
+			limit: budget.maxFetches,
+			dropped: recipients.length - budget.maxFetches,
+		});
+	}
+	const effectiveRecipients = recipients.slice(0, budget.maxFetches);
+	if (!budget.tryReserve({ fetches: effectiveRecipients.length, queries: 2 })) return;
 
 	const html = renderHtml({ adminBase: publicBase, items });
 	const subject =
@@ -238,7 +247,7 @@ export const runModeratorDigest = async (
 
 	let anySent = false;
 	let undelivered = 0;
-	for (const to of recipients) {
+	for (const to of effectiveRecipients) {
 		if (await sendEmail(env, { to, from, subject, html })) anySent = true;
 		else undelivered++;
 	}
@@ -251,7 +260,7 @@ export const runModeratorDigest = async (
 		if (undelivered > 0) {
 			log.warn("moderator digest partially undelivered", {
 				undelivered,
-				recipients: recipients.length,
+				recipients: effectiveRecipients.length,
 			});
 		}
 		await markModeratorNotificationsSent(env.DB, ids);
