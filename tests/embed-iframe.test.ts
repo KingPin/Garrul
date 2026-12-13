@@ -190,10 +190,10 @@ describe("GET /embed/:slug", () => {
 			expect(body).toContain('data-lang="de"');
 		});
 
-		it("defaults <html lang> to en when absent", async () => {
+		it("defaults <html lang> to en when absent and omits empty data-lang", async () => {
 			const body = await fetchPage("/embed/hello").then((r) => r.text());
 			expect(body).toContain('<html lang="en">');
-			expect(body).toContain('data-lang=""');
+			expect(body).not.toContain("data-lang=");
 		});
 
 		it("narrows a regional tag to the locale that will render", async () => {

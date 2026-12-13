@@ -45,6 +45,9 @@ describe("frameConfig", () => {
 		expect(data("mode=reactions").mode).toBe("reactions");
 		expect(data("mode=x")).not.toHaveProperty("mode");
 		expect(data("")).not.toHaveProperty("published");
+		expect(data("")).not.toHaveProperty("title");
+		expect(data("")).not.toHaveProperty("url");
+		expect(data("")).not.toHaveProperty("lang");
 	});
 
 	it("claims the same <html lang> the server's matcher would", () => {

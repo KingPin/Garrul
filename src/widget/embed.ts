@@ -425,7 +425,11 @@ const undoMark = (label: string, id: string, restore: HTMLElement, pending: Pend
 // Per-row settle hooks, by subscription id. Module-level because a reload
 // rebuilds the bell during a row's Undo window: the old bell's DELETE must reach
 // the row the new bell drew.
-const unsubRowUi = new Map<string, { sent(): void; fail(msg: string): void }>();
+const unsubRowUi = new Map<
+	string,
+	{ isConnected(): boolean; sent(): void; fail(msg: string): void }
+>();
+const unsubbing = new Set<string>();
 
 const markHasFocus = (mark: HTMLElement): boolean => {
 	const active = (mark.getRootNode() as Document | ShadowRoot).activeElement;
@@ -473,6 +477,8 @@ const autoSize = (ta: HTMLTextAreaElement): void =>
 
 // The saver behind each draft textarea, so submit() can reach the top one.
 const draftOf = new WeakMap<HTMLTextAreaElement, DraftSaver>();
+const resetToWrite = new WeakMap<HTMLTextAreaElement, () => void>();
+const syncCount = new WeakMap<HTMLTextAreaElement, () => void>();
 
 const clearDraft = (key: string): void => {
 	try {
@@ -503,6 +509,7 @@ const attachDraft = (
 		// or already-typed value.
 		if (saved && !ta.value) {
 			ta.value = saved;
+			syncCount.get(ta)?.();
 			// Same shape as the edit prefill: content arrives before the form is in
 			// the DOM (buildForm builds, the caller mounts), and an unmounted
 			// textarea can't be measured. Defer to just after the mount — the same
@@ -815,6 +822,7 @@ const buildWritePreview = (
 		counter.classList.toggle("is-over", left < 0);
 	};
 	textarea.addEventListener("input", paintCount);
+	syncCount.set(textarea, paintCount);
 	paintCount();
 	hint.append(
 		el("span", undefined, s("w.md_hint")),
@@ -891,6 +899,7 @@ const buildWritePreview = (
 		writePanel.hidden = false;
 		pane.hidden = true;
 	};
+	resetToWrite.set(textarea, showWrite);
 
 	let previewSeq = 0;
 	const showPreview = async (): Promise<void> => {
@@ -964,6 +973,7 @@ const buildSkeleton = (): DocumentFragment => {
 	const frag = document.createDocumentFragment();
 	const root = el("div", "gr-root");
 	const list = el("div", "gr-list");
+	list.setAttribute("role", "status");
 	list.setAttribute("aria-busy", "true");
 	list.setAttribute("aria-label", s("w.loading_comments"));
 	for (let i = 0; i < 3; i++) {
@@ -1392,7 +1402,12 @@ const buildVotes = (n: TreeNode, ctx: WidgetCtx, status: ActionStatus): HTMLElem
 	// author still sees who's reacting to their comment, just without the
 	// affordance to game it.
 	if (ctx.me && ctx.me.id === n.author.id) {
-		wrap.appendChild(el("span", "gr-vote-score", String(score)));
+		const scoreEl = el("span", "gr-vote-score", String(score));
+		scoreEl.setAttribute(
+			"aria-label",
+			`${s("w.vote.up")}: ${n.score_up}, ${s("w.vote.down")}: ${n.score_down}`,
+		);
+		wrap.appendChild(scoreEl);
 		return wrap;
 	}
 
@@ -1587,19 +1602,16 @@ const buildPageEngagement = (ctx: WidgetCtx): HTMLElement => {
 			const btn = el("button", "gr-reaction gr-reaction-labelled");
 			btn.type = "button";
 			btn.dataset.kind = kind;
-			// Emoji and count on one line, label under it. Unlike the per-comment
-			// row there is space for the label here, and it is the only thing that
-			// says what the emoji is *for* before the reader commits to a click.
+			btn.setAttribute("aria-pressed", "false");
+			// DOM puts label before face so assistive tech hears label before count,
+			// while CSS `column-reverse` paints emoji+count visually above label.
 			const face = el("span", "gr-reaction-face");
-			// Same reason as the per-comment row: the glyph's own name reads as
-			// the wrong sentiment on a couple of them, and the visible label
-			// beside it already says what the button is for.
 			const emojiSpan = el("span", "gr-reaction-emoji", emoji);
 			emojiSpan.setAttribute("aria-hidden", "true");
 			face.appendChild(emojiSpan);
 			const count = el("span", "gr-reaction-count", "0");
 			face.appendChild(count);
-			btn.append(face, el("span", "gr-reaction-label", s(labelKey)));
+			btn.append(el("span", "gr-reaction-label", s(labelKey)), face);
 			reactCells.set(kind, { btn, count });
 			reactWrap.appendChild(btn);
 		}
@@ -1956,7 +1968,6 @@ const buildSubscribeBell = (
 	// that one refuses while its shared flag is set, which would silently drop a
 	// second row maturing during a slow DELETE. In flight is tracked per id, and
 	// the settle hooks are looked up by id so a rebuilt panel gets the result.
-	const unsubbing = new Set<string>();
 	const sendUnsubscribe = async (id: string): Promise<void> => {
 		if (unsubbing.has(id)) return;
 		unsubbing.add(id);
@@ -1977,6 +1988,7 @@ const buildSubscribeBell = (
 			unsubRowUi.get(id)?.fail(s(failure));
 			return;
 		}
+		unsubRowUi.delete(id);
 		// The bell tracks this thread; a row unsubscribed from the panel may be it.
 		if (subId === id) {
 			subId = null;
@@ -1989,6 +2001,9 @@ const buildSubscribeBell = (
 	};
 
 	const renderPanel = (rows: PanelRow[]): void => {
+		for (const [id, ui] of unsubRowUi) {
+			if (!ui.isConnected()) unsubRowUi.delete(id);
+		}
 		panel.textContent = "";
 		if (rows.length === 0) {
 			panel.appendChild(el("p", "gr-subscribe-empty", s("w.manage.empty")));
@@ -2001,14 +2016,18 @@ const buildSubscribeBell = (
 			// `title` is null until the host page has told the server one, so the
 			// slug is the honest fallback — a row with no label is a row the reader
 			// cannot tell apart from the next one.
-			li.appendChild(el("span", "gr-subscribe-title", row.title || row.post_slug));
+			const titleEl = el("span", "gr-subscribe-title", row.title || row.post_slug);
+			titleEl.id = nextId("gr-sub-title");
+			li.appendChild(titleEl);
 			const errs = lazyActionStatus(() => li);
 			const drop = el("button", "gr-subscribe-drop", s("w.unsubscribe.row"));
 			drop.type = "button";
+			drop.setAttribute("aria-describedby", titleEl.id);
 			let mark: HTMLElement | null = null;
 			const showUnsubscribed = (p: Pending | null): HTMLElement =>
 				(mark = undoMark(s("w.unsubscribed"), `gr-unsub-${row.id}`, drop, p));
 			unsubRowUi.set(row.id, {
+				isConnected: () => li.isConnected,
 				sent: () => {
 					if (mark?.isConnected) retireUndo(mark, s("w.unsubscribed"));
 				},
@@ -2097,7 +2116,6 @@ const buildSubscribeBell = (
 				return;
 			}
 			say(body?.message ?? s("w.subscribe.done"));
-			status.focus();
 			if (managed) {
 				// Re-read rather than assume. The POST deliberately returns no
 				// subscription id (it would tell a caller who may not own the address
@@ -2109,6 +2127,8 @@ const buildSubscribeBell = (
 			} else {
 				form.hidden = true;
 				btn.hidden = true;
+				// Toggle button disappeared on anonymous subscribe: move focus to status.
+				status.focus();
 			}
 		} catch {
 			say(s("w.subscribe.failed"));
@@ -2292,8 +2312,13 @@ const buildEditControl = (
 		const now = editWindowState(n.created_at, ctx.editWindowMs, Date.now());
 		if (now.phase === "expired") {
 			// Take the whole affordance away rather than leave a button that
-			// opens an editor the server will refuse to save.
+			// opens an editor the server will refuse to save; hand focus to an
+			// adjacent control first if focus is inside this wrapper.
+			const active = (wrap.getRootNode() as Document | ShadowRoot).activeElement;
+			const hadFocus = active != null && wrap.contains(active);
+			const rowEl = wrap.parentElement;
 			wrap.remove();
+			if (hadFocus) rowEl?.querySelector<HTMLElement>("button, a[href]")?.focus();
 			return false;
 		}
 		paint(now);
@@ -2411,9 +2436,9 @@ const buildActions = (
 							root_id?: string;
 							thread?: TreeNode | null;
 						};
-						const next = ctx.root.getElementById(
-							commentAnchorId(json.root_id ?? ""),
-						)?.nextElementSibling;
+						const threadEl = ctx.root.getElementById(commentAnchorId(json.root_id ?? ""));
+						const next = threadEl?.nextElementSibling;
+						const prev = threadEl?.previousElementSibling;
 						// Removing the page's only thread would leave a bare list with no
 						// "no comments yet": reload for that one.
 						// A later delete, post or edit meanwhile: this snapshot may predate it.
@@ -2428,12 +2453,27 @@ const buildActions = (
 							// Focus only, no announcement: landing on the tombstone (or
 							// what is left of the thread) is the confirmation for
 							// assistive tech. A thread that went away hands focus to the
-							// next thread's first control.
-							if (!focusPostedComment(ctx.root, n.id) && !focusPostedComment(ctx.root, json.root_id))
-								next?.querySelector<HTMLElement>("button, a[href]")?.focus();
+							// adjacent thread's control, or composer/toolbar if none remain.
+							if (!focusPostedComment(ctx.root, n.id) && !focusPostedComment(ctx.root, json.root_id)) {
+								const fallback =
+									(next ?? prev)?.querySelector<HTMLElement>("button, a[href]") ??
+									ctx.root.querySelector<HTMLElement>(
+										".gr-body-input, .gr-subscribe-btn, #gr-sort-select",
+									);
+								fallback?.focus();
+							}
 							return;
 						}
-						ctx.revealAfterReload(n.id);
+						if (!json.thread && ctx.root.querySelectorAll(".gr-list > .gr-thread").length <= 1) {
+							revealAfterReload(
+								ctx.root,
+								null,
+								undefined,
+								".gr-body-input, .gr-subscribe-btn, .gr-page-status",
+							);
+						} else {
+							ctx.revealAfterReload(n.id);
+						}
 						ctx.reload();
 						return;
 					}
@@ -2490,32 +2530,24 @@ const buildActions = (
 			const done0 = liveReported();
 			if (done0) retireUndo(done0, s("w.reported"));
 			let ok = false;
+			let failBody: { error?: string } | null = null;
+			let failErr: unknown = null;
 			try {
-				// The endpoint returns 200 for both new and duplicate reports and
-				// never discloses which (anti-enumeration), so a 2xx is the only
-				// success signal we get. fetch does NOT reject on a 4xx/5xx, so
-				// inspect res.ok explicitly.
 				const res = await apiFetch(ctx.apiBase, `/api/v1/comments/${encodeURIComponent(n.id)}/report`, {
 					method: "POST",
-					// No headers or body: that keeps this a CORS "simple request", so
-					// the pagehide flush needs no preflight. A missing body means
-					// reason=null server-side.
 					keepalive: true,
 				});
 				ok = res.ok;
-			} catch {
-				// Network failure: fall through to the retry path below.
+				if (!ok) failBody = await res.json().catch(() => null);
+			} catch (err) {
+				failErr = err;
 			}
-			// On success the non-interactive "Reported" span stays, so a reader
-			// can't report-bomb one comment from the UI. (Server-side dedup +
-			// rate-limit are the real guard; this is just UX.)
 			if (!ok) {
-				// A real refusal (429, 4xx/5xx, dropped network): don't claim
-				// success; restore the button so the reader can retry. If the row
-				// is gone (a re-render without it) the failure is lost silently;
-				// server dedup and rate-limit are the real guard.
 				const done = liveReported();
-				if (done) restoreFromMark(done, reportBtn);
+				if (done) {
+					if (!reportBtn.isConnected) restoreFromMark(done, reportBtn);
+					status.fail(failErr, failBody);
+				}
 			}
 		};
 		reportBtn.addEventListener("click", () => {
@@ -2663,6 +2695,7 @@ const openEditor = (n: TreeNode, ctx: WidgetCtx, main: HTMLElement): void => {
 			const saved = draftStorage().getItem(key);
 			if (saved && saved !== ta.value) ta.value = saved;
 			draft = attachDraft(ta, key, legacyDraftKey(ctx.slug, `edit:${n.id}`));
+			syncCount.get(ta)?.();
 			ta.disabled = false;
 			save.disabled = false;
 			ta.placeholder = s("w.edit_ph");
@@ -2956,6 +2989,7 @@ const buildReplyForm = (parent: TreeNode, ctx: WidgetCtx): HTMLElement => {
 	};
 
 	const post = async (handOff: (restore?: () => void) => void): Promise<void> => {
+		resetToWrite.get(ta)?.();
 		submit.disabled = true;
 		if (!tsGate?.failed) clearStatus(errBox);
 
@@ -3035,6 +3069,7 @@ const buildReplyForm = (parent: TreeNode, ctx: WidgetCtx): HTMLElement => {
 			// reload, and to the parent comment's id so focus still lands somewhere
 			// sensible on a response that omits the new comment's own.
 			handOff(() => {
+				resetToWrite.get(ta)?.();
 				ta.value = "";
 				ta.dispatchEvent(new Event("input"));
 				draft.dropIf("");
@@ -3350,11 +3385,15 @@ const renderReplyList = (
 			)) {
 				if (child.dataset.id) onScreen.add(child.dataset.id);
 			}
+			let firstNew: HTMLElement | null = null;
 			for (const r of hidden) {
 				if (onScreen.has(r.id)) continue;
-				container.insertBefore(buildThread(r, ctx), more);
+				const threadEl = buildThread(r, ctx);
+				if (!firstNew) firstNew = threadEl;
+				container.insertBefore(threadEl, more);
 			}
 			more.remove();
+			(firstNew ?? container).querySelector<HTMLElement>("button, a[href]")?.focus();
 		});
 		container.appendChild(more);
 	}
@@ -4846,58 +4885,6 @@ const loadOnce = async (
 	if (pageReactionsEnabled || pageVotesEnabled) {
 		wrap.appendChild(buildPageEngagement(ctx));
 	}
-	// The block is rebuilt by the reload, so land on its first control after.
-	const authReload = (): void => {
-		revealAfterReload(root, null, undefined, ".gr-signed button, .gr-signin button, .gr-body-input");
-		reload();
-	};
-	const authBlock = buildAuthBlock(me, apiBase, providers, authReload, authReload, (m) =>
-		writePageStatus(root, m),
-	);
-	// The composer is always built (its submit/Turnstile wiring lives further
-	// down) but only mounted when comments are enabled. When disabled, existing
-	// comments stay visible (read-only) and we show a "closed" notice instead.
-	const form = buildForm(
-		apiBase,
-		siteKey,
-		me != null,
-		subscriptionsEnabled,
-		me?.email ?? null,
-		turnstileAlways,
-		isStaff(me),
-	);
-	// Restore/persist the top-level composer draft (cleared on successful post
-	// in submit()). Reply-form drafts are wired separately in buildReplyForm.
-	const composer = form.querySelector(
-		".gr-body-input",
-	) as HTMLTextAreaElement | null;
-	if (composer)
-		attachDraft(composer, draftKey(apiOrigin, slug, null), legacyDraftKey(slug, null));
-	// Opted out: also drop what an earlier, opted-in deploy saved. clearDraft is
-	// a plain guarded removeItem, nothing draft-specific.
-	const akey = authorKey(apiOrigin);
-	if (host.dataset.remember === "off") clearDraft(akey);
-	const savedAuthor = readAuthor(authorStore(host), akey);
-	// Fields absent for a signed-in reader are null and skipped. The email lands
-	// in the still-hidden notify field: the box stays unticked, opt-in stays explicit.
-	const nameField = form.querySelector<HTMLInputElement>(".gr-name-input");
-	const emailField = form.querySelector<HTMLInputElement>(".gr-email-input");
-	prefill(nameField, savedAuthor.name);
-	prefill(emailField, savedAuthor.email);
-	// A shared computer shows the last commenter's name to the next reader, so
-	// offer the way out right where the name appears.
-	if (nameField && (savedAuthor.name || savedAuthor.email)) {
-		const forget = el("button", "gr-forget", s("w.forget_me"));
-		forget.type = "button";
-		forget.addEventListener("click", () => {
-			clearDraft(akey);
-			nameField.value = "";
-			if (emailField) emailField.value = "";
-			nameField.focus();
-			forget.remove();
-		});
-		nameField.after(forget);
-	}
 	const list = el("div", "gr-list");
 	if (data.threads.length === 0) {
 		// Don't invite a comment the reader can't leave: when comments are
@@ -4912,14 +4899,52 @@ const loadOnce = async (
 	} else {
 		appendThreads(list, data.threads, ctx);
 	}
+	let form: HTMLFormElement | null = null;
+	let composer: HTMLTextAreaElement | null = null;
 	if (acceptingComments) {
+		const authReload = (): void => {
+			revealAfterReload(root, null, undefined, ".gr-signed button, .gr-signin button, .gr-body-input");
+			reload();
+		};
+		const authBlock = buildAuthBlock(me, apiBase, providers, authReload, authReload, (m) =>
+			writePageStatus(root, m),
+		);
+		form = buildForm(
+			apiBase,
+			siteKey,
+			me != null,
+			subscriptionsEnabled,
+			me?.email ?? null,
+			turnstileAlways,
+			isStaff(me),
+		);
+		composer = form.querySelector(".gr-body-input") as HTMLTextAreaElement | null;
+		if (composer)
+			attachDraft(composer, draftKey(apiOrigin, slug, null), legacyDraftKey(slug, null));
+		const akey = authorKey(apiOrigin);
+		if (host.dataset.remember === "off") clearDraft(akey);
+		const savedAuthor = readAuthor(authorStore(host), akey);
+		const nameField = form.querySelector<HTMLInputElement>(".gr-name-input");
+		const emailField = form.querySelector<HTMLInputElement>(".gr-email-input");
+		prefill(nameField, savedAuthor.name);
+		prefill(emailField, savedAuthor.email);
+		if (nameField && (savedAuthor.name || savedAuthor.email)) {
+			const forget = el("button", "gr-forget", s("w.forget_me"));
+			forget.type = "button";
+			forget.addEventListener("click", () => {
+				clearDraft(akey);
+				nameField.value = "";
+				if (emailField) emailField.value = "";
+				nameField.focus();
+				forget.remove();
+			});
+			nameField.after(forget);
+		}
 		if (authBlock) wrap.appendChild(authBlock);
-		// The form-timing token is minted on first composer focus (see the
-		// focusin listener below), not here: almost nobody who loads a page
-		// comments, and the request was the second of a two-request mount.
 		wrap.append(form);
 	} else {
 		wrap.appendChild(el("p", "gr-empty", closedNotice(closedReason)));
+		wrap.appendChild(statusBox("gr-error is-inline gr-page-status"));
 	}
 
 	// Thread toolbar: sort on the left, subscribe bell on the right. This row
@@ -5144,7 +5169,7 @@ const loadOnce = async (
 	// start time (CLAUDE.md: never fold form-token into bootstrap). A draft
 	// restored by attachDraft fires no focusin and the submit button is excluded,
 	// so a pre-filled composer mints now instead of waiting for a focus.
-	if (acceptingComments) {
+	if (form) {
 		if (composer?.value) prefetchFormToken(apiBase);
 		const tokenSubmit = form.querySelector("button[type=submit]");
 		// Every focus calls ensure(), which is a no-op while a token is cached:
@@ -5156,103 +5181,76 @@ const loadOnce = async (
 			if (e.target === tokenSubmit) return;
 			prefetchFormToken(apiBase);
 		});
-	}
-	// Turnstile mounts on the visitor's first composer focus, not here. api.js
-	// plus the challenge platform it pulls in is larger than this entire widget,
-	// and almost nobody who loads a page comments — so a reader who never
-	// touches the composer never pays for it (#49). The cost is that a submit
-	// can now outrun the token; `submit()` waits for one.
-	const tsBox = form.querySelector(".gr-turnstile") as HTMLElement | null;
-	// Slot presence already encodes `siteKey && (!signedIn || turnstileAlways)`
-	// (see buildForm), so only the accepting-comments condition is left here.
-	if (tsBox && acceptingComments) {
-		const submitBtn = form.querySelector(
-			"button[type=submit]",
-		) as HTMLButtonElement | null;
-		let handle: TurnstileFrameHandle | null = null;
+		const topForm = form;
+		const tsBox = topForm.querySelector(".gr-turnstile") as HTMLElement | null;
+		if (tsBox) {
+			const submitBtn = topForm.querySelector(
+				"button[type=submit]",
+			) as HTMLButtonElement | null;
+			let handle: TurnstileFrameHandle | null = null;
 
-		const gate = createTurnstileGate({
-			mount: () => {
-				handle = mountTurnstileFrame(tsBox, apiBase, {
-					onToken: (token) => gate.token(token),
-					onExpired: () => gate.signal("expired"),
-					onError: (code) => gate.signal("error", code),
-					onReady: () => gate.signal("ready"),
-					onInteractive: () => gate.signal("interactive"),
-					onOnline: () => {
-						// A permanent failure is a config verdict: no reload, no UI change.
-						if (gate.failed && !gate.recover()) return false;
-						gate.clear();
-						tsBox.hidden = false;
-						if (submitBtn && !busyKeys.has(draftKey(apiOrigin, slug, null)))
-							submitBtn.disabled = false;
-						const errEl = form.querySelector(".gr-error") as HTMLElement | null;
-						// Only the failure text this gate wrote, not an unrelated message.
-						if (errEl?.textContent === s("w.ts.failed")) clearStatus(errEl);
-						return true;
-					},
-				});
-			},
-			// Turnstile said to retry, and the gate has budget for it. Re-arm the
-			// challenge and touch nothing else: the composer stays usable, and a
-			// blip that nobody was waiting on heals with the visitor none the
-			// wiser. A submit that *was* waiting gets the `retrying` verdict.
-			onRetry: () => handle?.reset(),
-			// Turnstile's own verdict on something a retry can't fix, and the only
-			// thing that disables the composer for good. The cap expiring in the
-			// gate is a guess and deliberately does not come through here.
-			onFailed: () => {
-				tsBox.hidden = true;
-				if (submitBtn) submitBtn.disabled = true;
-				const errEl = form.querySelector(".gr-error") as HTMLElement | null;
-				if (errEl) {
-					showStatus(
-						errEl,
-						s("w.ts.failed"),
-					);
-				}
-			},
+			const gate = createTurnstileGate({
+				mount: () => {
+					handle = mountTurnstileFrame(tsBox, apiBase, {
+						onToken: (token) => gate.token(token),
+						onExpired: () => gate.signal("expired"),
+						onError: (code) => gate.signal("error", code),
+						onReady: () => gate.signal("ready"),
+						onInteractive: () => gate.signal("interactive"),
+						onOnline: () => {
+							// A permanent failure is a config verdict: no reload, no UI change.
+							if (gate.failed && !gate.recover()) return false;
+							gate.clear();
+							tsBox.hidden = false;
+							if (submitBtn && !busyKeys.has(draftKey(apiOrigin, slug, null)))
+								submitBtn.disabled = false;
+							const errEl = topForm.querySelector(".gr-error") as HTMLElement | null;
+							// Only the failure text this gate wrote, not an unrelated message.
+							if (errEl?.textContent === s("w.ts.failed")) clearStatus(errEl);
+							return true;
+						},
+					});
+				},
+				onRetry: () => handle?.reset(),
+				onFailed: () => {
+					tsBox.hidden = true;
+					if (submitBtn) submitBtn.disabled = true;
+					const errEl = topForm.querySelector(".gr-error") as HTMLElement | null;
+					if (errEl) {
+						showStatus(errEl, s("w.ts.failed"));
+					}
+				},
+			});
+
+			const onFocusIn = (e: Event): void => {
+				if (e.target === submitBtn) return;
+				gate.arm();
+			};
+			topForm.addEventListener("focusin", onFocusIn);
+
+			topComposerTurnstile = {
+				form: topForm,
+				gate,
+				reset: (force) => handle?.reset(force),
+				destroy: () => {
+					topForm.removeEventListener("focusin", onFocusIn);
+					gate.dispose();
+					handle?.destroy();
+				},
+			};
+		}
+
+		const key = draftKey(apiOrigin, slug, null);
+		topForm.addEventListener("submit", (e) => {
+			e.preventDefault();
+			postOnce(topForm, key, (handOff) =>
+				submit(topForm, root, slug, apiBase, apiOrigin, host, handOff),
+			);
 		});
-
-		// Listen on the form, not the textarea: the textarea is a grandchild
-		// (buildWritePreview wraps it in div.gr-compose), and focusin covers the
-		// name field, email field, notify checkbox and toolbar too.
-		const onFocusIn = (e: Event): void => {
-			// Never mount from the submit button. It sits directly below the
-			// slot, so growing the slot on mousedown-focus would slide the button
-			// out from under the cursor and swallow the click — the visitor sees
-			// a captcha appear and nothing happen. submit() arms the gate itself
-			// on that path. A plain listener rather than `{ once: true }`,
-			// because an ignored button focus would otherwise consume it; arm()
-			// is idempotent.
-			if (e.target === submitBtn) return;
-			gate.arm();
-		};
-		form.addEventListener("focusin", onFocusIn);
-
-		topComposerTurnstile = {
-			form,
-			gate,
-			reset: (force) => handle?.reset(force),
-			destroy: () => {
-				form.removeEventListener("focusin", onFocusIn);
-				gate.dispose();
-				handle?.destroy();
-			},
-		};
+		// No cancel handler: the top-level composer is the page's resting state, so
+		// Escape has nothing to back out to. Cmd/Ctrl+Enter still posts.
+		bindComposerKeys(topForm, key);
 	}
-
-	const key = draftKey(apiOrigin, slug, null);
-	form.addEventListener("submit", (e) => {
-		e.preventDefault();
-		postOnce(form, key, (handOff) =>
-			submit(form, root, slug, apiBase, apiOrigin, host, handOff),
-		);
-	});
-
-	// No cancel handler: the top-level composer is the page's resting state, so
-	// Escape has nothing to back out to. Cmd/Ctrl+Enter still posts.
-	bindComposerKeys(form, key);
 };
 
 const submit = async (
@@ -5271,6 +5269,8 @@ const submit = async (
 	// to retry something guaranteed to fail. Every write below is therefore
 	// gated on the failure not having happened.
 	const errEl = form.querySelector(".gr-error") as HTMLElement | null;
+	const topBodyEl = form.querySelector(".gr-body-input") as HTMLTextAreaElement | null;
+	if (topBodyEl) resetToWrite.get(topBodyEl)?.();
 	const ts = turnstileFor(form);
 	if (errEl && !ts?.gate.failed) clearStatus(errEl);
 	const submitBtn = form.querySelector("button[type=submit]") as HTMLButtonElement | null;
@@ -5422,6 +5422,7 @@ const submit = async (
 		const consumed = (): void => {
 			const bodyInput = form.querySelector(".gr-body-input") as HTMLTextAreaElement | null;
 			if (bodyInput) {
+				resetToWrite.get(bodyInput)?.();
 				bodyInput.value = "";
 				// Re-fires what buildWritePreview listens for: shrinks the box back
 				// to its resting height and clears the character counter.
