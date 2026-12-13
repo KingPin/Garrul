@@ -9,10 +9,7 @@ import type {
 import { identiconSvg } from "../../lib/identicon";
 import { sanitizeForEmail as resanitizeBodyHtml } from "../../lib/markdown";
 import { moderatorNotes } from "../components/moderator-notes";
-import { escapeHtml, jsLiteral } from "../escape";
-
-const formatTs = (ts: number): string =>
-	new Date(ts).toISOString().slice(0, 16).replace("T", " ");
+import { escapeHtml, formatTs, jsLiteral } from "../escape";
 
 const rolePill = (role: UserRole): string => {
 	if (role === "admin") return '<span class="pill admin">admin</span>';

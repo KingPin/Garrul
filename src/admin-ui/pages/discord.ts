@@ -1,4 +1,4 @@
-import { escapeHtml } from "../escape";
+import { escapeHtml, formatTs } from "../escape";
 
 export type DiscordPageData = {
 	/** DISCORD_BOT_TOKEN and DISCORD_PUBLIC_KEY are both set. */
@@ -12,9 +12,6 @@ export type DiscordPageData = {
 	/** The viewing admin's existing link, if any. */
 	link: { linked_at: number } | null;
 };
-
-const formatTs = (ts: number): string =>
-	new Date(ts).toISOString().slice(0, 16).replace("T", " ");
 
 const pill = (set: boolean, missing = "spam"): string =>
 	set ? '<span class="pill approved">set</span>' : `<span class="pill ${missing}">missing</span>`;

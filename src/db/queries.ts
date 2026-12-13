@@ -2927,25 +2927,6 @@ export const getSubscriptionForEmailAndSlug = async (
 		.first<Subscription>();
 };
 
-export const listActiveSubscriptionsForPost = async (
-	db: D1Database,
-	post_slug: string,
-): Promise<Subscription[]> => {
-	const result = await db
-		.prepare(
-			`SELECT id, post_slug, email, token, created_at,
-			        unsubscribed_at, last_notified_at,
-			        confirm_token, confirmed_at, locale
-			   FROM subscriptions
-			  WHERE post_slug = ?
-			    AND unsubscribed_at IS NULL
-			    AND confirmed_at IS NOT NULL`,
-		)
-		.bind(post_slug)
-		.all<Subscription>();
-	return result.results ?? [];
-};
-
 /**
  * Enqueue one notification per eligible subscriber of a post, in one
  * statement. Replaces the read-then-insert-per-row loop, which spent one D1
@@ -3307,45 +3288,6 @@ export const markModeratorNotificationsSent = async (
 		.run();
 };
 
-/**
- * Page through comments whose renderer_version is below `target`. Used by
- * scripts/rerender.ts. Returns (id, body_md) only; the script re-renders and
- * calls updateCommentBody.
- */
-export const listStaleRendererComments = async (
-	db: D1Database,
-	target: number,
-	limit: number,
-	cursorCreatedAt: number | null,
-	cursorId: string | null,
-): Promise<{ id: string; body_md: string; created_at: number }[]> => {
-	const stmt =
-		cursorCreatedAt != null && cursorId != null
-			? db
-					.prepare(
-						`SELECT id, body_md, created_at FROM comments
-						 WHERE renderer_version < ?
-						   AND (created_at, id) > (?, ?)
-						 ORDER BY created_at ASC, id ASC
-						 LIMIT ?`,
-					)
-					.bind(target, cursorCreatedAt, cursorId, limit)
-			: db
-					.prepare(
-						`SELECT id, body_md, created_at FROM comments
-						 WHERE renderer_version < ?
-						 ORDER BY created_at ASC, id ASC
-						 LIMIT ?`,
-					)
-					.bind(target, limit);
-	const result = await stmt.all<{
-		id: string;
-		body_md: string;
-		created_at: number;
-	}>();
-	return result.results ?? [];
-};
-
 // ---------------------------------------------------------------------------
 // Admin observability — audit log, spam verdicts, dashboard aggregates,
 // detail-page rollups, subscriptions admin. Backed by migration 0004.
@@ -3701,41 +3643,6 @@ export const adminListSpamVerdicts = async (
 		.bind(comment_id)
 		.all<SpamVerdictRow>();
 	return result.results ?? [];
-};
-
-// Latest verdict per source for a batch of comment IDs. Used to render
-// verdict pills on queue rows in one extra query.
-export const adminLatestVerdictsByComment = async (
-	db: D1Database,
-	comment_ids: string[],
-): Promise<Map<string, SpamVerdictRow[]>> => {
-	if (comment_ids.length === 0) return new Map();
-	const placeholders = comment_ids.map(() => "?").join(",");
-	const result = await db
-		.prepare(
-			`SELECT id, comment_id, source, verdict, score, raw, created_at
-			   FROM spam_verdicts
-			  WHERE comment_id IN (${placeholders})
-			  ORDER BY created_at DESC, id DESC`,
-		)
-		.bind(...comment_ids)
-		.all<SpamVerdictRow>();
-	const out = new Map<string, SpamVerdictRow[]>();
-	const seenSources = new Map<string, Set<string>>();
-	for (const row of result.results ?? []) {
-		const key = row.comment_id;
-		let sources = seenSources.get(key);
-		if (!sources) {
-			sources = new Set();
-			seenSources.set(key, sources);
-		}
-		if (sources.has(row.source)) continue; // keep only latest per source
-		sources.add(row.source);
-		const list = out.get(key) ?? [];
-		list.push(row);
-		out.set(key, list);
-	}
-	return out;
 };
 
 // ---------------------------------------------------------------------------

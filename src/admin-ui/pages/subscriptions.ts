@@ -1,6 +1,6 @@
 import type { Subscription } from "../../db/queries";
 import { renderHostFilter } from "../components/host-filter";
-import { escapeHtml } from "../escape";
+import { escapeHtml, formatTs, jsLiteral } from "../escape";
 
 export type SubscriptionsFilters = {
 	q: string;
@@ -21,11 +21,6 @@ const queryString = (f: SubscriptionsFilters): string => {
 	return s ? `?${s}` : "";
 };
 
-const formatTs = (ts: number | null): string => {
-	if (ts == null) return "—";
-	return new Date(ts).toISOString().slice(0, 16).replace("T", " ");
-};
-
 const statusPill = (sub: Subscription): string => {
 	if (sub.unsubscribed_at != null)
 		return '<span class="pill banned">unsubscribed</span>';
@@ -33,11 +28,6 @@ const statusPill = (sub: Subscription): string => {
 		return '<span class="pill approved">confirmed</span>';
 	return '<span class="pill pending">pending</span>';
 };
-
-// JSON-stringify + HTML-escape so the value is a well-formed JS string
-// literal inside the Alpine expression regardless of the id's content.
-// ULIDs are safe today but the typing is just `string`.
-const jsLiteral = (s: string): string => escapeHtml(JSON.stringify(s));
 
 const actionButtons = (sub: Subscription): string => {
 	const parts: string[] = [];

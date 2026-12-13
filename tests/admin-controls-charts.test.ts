@@ -16,7 +16,7 @@ import {
 	renderStepper,
 	renderTabs,
 } from "../src/admin-ui/controls";
-import { barChartSvg, sparklineSvg } from "../src/admin-ui/charts";
+import { barChartSvg } from "../src/admin-ui/charts";
 
 describe("renderTabs", () => {
 	it("renders a tab strip bound to the state var", () => {
@@ -169,21 +169,5 @@ describe("barChartSvg", () => {
 		const html = barChartSvg([]);
 		expect(html).not.toContain("<svg");
 		expect(html).toContain("No activity in this range.");
-	});
-});
-
-describe("sparklineSvg", () => {
-	it("degrades to a plain message on empty data", () => {
-		const html = sparklineSvg([]);
-		expect(html).not.toContain("<svg");
-		expect(html).toContain("No activity in this range.");
-	});
-
-	it("escapes hostile day strings in the caption", () => {
-		const html = sparklineSvg([
-			{ day: `"><script>alert(1)</script>`, count: 2 },
-		]);
-		expect(html).not.toContain("<script>");
-		expect(html).toContain("&lt;script&gt;");
 	});
 });

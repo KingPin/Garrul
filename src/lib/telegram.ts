@@ -15,6 +15,7 @@
  * stored in D1 and never logged. Every call composes the API URL from the
  * token at call time.
  */
+import { constantTimeEqual } from "./hmac";
 import { log } from "./log";
 import { buttonsFor, type OpButton } from "./opbot/cards";
 import {
@@ -82,21 +83,7 @@ export const verifyTelegramSecret = (
 ): boolean => {
 	if (!expected) return false; // feature off / misconfigured → reject
 	if (typeof headerValue !== "string") return false;
-	return timingSafeEqual(headerValue, expected);
-};
-
-// Constant-time string compare. Lengths leak (unavoidable without hashing),
-// but the per-byte loop runs over the longer of the two so content does not.
-const timingSafeEqual = (a: string, b: string): boolean => {
-	const enc = new TextEncoder();
-	const ab = enc.encode(a);
-	const bb = enc.encode(b);
-	const len = Math.max(ab.length, bb.length);
-	let diff = ab.length ^ bb.length;
-	for (let i = 0; i < len; i++) {
-		diff |= (ab[i] ?? 0) ^ (bb[i] ?? 0);
-	}
-	return diff === 0;
+	return constantTimeEqual(headerValue, expected);
 };
 
 // --------------------------- callback_data codec --------------------------
