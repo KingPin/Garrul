@@ -1982,37 +1982,57 @@ export const updateCommentStatus = async (
 		.run();
 };
 
+export type AdminUsersFilter = {
+	q?: string;
+	role?: UserRole;
+	banned?: boolean;
+	provider?: string;
+};
+
 /**
- * Admin: page through users, newest first. `search` matches on name OR
- * email (case-insensitive prefix). Pass null to list everyone.
+ * Admin: page through users, newest first. Accepts either a plain search string
+ * (matches name or email prefix) or structured filters.
  */
 export const adminListUsers = async (
 	db: D1Database,
-	search: string | null,
+	searchOrFilter: string | AdminUsersFilter | null,
 	limit: number,
 	cursorCreatedAt: number | null,
 	cursorId: string | null,
 ): Promise<User[]> => {
-	const pattern = search ? `${escapeLike(search.toLowerCase())}%` : null;
-	const filter = pattern
-		? "AND (LOWER(name) LIKE ? ESCAPE '\\' OR LOWER(email) LIKE ? ESCAPE '\\')"
-		: "";
-	const sql = cursorCreatedAt != null && cursorId != null
-		? `SELECT ${USER_COLS}
-		     FROM users
-		    WHERE (created_at, id) < (?, ?) ${filter}
-		    ORDER BY created_at DESC, id DESC
-		    LIMIT ?`
-		: `SELECT ${USER_COLS}
-		     FROM users
-		    WHERE 1=1 ${filter}
-		    ORDER BY created_at DESC, id DESC
-		    LIMIT ?`;
+	const f: AdminUsersFilter =
+		typeof searchOrFilter === "string"
+			? { q: searchOrFilter }
+			: searchOrFilter ?? {};
+	const pattern = f.q ? `${escapeLike(f.q.toLowerCase())}%` : null;
+	const clauses: string[] = [];
 	const binds: (string | number)[] = [];
 	if (cursorCreatedAt != null && cursorId != null) {
+		clauses.push("(created_at, id) < (?, ?)");
 		binds.push(cursorCreatedAt, cursorId);
 	}
-	if (pattern) binds.push(pattern, pattern);
+	if (pattern) {
+		clauses.push("(LOWER(name) LIKE ? ESCAPE '\\' OR LOWER(email) LIKE ? ESCAPE '\\')");
+		binds.push(pattern, pattern);
+	}
+	if (f.role) {
+		clauses.push("role = ?");
+		binds.push(f.role);
+	}
+	if (f.banned !== undefined) {
+		clauses.push("is_banned = ?");
+		binds.push(f.banned ? 1 : 0);
+	}
+	if (f.provider) {
+		clauses.push("provider = ?");
+		binds.push(f.provider);
+	}
+	const where = clauses.length ? `WHERE ${clauses.join(" AND ")}` : "";
+	const sql = `SELECT ${USER_COLS}
+	     FROM users
+	    ${where}
+	    ORDER BY created_at DESC, id DESC
+	    LIMIT ?`;
 	binds.push(limit);
 	const result = await db
 		.prepare(sql)

@@ -181,7 +181,10 @@ export const renderUsageDashboard = (
 	const ai = snapshot.ai ? aiPanel(snapshot.ai) : "";
 	return `
 <div class="card">
-  <h2 style="margin-top:0">Cloudflare usage</h2>
+  <div class="card-head">
+    <h2 style="margin-top:0">Cloudflare usage</h2>
+    <a href="/admin/usage?refresh=1" class="btn">Refresh</a>
+  </div>
   <p class="muted">
     Live counters from Cloudflare's GraphQL Analytics API.
     Cached for 5 minutes (snapshot: <code>${escapeHtml(asOf)} UTC</code>).

@@ -86,6 +86,7 @@ import {
 	updateWebhookEndpoint,
 	upsertPost,
 	type AdminAction,
+	type AdminUsersFilter,
 	type AuditTargetKind,
 	type CommentStatus,
 	type ModeratorNoteTarget,
@@ -136,7 +137,7 @@ import {
 	renderSavedReplyForm,
 } from "../admin-ui/pages/saved-replies";
 import { renderUserDetail } from "../admin-ui/pages/user-detail";
-import { renderUsers } from "../admin-ui/pages/users";
+import { renderUsers, type UsersFilters } from "../admin-ui/pages/users";
 import { renderOperator } from "../admin-ui/pages/operator";
 import { SNOWFLAKE_RE, discordApi, discordEnabled, validateDiscordChannel } from "../lib/discord";
 import { renderTelegram } from "../admin-ui/pages/telegram";
@@ -175,6 +176,7 @@ import {
 import {
 	fetchUsageSnapshot,
 	isUsageConfigured,
+	peekUsageSnapshot,
 	verifyToken,
 } from "../lib/cf-usage";
 import {
@@ -572,10 +574,17 @@ admin.get("/comments/:id", async (c) => {
 	);
 });
 
+const USER_PROVIDERS = new Set(["github", "google", "facebook", "x", "discord", "anon"]);
+
 admin.get("/users", async (c) => {
 	const user = await requireAdmin(c);
 	if (user instanceof Response) return user;
 	const q = (c.req.query("q") ?? "").trim();
+	const roleRaw = (c.req.query("role") ?? "").trim();
+	const role: UsersFilters["role"] = isUserRole(roleRaw) ? roleRaw : "";
+	const banned = parseTriState(c.req.query("banned"));
+	const providerRaw = (c.req.query("provider") ?? "").trim();
+	const provider = USER_PROVIDERS.has(providerRaw) ? providerRaw : "";
 	const before = c.req.query("before");
 	let cursorTs: number | null = null;
 	let cursorId: string | null = null;
@@ -591,14 +600,27 @@ admin.get("/users", async (c) => {
 			}
 		}
 	}
-	const rows = await adminListUsers(c.env.DB, q || null, 51, cursorTs, cursorId);
+	const dbFilter: AdminUsersFilter = {};
+	if (q) dbFilter.q = q;
+	if (role) dbFilter.role = role;
+	if (banned === "yes") dbFilter.banned = true;
+	else if (banned === "no") dbFilter.banned = false;
+	if (provider) dbFilter.provider = provider;
+	const rows = await adminListUsers(c.env.DB, dbFilter, 51, cursorTs, cursorId);
 	const trimmed = rows.slice(0, 50);
 	const last = trimmed[trimmed.length - 1];
 	const nextCursor =
 		rows.length > 50 && last ? `${last.created_at}|${last.id}` : null;
 	const updateInfo = await peekCachedLatestVersion(c.env);
+	const filters: UsersFilters = { q, role, banned, provider };
 	return c.html(
-		renderPage(c, "Users", renderUsers(trimmed, q, nextCursor, user.id), user, updateInfo),
+		renderPage(
+			c,
+			"Users",
+			renderUsers(trimmed, filters, nextCursor, user.id, cursorTs != null && cursorId != null),
+			user,
+			updateInfo,
+		),
 	);
 });
 
@@ -641,7 +663,13 @@ admin.get("/users/:id", async (c) => {
 		renderPage(
 			c,
 			detail.user.name,
-			renderUserDetail(detail, user, notes, imageOriginFor(c.env)),
+			renderUserDetail(
+				detail,
+				user,
+				notes,
+				imageOriginFor(c.env),
+				cursorTs != null && cursorId != null,
+			),
 			user,
 			updateInfo,
 		),
@@ -722,7 +750,14 @@ admin.get("/audit", async (c) => {
 	return c.html(
 		renderPage(c,
 			"Audit",
-			renderAudit(trimmed, filters, nextCursor, ADMIN_ACTIONS, hosts),
+			renderAudit(
+				trimmed,
+				filters,
+				nextCursor,
+				ADMIN_ACTIONS,
+				hosts,
+				cursorTs != null && cursorId != null,
+			),
 			user,
 			updateInfo,
 		),
@@ -791,7 +826,13 @@ admin.get("/subscriptions", async (c) => {
 	return c.html(
 		renderPage(c,
 			"Subscriptions",
-			renderSubscriptions(rows, filters, nextCursor, hosts),
+			renderSubscriptions(
+				rows,
+				filters,
+				nextCursor,
+				hosts,
+				cursorCreatedAt != null && cursorId != null,
+			),
 			user,
 			updateInfo,
 		),
@@ -1556,20 +1597,29 @@ admin.get("/usage", async (c) => {
 			renderPage(c, "Usage", renderUsageSetup(byHost), user, updateInfo),
 		);
 	}
-	// Verify the token before hitting GraphQL — surfaces revoked / wrong-
-	// scope tokens with a clear error instead of cryptic GraphQL failures.
-	const tokenOk = await verifyToken(
-		c.env.CF_API_TOKEN as string,
-		c.env.CF_ACCOUNT_ID as string,
-	);
-	if (!tokenOk.ok || tokenOk.status !== "active") {
-		const errMsg = tokenOk.ok ? `status:${tokenOk.status}` : tokenOk.error;
-		return c.html(
-			renderPage(c, "Usage", renderUsageTokenError(errMsg, byHost), user, updateInfo),
-		);
-	}
+	const skipCache = c.req.query("refresh") === "1";
 	try {
-		const snapshot = await fetchUsageSnapshot(c.env);
+		if (!skipCache) {
+			const cached = await peekUsageSnapshot(c.env);
+			if (cached) {
+				return c.html(
+					renderPage(c, "Usage", renderUsageDashboard(cached, byHost), user, updateInfo),
+				);
+			}
+		}
+		// Cache miss or explicit Refresh: verify the token before hitting GraphQL
+		// — surfaces revoked / wrong-scope tokens instead of cryptic GraphQL failures.
+		const tokenOk = await verifyToken(
+			c.env.CF_API_TOKEN as string,
+			c.env.CF_ACCOUNT_ID as string,
+		);
+		if (!tokenOk.ok || tokenOk.status !== "active") {
+			const errMsg = tokenOk.ok ? `status:${tokenOk.status}` : tokenOk.error;
+			return c.html(
+				renderPage(c, "Usage", renderUsageTokenError(errMsg, byHost), user, updateInfo),
+			);
+		}
+		const snapshot = await fetchUsageSnapshot(c.env, { skipCache: true });
 		return c.html(
 			renderPage(c, "Usage", renderUsageDashboard(snapshot, byHost), user, updateInfo),
 		);
@@ -2751,6 +2801,19 @@ admin.post("/api/ops/audit-retention", async (c) => {
 // Worker; larger imports should go through the CLI
 // (`npm run import-disqus`).
 
+const bustImportCaches = async (
+	env: Bindings,
+	reqUrl: string,
+	slugs: string[],
+): Promise<void> => {
+	if (slugs.length === 0) return;
+	const numbers = await loadNumbers(env).catch(() => undefined);
+	for (const slug of slugs) {
+		await bustTreeCache(env, reqUrl, slug, numbers, { siteFeeds: false });
+	}
+	await bustSiteFeeds(env, reqUrl);
+};
+
 admin.post("/api/ops/import-disqus", async (c) => {
 	const user = await requireAdmin(c);
 	if (user instanceof Response) return user;
@@ -2798,11 +2861,18 @@ admin.post("/api/ops/import-disqus", async (c) => {
 	if (!secret) return c.json({ error: "ip_hash_secret_missing" }, 500);
 
 	try {
+		let touchedSlugs: string[] = [];
 		const plan = await runDisqusImport(c.env.DB, xml, secret, {
 			dry_run: dryRun,
 			include_deleted: includeDeleted,
 			include_spam: includeSpam,
+			onTouchedSlugs: (slugs) => {
+				touchedSlugs = slugs;
+			},
 		});
+		if (!dryRun && touchedSlugs.length > 0) {
+			await bustImportCaches(c.env, c.req.url, touchedSlugs);
+		}
 		await adminInsertAudit(c.env.DB, {
 			admin_id: user.id,
 			action: "import.disqus",
@@ -2875,11 +2945,18 @@ admin.post("/api/ops/import-remark42", async (c) => {
 	if (!secret) return c.json({ error: "ip_hash_secret_missing" }, 500);
 
 	try {
+		let touchedSlugs: string[] = [];
 		const plan = await runRemark42Import(c.env.DB, jsonl, secret, {
 			dry_run: dryRun,
 			include_deleted: includeDeleted,
 			include_spam: includeSpam,
+			onTouchedSlugs: (slugs) => {
+				touchedSlugs = slugs;
+			},
 		});
+		if (!dryRun && touchedSlugs.length > 0) {
+			await bustImportCaches(c.env, c.req.url, touchedSlugs);
+		}
 		await adminInsertAudit(c.env.DB, {
 			admin_id: user.id,
 			action: "import.remark42",
@@ -2961,12 +3038,19 @@ admin.post("/api/ops/import-comentario", async (c) => {
 	if (!secret) return c.json({ error: "ip_hash_secret_missing" }, 500);
 
 	try {
+		let touchedSlugs: string[] = [];
 		const plan = await runComentarioImport(c.env.DB, doc, secret, {
 			dry_run: dryRun,
 			include_deleted: includeDeleted,
 			include_spam: includeSpam,
 			domain,
+			onTouchedSlugs: (slugs) => {
+				touchedSlugs = slugs;
+			},
 		});
+		if (!dryRun && touchedSlugs.length > 0) {
+			await bustImportCaches(c.env, c.req.url, touchedSlugs);
+		}
 		await adminInsertAudit(c.env.DB, {
 			admin_id: user.id,
 			action: "import.comentario",
@@ -3047,12 +3131,19 @@ admin.post("/api/ops/import-isso", async (c) => {
 	if (!secret) return c.json({ error: "ip_hash_secret_missing" }, 500);
 
 	try {
+		let touchedSlugs: string[] = [];
 		const plan = await runIssoImport(c.env.DB, doc, secret, {
 			dry_run: dryRun,
 			include_deleted: includeDeleted,
 			include_spam: includeSpam,
 			site,
+			onTouchedSlugs: (slugs) => {
+				touchedSlugs = slugs;
+			},
 		});
+		if (!dryRun && touchedSlugs.length > 0) {
+			await bustImportCaches(c.env, c.req.url, touchedSlugs);
+		}
 		await adminInsertAudit(c.env.DB, {
 			admin_id: user.id,
 			action: "import.isso",
@@ -3127,13 +3218,20 @@ admin.post("/api/ops/import-cusdis", async (c) => {
 	if (!secret) return c.json({ error: "ip_hash_secret_missing" }, 500);
 
 	try {
+		let touchedSlugs: string[] = [];
 		const plan = await runCusdisImport(c.env.DB, doc, secret, {
 			dry_run: dryRun,
 			include_deleted: includeDeleted,
 			include_spam: includeSpam,
 			project,
 			site,
+			onTouchedSlugs: (slugs) => {
+				touchedSlugs = slugs;
+			},
 		});
+		if (!dryRun && touchedSlugs.length > 0) {
+			await bustImportCaches(c.env, c.req.url, touchedSlugs);
+		}
 		await adminInsertAudit(c.env.DB, {
 			admin_id: user.id,
 			action: "import.cusdis",

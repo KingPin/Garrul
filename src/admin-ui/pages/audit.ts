@@ -43,6 +43,7 @@ export const renderAudit = (
 	nextCursor: string | null,
 	actions: ReadonlyArray<AdminAction>,
 	hosts: string[] = [],
+	hasCursor = false,
 ): string => {
 	const actionOptions = ["", ...actions]
 		.map(
@@ -78,12 +79,13 @@ export const renderAudit = (
 		: `<tr><td colspan="7" class="muted">No audit rows.</td></tr>`;
 
 	const qs = queryString(filters);
+	const firstLink = hasCursor ? `<a href="/admin/audit${qs}">← First</a> ` : "";
 	const nextHref = nextCursor
 		? `/admin/audit${qs}${qs ? "&" : "?"}before=${encodeURIComponent(nextCursor)}`
 		: null;
 	const next = nextHref
-		? `<a href="${nextHref}">Next →</a>`
-		: '<span class="muted">end</span>';
+		? `${firstLink}<a href="${nextHref}">Next →</a>`
+		: `${firstLink}<span class="muted">end</span>`;
 
 	const hostHelper = filters.host
 		? `<span class="muted" style="font-size:0.85em">narrows to comment actions on this domain</span>`

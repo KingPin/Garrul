@@ -197,17 +197,21 @@ export const renderUserDetail = (
 	notes: ModeratorNoteWithAuthor[] = [],
 	/** imageOriginFor(env): bucket images in bodies stay visible. */
 	imageOrigin?: string,
+	hasCursor = false,
 ): string => {
 	const u = d.user;
 	const commentsHtml = d.comments.length
 		? d.comments.map((c) => commentRow(c, imageOrigin)).join("")
 		: `<tr><td colspan="5" class="muted">No comments yet.</td></tr>`;
+	const firstLink = hasCursor
+		? `<a href="/admin/users/${escapeHtml(u.id)}">← First</a> `
+		: "";
 	const nextHref = d.next_cursor
 		? `/admin/users/${escapeHtml(u.id)}?before=${encodeURIComponent(d.next_cursor)}`
 		: null;
 	const next = nextHref
-		? `<a href="${nextHref}">Next →</a>`
-		: '<span class="muted">end</span>';
+		? `${firstLink}<a href="${nextHref}">Next →</a>`
+		: `${firstLink}<span class="muted">end</span>`;
 	return `
 <a href="/admin/users" class="muted">← back to users</a>
 <div class="card" x-data="{

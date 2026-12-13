@@ -59,6 +59,7 @@ export const renderSubscriptions = (
 	filters: SubscriptionsFilters,
 	nextCursor: string | null,
 	hosts: string[] = [],
+	hasCursor = false,
 ): string => {
 	const selOpts = (
 		name: "confirmed" | "unsubscribed",
@@ -94,12 +95,13 @@ export const renderSubscriptions = (
 		: `<tr><td colspan="6" class="muted">No subscriptions match.</td></tr>`;
 
 	const qs = queryString(filters);
+	const firstLink = hasCursor ? `<a href="/admin/subscriptions${qs}">← First</a> ` : "";
 	const nextHref = nextCursor
 		? `/admin/subscriptions${qs}${qs ? "&" : "?"}before=${encodeURIComponent(nextCursor)}`
 		: null;
 	const next = nextHref
-		? `<a href="${nextHref}">Next →</a>`
-		: '<span class="muted">end</span>';
+		? `${firstLink}<a href="${nextHref}">Next →</a>`
+		: `${firstLink}<span class="muted">end</span>`;
 
 	return `
 <form class="filter-bar queue-filter" method="get" action="/admin/subscriptions">
