@@ -28,11 +28,13 @@ import {
 	verifyState,
 } from "../lib/oauth";
 import { getUser, upsertOauthUser, type User } from "../db/queries";
+import { requireActiveUser } from "../lib/active-user";
 import {
 	buildShortCookie,
 	clearShortCookie,
 	destroySession,
 	issueSession,
+	isUserSessionRevoked,
 	parseCookie,
 	readSession,
 	revokeSession,
@@ -393,16 +395,20 @@ auth.get("/:provider/callback", async (c) => {
 		return c.html(finishHtml(payload.return_origin, false, "banned"));
 	}
 
+	// Capture one authorization timestamp for both the popup session and the
+	// cross-site handoff so a revocation landing before /session/exchange runs
+	// invalidates the exchanged session too.
+	const authAt = Date.now();
 	// Revoke any session the browser already holds before minting a new one,
 	// so re-login (a common "I might be compromised" remediation) doesn't leave
 	// the previous sid live and replayable in KV for its full TTL.
 	await revokeSession(c);
-	await issueSession(c, user.id);
+	await issueSession(c, user.id, authAt);
 	// Same user_id is also reachable via the handoff token below. The popup
 	// Set-Cookie above is what works on same-eTLD+1 embeds; the handoff is
 	// what works for cross-site embeds whose CHIPS partition the popup can't
 	// reach.
-	const handoff = await issueHandoff(c.env.OAUTH_STATE, user.id);
+	const handoff = await issueHandoff(c.env.OAUTH_STATE, user.id, authAt);
 	writeEvent(c.env.ANALYTICS, "oauth.complete", { provider });
 
 	c.header("content-type", "text/html; charset=utf-8");
@@ -436,14 +442,19 @@ auth.post("/session/exchange", async (c) => {
 	if (typeof token !== "string" || !token) {
 		return c.json({ error: "err.token.bad" }, 400);
 	}
-	const userId = await consumeHandoff(c.env.OAUTH_STATE, token);
-	if (!userId) return c.json({ error: "err.token.invalid" }, 400);
+	const handoff = await consumeHandoff(c.env.OAUTH_STATE, token);
+	if (!handoff) return c.json({ error: "err.token.invalid" }, 400);
+	const active = await requireActiveUser(c.env.DB, handoff.user_id);
+	if (!active) return c.json({ error: "err.banned" }, 403);
+	if (await isUserSessionRevoked(c.env, handoff.user_id, handoff.created_at)) {
+		return c.json({ error: "err.token.invalid" }, 403);
+	}
 	// Same reason /callback does it two functions up: without this, the sid this
 	// browser already holds stays live and replayable in KV for its full 30 days,
 	// so "sign out everywhere by signing in again" silently failed for every
 	// widget user — which is the only path that reaches this route.
 	await revokeSession(c);
-	await issueSession(c, userId);
+	await issueSession(c, handoff.user_id, handoff.created_at);
 	return c.json({ ok: true });
 });
 

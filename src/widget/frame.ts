@@ -34,7 +34,7 @@ if (!cfg) {
 	document.body.append(host);
 
 	const script = document.createElement("script");
-	script.src = `${cfg.apiBase}/embed.js`;
+	script.src = `${location.origin}/embed.js`;
 	document.body.append(script);
 
 	const parentOrigin = cfg.parentOrigin;

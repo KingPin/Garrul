@@ -16,6 +16,7 @@ import { Hono } from "hono";
 import type { TestApp, } from "./helpers/app";
 import { pageEngagement } from "../src/routes/api.page-engagement";
 import { bustSettingsCache } from "../src/lib/settings";
+import { hashIp } from "../src/lib/ip-hash";
 import type { Bindings } from "../src/index";
 import { installMockCaches, uninstallMockCaches } from "./helpers/mock-caches";
 import { makeD1 } from "./helpers/admin-sqlite";
@@ -32,10 +33,14 @@ const makeDb = () => {
 	for (const f of readdirSync(MIGRATIONS_DIR).filter((f) => f.endsWith(".sql")).sort()) {
 		sqlite.exec(readFileSync(join(MIGRATIONS_DIR, f), "utf8"));
 	}
-	return { db: makeD1(sqlite) };
+	return { db: makeD1(sqlite), sqlite };
 };
 
-const kvNull = {
+const kvNull: {
+	get: (k: string) => Promise<string | null>;
+	put: () => Promise<void>;
+	delete: () => Promise<void>;
+} = {
 	get: async () => null,
 	put: async () => {},
 	delete: async () => {},
@@ -44,7 +49,7 @@ const kvNull = {
 const mkApp = (flags: Record<string, boolean>, texts: Record<string, string> = {}) => {
 	const app = new Hono<{ Bindings: Record<string, unknown> }>();
 	app.route("/", pageEngagement);
-	const { db } = makeDb();
+	const { db, sqlite } = makeDb();
 	// Settings come from `settings` rows served by the D1 stub, which is where
 	// the loader reads them. Defaults are applied by the loader.
 	// `texts` is read at query time so a test can edit it, then bust the memo.
@@ -67,7 +72,7 @@ const mkApp = (flags: Record<string, boolean>, texts: Record<string, string> = {
 		IP_HASH_SECRET: "x".repeat(32),
 		ANALYTICS: { writeDataPoint: () => {} },
 	};
-	return { app, env };
+	return { app, env, sqlite };
 };
 
 const post = (
@@ -276,5 +281,76 @@ describe("page reactions — only the operator's enabled kinds", () => {
 		const { app, env } = mkApp({ page_reactions_enabled: true }, { comment_reaction_kinds: "rocket" });
 		const res = await post(app, env, "/reactions", { slug: "p", kind: "rocket" }, "10.0.4.3");
 		expect(res.status).toBe(400);
+	});
+});
+
+describe("page engagement — actor gate runs before upsertPost (#19)", () => {
+	it("403s barred anonymous IPs and banned sessions on POST /reactions and POST /votes without creating posts or extra users", async () => {
+		const { app, env, sqlite } = mkApp({
+			page_reactions_enabled: true,
+			page_votes_enabled: true,
+		});
+		const bannedIp = "10.9.9.9";
+		const ipHash = await hashIp(bannedIp, "x".repeat(32));
+		const insUser = sqlite.prepare(
+			`INSERT INTO users (id, provider, provider_id, name, is_admin, is_banned, role, created_at)
+			 VALUES (?, ?, ?, ?, 0, 1, 'user', ?)`,
+		);
+		// Seed one barred per-name anon ghost and one banned OAuth user.
+		insUser.run("01HBARREDGHOST0000000000000", "anon", `${ipHash}:troll`, "Troll", 1_700_000_000_000);
+		insUser.run("01HBANNEDUSER00000000000000", "github", "999", "Banned", 1_700_000_000_000);
+
+		const sid = "b".repeat(64);
+		env.SESSIONS = {
+			get: async (k: string) =>
+				k === `sess:${sid}`
+					? JSON.stringify({
+							user_id: "01HBANNEDUSER00000000000000",
+							issued_at: 1,
+							expires_at: 4_102_444_800_000,
+						})
+					: null,
+			put: async () => {},
+			delete: async () => {},
+		};
+
+		const postCount = () =>
+			(sqlite.prepare("SELECT COUNT(*) AS n FROM posts").get() as { n: number }).n;
+		const userCount = () =>
+			(sqlite.prepare("SELECT COUNT(*) AS n FROM users").get() as { n: number }).n;
+
+		// Barred anonymous IP on both routes: 403, zero posts, no bare anon ghost minted.
+		for (const [path, body] of [
+			["/reactions", { slug: "ghost-slug-1", kind: "fire" }],
+			["/votes", { slug: "ghost-slug-2", value: 1 }],
+		] as const) {
+			const res = await post(app, env, path, body, bannedIp);
+			expect(res.status).toBe(403);
+			expect(postCount()).toBe(0);
+			expect(userCount()).toBe(2);
+		}
+
+		// Banned session user on both routes: 403, zero posts, no user minted.
+		for (const [path, body] of [
+			["/reactions", { slug: "sess-slug-1", kind: "fire" }],
+			["/votes", { slug: "sess-slug-2", value: 1 }],
+		] as const) {
+			const res = await app.request(
+				path,
+				{
+					method: "POST",
+					headers: {
+						"content-type": "application/json",
+						"cf-connecting-ip": "10.8.8.8",
+						cookie: `__Host-garrul_sess=${sid}`,
+					},
+					body: JSON.stringify(body),
+				},
+				env,
+			);
+			expect(res.status).toBe(403);
+			expect(postCount()).toBe(0);
+			expect(userCount()).toBe(2);
+		}
 	});
 });

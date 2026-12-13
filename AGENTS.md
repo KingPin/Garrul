@@ -1274,7 +1274,8 @@ The frame has no `data-*` attributes of its own, so post metadata
 travels as query parameters: `?title=`, `?url=` and `?published=` land
 on `data-title`, `data-url` and `data-published` inside the frame.
 `?published=` is optional and is left off the frame entirely when empty,
-so the widget sees "absent" rather than an empty string. Build the `src`
+so the widget sees "absent" rather than an empty string. (`?api=` is
+ignored; the iframe always binds to its own origin.) Build the `src`
 with `URLSearchParams` (as above) so the values are encoded.
 
 `?lang=` is the iframe's equivalent of `data-lang` — it lands on both

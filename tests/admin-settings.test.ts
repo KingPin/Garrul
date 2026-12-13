@@ -60,6 +60,7 @@ const makeDb = (settingsRows: { key: string; value: string }[] = []) => {
 					avatar_url: null,
 					is_admin: 1,
 					is_banned: 0,
+					erased_at: null,
 					role: "admin",
 					created_at: 1_700_000_000_000,
 				};

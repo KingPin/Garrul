@@ -20,7 +20,7 @@
 import { Hono } from "hono";
 import type { Bindings } from "../index";
 import { castVote, getComment, isGhostOfIpHash, type VoteValue } from "../db/queries";
-import { resolveActor } from "../lib/active-user";
+import { checkActorEligible, materializeActor } from "../lib/active-user";
 import { requireIpHash } from "../lib/ip-hash";
 import { checkRateLimit } from "../lib/ratelimit";
 import { writeEvent } from "../lib/analytics";
@@ -71,6 +71,23 @@ votes.post("/", async (c) => {
 		return c.json({ error: "downvotes_disabled" }, 403);
 	}
 
+	const ipHash = await requireIpHash(c);
+	if (ipHash instanceof Response) return ipHash;
+	const rl = await checkRateLimit(c.req.url, ipHash, {
+		scope: "vote",
+		env: c.env,
+	});
+	if (!rl.ok) {
+		writeEvent(c.env.ANALYTICS, "ratelimit.hit", {
+			outcome: rl.reason ?? null,
+			post_slug: null,
+		});
+		return c.json({ error: t("err.ratelimit") }, 429);
+	}
+
+	const eligible = await checkActorEligible(c, ipHash);
+	if (!eligible.ok) return c.json({ error: t("err.banned") }, 403);
+
 	const comment = await getComment(c.env.DB, comment_id);
 	if (!comment) return c.json({ error: t("err.not_found") }, 404);
 	// Only an approved comment is votable, and every other state answers 404
@@ -83,21 +100,7 @@ votes.post("/", async (c) => {
 		return c.json({ error: t("err.not_found") }, 404);
 	}
 
-	const ipHash = await requireIpHash(c);
-	if (ipHash instanceof Response) return ipHash;
-	const rl = await checkRateLimit(c.req.url, ipHash, {
-		scope: "vote",
-		env: c.env,
-	});
-	if (!rl.ok) {
-		writeEvent(c.env.ANALYTICS, "ratelimit.hit", {
-			outcome: rl.reason ?? null,
-			post_slug: comment.post_slug,
-		});
-		return c.json({ error: t("err.ratelimit") }, 429);
-	}
-
-	const actor = await resolveActor(c, ipHash);
+	const actor = await materializeActor(c.env.DB, ipHash, eligible);
 	if (!actor.ok) return c.json({ error: t("err.banned") }, 403);
 	const userId = actor.userId;
 

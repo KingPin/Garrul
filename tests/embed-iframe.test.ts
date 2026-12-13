@@ -160,23 +160,27 @@ describe("GET /embed/:slug", () => {
 	});
 
 	describe("frame-src", () => {
-		it("names the api origin, which is what hosts the Turnstile gate", async () => {
-			// Regression guard. The widget frames `${apiBase}/embed/turnstile-frame`,
+		it("names 'self', which is what hosts the Turnstile gate", async () => {
+			// Regression guard. The widget frames `/embed/turnstile-frame`,
 			// not challenges.cloudflare.com directly, so a frame-src naming only
 			// Turnstile blocks the gate here — and an anonymous post needs a token
 			// whether or not the operator configured Turnstile, so the whole
 			// anonymous path on this route 400s with nothing explaining why.
 			const res = await fetchPage("/embed/hello");
 			const fs = directive(res, "frame-src") ?? "";
-			expect(fs).toContain(SELF);
+			expect(fs).toContain("'self'");
 			expect(fs).toContain("https://challenges.cloudflare.com");
 		});
 
-		it("does not name an unlisted ?api= override", async () => {
-			const res = await fetchPage("/embed/hello?api=https%3A%2F%2Fevil.example");
-			const fs = directive(res, "frame-src") ?? "";
-			expect(fs).not.toContain("evil.example");
-			expect(fs).toContain(SELF);
+		it("ignores an unlisted or allowlisted ?api= override in CSP", async () => {
+			for (const origin of ["https://evil.example", "https://blog.example.com"]) {
+				const res = await fetchPage(`/embed/hello?api=${encodeURIComponent(origin)}`);
+				for (const name of ["script-src", "connect-src", "frame-src"]) {
+					const d = directive(res, name) ?? "";
+					expect(d).not.toContain(origin);
+					expect(d).toContain("'self'");
+				}
+			}
 		});
 	});
 
@@ -302,14 +306,22 @@ describe("GET /embed/:slug", () => {
 		});
 	});
 
-	it("keeps the ?api= override gated on the allowlist", async () => {
-		// Regression guard on the pattern parent_origin was modelled after: an
-		// unlisted override would load attacker-controlled JS into the frame,
-		// which the CSP built from the same value would then permit.
-		const res = await fetchPage("/embed/hello?api=https%3A%2F%2Fevil.example");
-		const body = await res.text();
-		expect(body).not.toContain("evil.example");
-		expect(body).toContain(`data-api="${SELF}"`);
+	it("ignores ?api= overrides (even allowlisted ones) while preserving parent_origin height messages", async () => {
+		for (const path of [
+			"/embed/hello?api=https%3A%2F%2Fevil.example",
+			"/embed/hello?api=https%3A%2F%2Fblog.example.com&parent_origin=https%3A%2F%2Fblog.example.com",
+			"/embed/?slug=hello&api=https%3A%2F%2Fblog.example.com&parent_origin=https%3A%2F%2Fblog.example.com",
+		]) {
+			const res = await fetchPage(path);
+			const body = await res.text();
+			expect(body).not.toContain("evil.example");
+			expect(body).toContain(`data-api="${SELF}"`);
+			expect(body).toContain(`<script src="${SELF}/embed.js"></script>`);
+			if (path.includes("parent_origin=")) {
+				expect(body).toContain('var parentOrigin = "https://blog.example.com";');
+				expect(body).toContain("garrul:height");
+			}
+		}
 	});
 });
 

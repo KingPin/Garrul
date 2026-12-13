@@ -25,7 +25,7 @@ import {
 	upsertPost,
 	type VoteValue,
 } from "../db/queries";
-import { resolveActor } from "../lib/active-user";
+import { checkActorEligible, materializeActor } from "../lib/active-user";
 import { requireIpHash } from "../lib/ip-hash";
 import { checkRateLimit } from "../lib/ratelimit";
 import { readSession } from "../lib/session";
@@ -136,11 +136,14 @@ pageEngagement.post("/reactions", async (c) => {
 		return c.json({ error: t("err.ratelimit") }, 429);
 	}
 
+	const eligible = await checkActorEligible(c, ipHash);
+	if (!eligible.ok) return c.json({ error: t("err.banned") }, 403);
+	const actor = await materializeActor(c.env.DB, ipHash, eligible);
+	if (!actor.ok) return c.json({ error: t("err.banned") }, 403);
+
 	// The post row must exist (FK). Create it lazily — a reader may react
 	// before anyone has commented.
 	await upsertPost(c.env.DB, slug, null, null);
-	const actor = await resolveActor(c, ipHash);
-	if (!actor.ok) return c.json({ error: t("err.banned") }, 403);
 	const result = await togglePageReaction(c.env.DB, slug, actor.userId, kind);
 	const totals = reactionTotals(await listPageReactions(c.env.DB, slug));
 
@@ -195,9 +198,12 @@ pageEngagement.post("/votes", async (c) => {
 		return c.json({ error: t("err.ratelimit") }, 429);
 	}
 
-	await upsertPost(c.env.DB, slug, null, null);
-	const actor = await resolveActor(c, ipHash);
+	const eligible = await checkActorEligible(c, ipHash);
+	if (!eligible.ok) return c.json({ error: t("err.banned") }, 403);
+	const actor = await materializeActor(c.env.DB, ipHash, eligible);
 	if (!actor.ok) return c.json({ error: t("err.banned") }, 403);
+
+	await upsertPost(c.env.DB, slug, null, null);
 	const result = await castPageVote(c.env.DB, slug, actor.userId, value);
 
 	writeEvent(c.env.ANALYTICS, "page_vote.cast", {

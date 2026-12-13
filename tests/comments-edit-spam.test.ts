@@ -314,3 +314,102 @@ describe("PATCH /comments/:id — refusals before the spam pass", () => {
 		expect(verdictsFor(id)).toEqual([]);
 	});
 });
+
+describe("PATCH /comments/:id — concurrent status race (#3)", () => {
+	const runRace = async (
+		concurrentStatus: "deleted" | "spam",
+		newBody: string,
+	) => {
+		const id = seed({ id: `01HC000000000000_${concurrentStatus}` });
+		const analyticsSpy = vi.fn();
+		const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+		const baseDb = makeD1(sqlite);
+		let raced = false;
+		const racingDb = {
+			prepare(sql: string) {
+				const inner = baseDb.prepare(sql);
+				return {
+					bind(...args: unknown[]) {
+						inner.bind(...args);
+						return this;
+					},
+					async run() {
+						if (!raced && sql.includes("UPDATE comments")) {
+							raced = true;
+							sqlite
+								.prepare("UPDATE comments SET status = ? WHERE id = ?")
+								.run(concurrentStatus, id);
+						}
+						return inner.run();
+					},
+					first: () => inner.first(),
+					all: () => inner.all(),
+				};
+			},
+		};
+		env = {
+			...baseEnv(),
+			DB: racingDb,
+			ANALYTICS: { writeDataPoint: analyticsSpy },
+		} as unknown as Bindings;
+		try {
+			const res = await patch(id, newBody);
+			const row = sqlite
+				.prepare("SELECT body_md, body_html, status FROM comments WHERE id = ?")
+				.get(id) as { body_md: string; body_html: string; status: string };
+			const modNotifs = (
+				sqlite
+					.prepare("SELECT COUNT(*) AS n FROM moderator_notifications WHERE comment_id = ?")
+					.get(id) as { n: number }
+			).n;
+			const editedEvents = analyticsSpy.mock.calls.filter(
+				(c) => (c[0] as { blobs?: string[] })?.blobs?.[0] === "comment.edited",
+			);
+			const requarantinedLogs = logSpy.mock.calls.filter((c) => {
+				try {
+					return (JSON.parse(String(c[0])) as { msg?: string }).msg === "comment.requarantined";
+				} catch {
+					return false;
+				}
+			});
+			return { res, row, modNotifs, editedEvents, requarantinedLogs };
+		} finally {
+			logSpy.mockRestore();
+		}
+	};
+
+	it("404s a plain edit when deleted or spammed mid-request without overwriting body/status", async () => {
+		for (const concurrentStatus of ["deleted", "spam"] as const) {
+			const { res, row, modNotifs, editedEvents } = await runRace(
+				concurrentStatus,
+				"still harmless, edited",
+			);
+			expect(res.status).toBe(404);
+			expect(row).toEqual({
+				body_md: "harmless",
+				body_html: "<p>harmless</p>",
+				status: concurrentStatus,
+			});
+			expect(modNotifs).toBe(0);
+			expect(editedEvents).toEqual([]);
+		}
+	});
+
+	it("404s a held (pending-transition) edit when deleted or spammed mid-request without resurrecting to pending", async () => {
+		for (const concurrentStatus of ["deleted", "spam"] as const) {
+			const { res, row, modNotifs, editedEvents, requarantinedLogs } = await runRace(
+				concurrentStatus,
+				"now with https://spam.example/buy",
+			);
+			expect(res.status).toBe(404);
+			expect(row).toEqual({
+				body_md: "harmless",
+				body_html: "<p>harmless</p>",
+				status: concurrentStatus,
+			});
+			expect(modNotifs).toBe(0);
+			expect(editedEvents).toEqual([]);
+			expect(requarantinedLogs).toEqual([]);
+		}
+	});
+});

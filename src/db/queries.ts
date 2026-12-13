@@ -1413,7 +1413,7 @@ export const updateCommentBodyStmt = (
 					`UPDATE comments
 					    SET body_md = ?, body_html = ?, renderer_version = ?,
 					        edited_at = ?
-					  WHERE id = ?`,
+					  WHERE id = ? AND status IN ('approved', 'pending')`,
 				)
 				.bind(body_md, body_html, renderer_version, now, id)
 		: db
@@ -1421,7 +1421,7 @@ export const updateCommentBodyStmt = (
 					`UPDATE comments
 					    SET body_md = ?, body_html = ?, renderer_version = ?,
 					        edited_at = ?, status = ?
-					  WHERE id = ?`,
+					  WHERE id = ? AND status IN ('approved', 'pending')`,
 				)
 				.bind(body_md, body_html, renderer_version, now, status, id);
 };
@@ -2137,7 +2137,8 @@ export const eraseUserData = async (
 			.prepare(
 				`UPDATE users
 				    SET name = ?, email = NULL, avatar_url = NULL,
-				        provider_id = NULL, name_key = NULL, erased_at = ?
+				        provider_id = NULL, name_key = NULL, erased_at = ?,
+				        role = 'user', is_admin = 0
 				  WHERE id = ?`,
 			)
 			.bind(placeholderName, now, id),
