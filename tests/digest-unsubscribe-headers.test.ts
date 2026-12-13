@@ -39,6 +39,18 @@ const makeD1 = (db: DatabaseSync): any => ({
 			},
 		};
 	},
+	async batch(stmts: Array<{ run(): Promise<unknown> }>) {
+		db.exec("BEGIN");
+		try {
+			const out = [];
+			for (const s of stmts) out.push(await s.run());
+			db.exec("COMMIT");
+			return out;
+		} catch (err) {
+			db.exec("ROLLBACK");
+			throw err;
+		}
+	},
 });
 
 const SLUG = "notify-me";

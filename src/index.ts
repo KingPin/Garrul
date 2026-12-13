@@ -21,6 +21,8 @@ import { feed } from "./routes/feed";
 import { counts } from "./routes/api.counts";
 import { permalink } from "./routes/permalink";
 import { subscriptions } from "./routes/api.subscriptions";
+import { CronBudget } from "./lib/cron-budget";
+import { runCronPruning } from "./lib/cron-pruning";
 import { runDigest } from "./lib/digest";
 import { runModeratorDigest } from "./lib/moderator-digest";
 import { runDiscordDigest } from "./lib/discord-digest";
@@ -420,13 +422,15 @@ export default {
 		env: Bindings,
 		ctx: ExecutionContext,
 	): Promise<void> => {
-		// Independent passes per cron tick. Each gets its OWN waitUntil so a
-		// slow pass can't starve the others, and its OWN catch so a throw in
-		// one never skips the rest or surfaces as an unhandled rejection
-		// (issue #16). The Telegram digest self-gates to once/day internally;
-		// running it every tick just lets it decide when it's due.
+		// Independent passes per cron tick sharing one CronBudget (tracking
+		// outbound fetches and D1 queries separately). Each gets its OWN
+		// waitUntil so a slow pass can't starve the others, and its OWN catch
+		// so a throw in one never skips the rest or surfaces as an unhandled
+		// rejection (issue #16).
+		const now = Date.now();
+		const budget = new CronBudget();
 		ctx.waitUntil(
-			runDigest(env).catch((err) => {
+			runDigest(env, now, budget).catch((err) => {
 				log.error("scheduled.digest", { error: String(err) });
 			}),
 		);
@@ -434,22 +438,22 @@ export default {
 		// email being configured at all, so on most instances this is one cached
 		// settings read per tick and nothing else.
 		ctx.waitUntil(
-			runModeratorDigest(env).catch((err) => {
+			runModeratorDigest(env, now, budget).catch((err) => {
 				log.error("scheduled.moderator_digest", { error: String(err) });
 			}),
 		);
 		ctx.waitUntil(
-			runWebhookRetries(env).catch((err) => {
+			runWebhookRetries(env, budget).catch((err) => {
 				log.error("scheduled.webhook_retries", { error: String(err) });
 			}),
 		);
 		ctx.waitUntil(
-			runTelegramDigest(env).catch((err) => {
+			runTelegramDigest(env, now, budget).catch((err) => {
 				log.error("scheduled.telegram_digest", { error: String(err) });
 			}),
 		);
 		ctx.waitUntil(
-			runDiscordDigest(env).catch((err) => {
+			runDiscordDigest(env, now, budget).catch((err) => {
 				log.error("scheduled.discord_digest", { error: String(err) });
 			}),
 		);
@@ -473,6 +477,13 @@ export default {
 		ctx.waitUntil(
 			runAuditRetention(env).catch((err) => {
 				log.error("scheduled.audit_retention", { error: String(err) });
+			}),
+		);
+		// Bounded pruning for old delivered notifications, moderator alerts,
+		// and expired owner login tokens.
+		ctx.waitUntil(
+			runCronPruning(env, now, budget).catch((err) => {
+				log.error("scheduled.cron_pruning", { error: String(err) });
 			}),
 		);
 	},
