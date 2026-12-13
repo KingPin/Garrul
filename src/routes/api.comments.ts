@@ -1578,7 +1578,10 @@ comments.patch("/:id", async (c) => {
 		// text-only edit takes the batch, because `current` may be stale: a
 		// concurrent edit can attach a key after the read, and only detachStmt
 		// in the same transaction releases it.
-		await update.run();
+		const res = await update.run();
+		if (!res.meta?.changes) {
+			return c.json({ error: t("err.not_found") }, 404);
+		}
 	} else {
 		// One transaction. The status guard rolls the edit back if a moderator
 		// deleted or spammed the comment since the read above; the attach guard

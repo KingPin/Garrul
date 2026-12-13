@@ -79,7 +79,8 @@ itself.
 The iframe has no `data-*` attributes of its own, so the post metadata
 travels as query parameters instead: `?title=`, `?url=` and
 `?published=` land on `data-title`, `data-url` and `data-published`
-inside the frame (`?published=` is omitted from the frame when empty).
+inside the frame (`?published=` is omitted from the frame when empty, and
+`?api=` is ignored — the frame always uses its own origin).
 `?theme=`, `?preset=` and `?lang=` cover the presentation side. Build
 the `src` with `URLSearchParams` so the values are encoded.
 

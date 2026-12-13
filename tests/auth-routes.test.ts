@@ -37,15 +37,41 @@ const makeKv = () => {
 
 const USER = "01HXXXXXXXXXXXXXXXXXXXXXXX";
 
+let userState: { is_banned: number; erased_at: number | null };
+const makeDb = () => ({
+	prepare: () => ({
+		bind() {
+			return this;
+		},
+		async first() {
+			return {
+				id: USER,
+				provider: "github",
+				provider_id: "1",
+				name: "Tester",
+				email: null,
+				avatar_url: null,
+				is_admin: 0,
+				role: "user",
+				is_banned: userState.is_banned,
+				erased_at: userState.erased_at,
+				created_at: 1_700_000_000_000,
+			};
+		},
+	}),
+});
+
 let sessions: ReturnType<typeof makeKv>;
 let oauthState: ReturnType<typeof makeKv>;
 let env: Bindings;
 
 beforeEach(() => {
 	installMockCaches();
+	userState = { is_banned: 0, erased_at: null };
 	sessions = makeKv();
 	oauthState = makeKv();
 	env = {
+		DB: makeDb(),
 		SESSIONS: sessions,
 		OAUTH_STATE: oauthState,
 		JWT_SECRET: "test-jwt-secret",
@@ -155,6 +181,98 @@ describe("POST /session/exchange", () => {
 			);
 		expect((await call()).status).toBe(200);
 		expect((await call()).status).toBe(400);
+	});
+
+	it("rejects handoff for a banned or erased user without minting a session", async () => {
+		for (const state of [
+			{ is_banned: 1, erased_at: null },
+			{ is_banned: 0, erased_at: 1_700_000_000_000 },
+		]) {
+			userState = state;
+			const token = await issueHandoff(
+				oauthState as unknown as KVNamespace,
+				USER,
+				1_700_000_000_000,
+			);
+			const res = await app().request(
+				"/session/exchange",
+				{
+					method: "POST",
+					headers: { ...IP, "content-type": "application/json" },
+					body: JSON.stringify({ token }),
+				},
+				env as unknown as Record<string, unknown>,
+			);
+			expect(res.status).toBe(403);
+			expect([...sessions.store.keys()].filter((k) => k.startsWith("sess:"))).toEqual([]);
+		}
+	});
+
+	it("rejects handoff predating or matching sessrev and unparseable stamps", async () => {
+		for (const stamp of ["1700000000000", "1700000005000", "not-a-number"]) {
+			await sessions.put(`sessrev:${USER}`, stamp);
+			const token = await issueHandoff(
+				oauthState as unknown as KVNamespace,
+				USER,
+				1_700_000_000_000,
+			);
+			const res = await app().request(
+				"/session/exchange",
+				{
+					method: "POST",
+					headers: { ...IP, "content-type": "application/json" },
+					body: JSON.stringify({ token }),
+				},
+				env as unknown as Record<string, unknown>,
+			);
+			expect(res.status).toBe(403);
+			expect([...sessions.store.keys()].filter((k) => k.startsWith("sess:"))).toEqual([]);
+		}
+	});
+
+	it("stamps exchanged session with handoff created_at so a mid-exchange revocation kills it", async () => {
+		const authAt = 1_700_000_000_000;
+		const oldSid = await seedSession();
+		const token = await issueHandoff(
+			oauthState as unknown as KVNamespace,
+			USER,
+			authAt,
+		);
+		const origDelete = sessions.delete.bind(sessions);
+		sessions.delete = async (key: string) => {
+			await origDelete(key);
+			// Simulate a ban/revocation landing right after isUserSessionRevoked
+			// passed and before issueSession mints the replacement session.
+			await sessions.put(`sessrev:${USER}`, String(authAt + 10));
+		};
+		const res = await app().request(
+			"/session/exchange",
+			{
+				method: "POST",
+				headers: {
+					...IP,
+					"content-type": "application/json",
+					cookie: `__Host-garrul_sess=${oldSid}`,
+				},
+				body: JSON.stringify({ token }),
+			},
+			env as unknown as Record<string, unknown>,
+		);
+		expect(res.status).toBe(200);
+		const cookie = res.headers
+			.getSetCookie()
+			.find((c) => c.startsWith("__Host-garrul_sess="));
+		const newSid = cookie!.split(";", 1)[0]!.split("=")[1]!;
+		const stored = JSON.parse(sessions.store.get(`sess:${newSid}`)!) as {
+			issued_at: number;
+		};
+		expect(stored.issued_at).toBe(authAt);
+		// Once the sessrev stamp is visible, readSession rejects the exchanged sid.
+		const session = await readSession({
+			env: env as never,
+			req: { header: () => `__Host-garrul_sess=${newSid}` },
+		} as never);
+		expect(session).toBeNull();
 	});
 });
 

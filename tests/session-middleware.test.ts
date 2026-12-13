@@ -5,7 +5,7 @@
  * The stub-context tests in session.test.ts cannot see that.
  */
 import { Hono } from "hono";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { requestLogger } from "../src/lib/log";
 import { issueSession, sessionMiddleware } from "../src/lib/session";
 
@@ -79,5 +79,22 @@ describe("sessionMiddleware slide cookie", () => {
 		const res = await h.app.request("/api/raw", { headers: { cookie } }, h.env);
 		expect(res.headers.getSetCookie()).toHaveLength(0);
 		expect(res.headers.get("cache-control")).toBe("public, max-age=60");
+	});
+
+	it("serves the request without a renewal cookie when sliding SESSIONS.put throws", async () => {
+		const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+		try {
+			const h = makeApp();
+			const cookie = await login(h);
+			h.age(10);
+			h.env.SESSIONS.put = async () => {
+				throw new Error("KV write cap");
+			};
+			const res = await h.app.request("/api/json", { headers: { cookie } }, h.env);
+			expect(res.status).toBe(200);
+			expect(res.headers.getSetCookie()).toHaveLength(0);
+		} finally {
+			warn.mockRestore();
+		}
 	});
 });

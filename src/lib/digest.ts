@@ -19,13 +19,13 @@
  */
 import {
 	getCommentsByIds,
-	getPost,
+	getPostsBySlugs,
 	getUsersByIds,
 	listPendingDigests,
-	markNotificationsSent,
-	updateSubscriptionLastNotified,
+	markDigestSent,
 } from "../db/queries";
 import { FALLBACK_LOCALE, type Translator, tFor } from "../i18n";
+import { CronBudget } from "./cron-budget";
 import { emailConfigured, sendEmail } from "./email";
 import { imagesToLinks, sanitizeForEmail } from "./markdown";
 import { publicBaseUrl } from "./public-base";
@@ -41,7 +41,8 @@ type DigestEnv = {
 };
 
 const DEBOUNCE_MS = 5 * 60 * 1000;
-const MAX_DIGESTS_PER_TICK = 50;
+const MAX_DIGESTS_PER_TICK = 25;
+const IN_CHUNK = 90;
 
 const escapeHtml = (s: string | null | undefined): string => {
 	if (s == null) return "";
@@ -125,34 +126,85 @@ const renderDigestHtml = (params: {
 </body></html>`;
 };
 
-export const runDigest = async (env: DigestEnv, now: number = Date.now()): Promise<void> => {
+type DigestRow = Awaited<ReturnType<typeof listPendingDigests>>[number];
+
+/**
+ * Select the largest prefix of pending digests whose hoisted post, comment, and
+ * worst-case author lookups plus at least one completion write (2 queries) fit
+ * within the remaining per-tick D1 query budget.
+ */
+const fitDigestBatch = (
+	digests: DigestRow[],
+	remainingQueries: number,
+): {
+	selected: DigestRow[];
+	uniqueSlugs: string[];
+	uniqueCommentIds: string[];
+	lookupQueries: number;
+} | null => {
+	for (let k = digests.length; k >= 1; k--) {
+		const selected = digests.slice(0, k);
+		const uniqueSlugs = Array.from(new Set(selected.map((d) => d.post_slug)));
+		const uniqueCommentIds = Array.from(
+			new Set(selected.flatMap((d) => d.comment_ids)),
+		);
+		const postChunks = Math.ceil(uniqueSlugs.length / IN_CHUNK);
+		const commentChunks = Math.ceil(uniqueCommentIds.length / IN_CHUNK);
+		const worstUserChunks = Math.ceil(uniqueCommentIds.length / IN_CHUNK);
+		const lookupQueries = postChunks + commentChunks;
+		if (lookupQueries + worstUserChunks + 2 <= remainingQueries) {
+			return { selected, uniqueSlugs, uniqueCommentIds, lookupQueries };
+		}
+	}
+	return null;
+};
+
+export const runDigest = async (
+	env: DigestEnv,
+	now: number = Date.now(),
+	budget: CronBudget = new CronBudget(),
+): Promise<void> => {
 	if (!emailConfigured(env)) return;
 	const from = env.EMAIL_FROM;
 	const publicBase = publicBaseUrl(env);
 	if (!from || !publicBase) return;
 
+	const maxSubs = Math.min(MAX_DIGESTS_PER_TICK, budget.remainingFetches);
+	if (maxSubs <= 0 || !budget.tryReserve({ queries: 1 })) return;
+
 	const digests = await listPendingDigests(
 		env.DB,
 		now - DEBOUNCE_MS,
-		MAX_DIGESTS_PER_TICK,
+		maxSubs,
 	);
 	if (digests.length === 0) return;
 
-	for (const d of digests) {
-		const post = await getPost(env.DB, d.post_slug);
-		// Batch the per-digest lookups: one query for all comments referenced
-		// by this digest, then one for all unique authors. Avoids N+1 inside
-		// the per-subscriber loop on a busy thread.
-		const commentsById = await getCommentsByIds(env.DB, d.comment_ids);
-		const userIds = Array.from(
-			new Set(
-				d.comment_ids
-					.map((cid) => commentsById.get(cid))
-					.filter((c): c is NonNullable<typeof c> => c != null && c.status === "approved")
-					.map((c) => c.user_id),
-			),
-		);
-		const usersById = await getUsersByIds(env.DB, userIds);
+	// Hoist post, comment, and author lookups once across the selected prefix
+	// instead of querying per subscriber inside the loop, reserving every
+	// lookup chunk from CronBudget before querying D1.
+	const batch = fitDigestBatch(digests, budget.remainingQueries);
+	if (!batch || !budget.tryReserve({ queries: batch.lookupQueries })) return;
+
+	const [postsBySlug, commentsById] = await Promise.all([
+		getPostsBySlugs(env.DB, batch.uniqueSlugs),
+		getCommentsByIds(env.DB, batch.uniqueCommentIds),
+	]);
+	const userIds = Array.from(
+		new Set(
+			batch.uniqueCommentIds
+				.map((cid) => commentsById.get(cid))
+				.filter((c): c is NonNullable<typeof c> => c != null && c.status === "approved")
+				.map((c) => c.user_id),
+		),
+	);
+	if (userIds.length > 0) {
+		const userChunks = Math.ceil(userIds.length / IN_CHUNK);
+		if (!budget.tryReserve({ queries: userChunks })) return;
+	}
+	const usersById = await getUsersByIds(env.DB, userIds);
+
+	for (const d of batch.selected) {
+		const post = postsBySlug.get(d.post_slug) ?? null;
 		const items: { author: string; commentId: string; html: string; createdAt: number }[] = [];
 		for (const cid of d.comment_ids) {
 			const comment = commentsById.get(cid);
@@ -173,10 +225,11 @@ export const runDigest = async (env: DigestEnv, now: number = Date.now()): Promi
 		if (items.length === 0) {
 			// Every comment was moderated/deleted in the debounce window;
 			// just clear the rows so we don't retry forever.
-			await markNotificationsSent(env.DB, d.notification_ids);
-			await updateSubscriptionLastNotified(env.DB, d.subscription_id);
+			if (!budget.tryReserve({ queries: 2 })) break;
+			await markDigestSent(env.DB, d.notification_ids, d.subscription_id, now);
 			continue;
 		}
+		if (!budget.tryReserve({ fetches: 1, queries: 2 })) break;
 
 		const unsubscribeUrl = `${publicBase}/api/v1/subscribe/unsubscribe/${d.token}`;
 		// Sanitized again here, not just on the write path: a database upgraded
@@ -224,8 +277,7 @@ export const runDigest = async (env: DigestEnv, now: number = Date.now()): Promi
 		});
 
 		if (ok) {
-			await markNotificationsSent(env.DB, d.notification_ids);
-			await updateSubscriptionLastNotified(env.DB, d.subscription_id);
+			await markDigestSent(env.DB, d.notification_ids, d.subscription_id, now);
 		}
 		// On send failure, leave rows pending — the next tick retries.
 	}

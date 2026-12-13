@@ -302,4 +302,41 @@ describe("version-check — token, corrupt cache, peek and refresh", () => {
 		const behindCalls = warnSpy.mock.calls.filter((c) => c[0] === "version_check.behind");
 		expect(behindCalls).toHaveLength(1);
 	});
+
+	it.each([
+		"javascript:alert(1)",
+		"http://evil.example/release",
+		"data:text/html,<script>alert(1)</script>",
+		"not-a-url",
+	])("replaces non-https or malformed release URL (%s) on fresh and cached reads", async (badUrl) => {
+		const env = makeEnv();
+		const expected = "https://github.com/kingpin/garrul/releases/tag/v9.9.9";
+		const fetchMock = vi
+			.fn()
+			.mockResolvedValueOnce(okResponse({ tag_name: "v9.9.9", html_url: badUrl }))
+			.mockResolvedValueOnce(
+				okResponse([{ tag_name: "v9.9.9", name: "v9.9.9", html_url: badUrl, published_at: "", body: "" }]),
+			);
+		globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+		expect((await getCachedLatestVersion(env))?.url).toBe(expected);
+		expect((await getCachedRecentReleases(env))?.[0]?.url).toBe(expected);
+
+		// Also sanitize pre-existing poisoned cache entries on read/peek.
+		const kv = env.TREE_CACHE as unknown as StubKV;
+		kv.store.set(
+			"meta:latest-release",
+			JSON.stringify({ kind: "ok", latest: "v9.9.9", url: badUrl, fetchedAt: Date.now() }),
+		);
+		kv.store.set(
+			"meta:recent-releases",
+			JSON.stringify({
+				kind: "ok",
+				releases: [{ tag: "v9.9.9", name: "v9.9.9", url: badUrl, publishedAt: "", bodyHtml: "" }],
+				fetchedAt: Date.now(),
+			}),
+		);
+		expect((await peekCachedLatestVersion(env))?.url).toBe(expected);
+		expect((await peekCachedRecentReleases(env))?.[0]?.url).toBe(expected);
+	});
 });

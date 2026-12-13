@@ -9,7 +9,7 @@
  *
  * Invalidation is best-effort and current-colo only: the Cache API can't be
  * listed or globally busted. Every comment mutation (create / edit / delete /
- * moderate / react) drops the slug's first-page entries, its post feed and the
+ * moderate) drops the slug's first-page entries, its post feed and the
  * site-wide feeds in the handling colo,
  * and the short max-age (`TREE_CACHE_TTL`) bounds staleness everywhere else. A
  * just-posted comment shows immediately to its author (signed-in → uncached,

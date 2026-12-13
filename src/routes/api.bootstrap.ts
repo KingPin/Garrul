@@ -61,15 +61,13 @@
 import { Hono } from "hono";
 import type { Bindings } from "../index";
 import {
-	getPageVote,
 	getSubscriptionForEmailAndSlug,
 	getUser,
-	listPageReactions,
-	listUserPageReactions,
 } from "../db/queries";
 import { isActiveUser } from "../lib/active-user";
+import { loadPageEngagement } from "../lib/page-engagement-cache";
 import { readSession } from "../lib/session";
-import { loadSettings, type ResolvedFlags } from "../lib/settings";
+import { loadSettings } from "../lib/settings";
 import { putCache, tryWaitUntil } from "../lib/response-cache";
 import { TREE_CACHE_TTL } from "../lib/tree-cache";
 import {
@@ -79,7 +77,6 @@ import {
 	SLUG_RE,
 } from "./api.comments";
 import { buildConfigPayload, resolveConfigLocale } from "./api.config";
-import { reactionTotals } from "./api.page-engagement";
 import { publicUser } from "./auth";
 import { FALLBACK_LOCALE, tFor } from "../i18n";
 import type { LocaleVars } from "../lib/locale";
@@ -96,40 +93,6 @@ const bootstrap = new Hono<{
 	Bindings: Bindings;
 	Variables: SessionVars & LocaleVars;
 }>();
-
-/**
- * Page-level reactions/votes, byte-identical to GET /page-engagement. Absent
- * (undefined) when neither surface is on, so the common install pays nothing.
- * Anonymous viewers get totals only — no ghost is minted on a GET.
- */
-const engagementSection = async (
-	db: D1Database,
-	flags: ResolvedFlags,
-	slug: string,
-	userId: string | null,
-): Promise<Record<string, unknown> | undefined> => {
-	if (!flags.page_reactions_enabled && !flags.page_votes_enabled) return undefined;
-	const [reactionRows, myReactionSet, voteResult] = await Promise.all([
-		flags.page_reactions_enabled
-			? listPageReactions(db, slug)
-			: Promise.resolve(null),
-		flags.page_reactions_enabled && userId
-			? listUserPageReactions(db, slug, userId)
-			: Promise.resolve(null),
-		flags.page_votes_enabled
-			? getPageVote(db, slug, userId)
-			: Promise.resolve(null),
-	]);
-	const engagement: Record<string, unknown> = {};
-	if (reactionRows !== null) {
-		engagement.reactions = reactionTotals(reactionRows);
-		engagement.my_reactions = myReactionSet ? [...myReactionSet] : [];
-	}
-	if (voteResult !== null) {
-		engagement.votes = voteResult;
-	}
-	return engagement;
-};
 
 bootstrap.get("/", async (c) => {
 	// Shadows the module-level English `t` for the whole handler, so an error
@@ -186,7 +149,14 @@ bootstrap.get("/", async (c) => {
 	if (view === "engagement") {
 		const [user, engagement] = await Promise.all([
 			session ? getUser(c.env.DB, session.user_id) : Promise.resolve(null),
-			engagementSection(c.env.DB, flags, slug, session?.user_id ?? null),
+			loadPageEngagement(
+				c.env.DB,
+				c.req.url,
+				flags,
+				slug,
+				session?.user_id ?? null,
+				tryWaitUntil(c),
+			),
 		]);
 		const out: Record<string, unknown> = {
 			config: buildConfigPayload(c.env, resolved, locale),
@@ -209,7 +179,14 @@ bootstrap.get("/", async (c) => {
 	let [user, tree, engagement] = await Promise.all([
 		session ? getUser(c.env.DB, session.user_id) : Promise.resolve(null),
 		buildTreePage(c.env, c.req.url, treeOpts),
-		engagementSection(c.env.DB, flags, slug, session?.user_id ?? null),
+		loadPageEngagement(
+			c.env.DB,
+			c.req.url,
+			flags,
+			slug,
+			session?.user_id ?? null,
+			tryWaitUntil(c),
+		),
 	]);
 	// A hit is the exact body `/comments` would have served. Reviving it into the
 	// envelope keeps this section equal to that endpoint's for free — the values

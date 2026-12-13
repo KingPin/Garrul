@@ -19,6 +19,7 @@
 import { Hono } from "hono";
 import type { Context } from "hono";
 import type { Bindings } from "../index";
+import { isActiveUser } from "../lib/active-user";
 import {
 	readSession,
 	revokeOtherSessions,
@@ -271,7 +272,7 @@ const requireRole = async (
 	const user = await getUser(c.env.DB, session.user_id);
 	const allowed =
 		!!user &&
-		!user.is_banned &&
+		isActiveUser(user) &&
 		(level === "mod"
 			? user.role === "mod" || user.role === "admin"
 			: user.role === "admin");

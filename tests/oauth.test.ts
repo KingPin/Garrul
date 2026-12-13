@@ -237,15 +237,27 @@ describe("issueHandoff / consumeHandoff", () => {
 		store = kv();
 	});
 
-	it("round-trips user_id through the handoff token", async () => {
-		const token = await issueHandoff(store, "user-abc");
+	it("round-trips user_id and created_at through the handoff token", async () => {
+		const token = await issueHandoff(store, "user-abc", 1_700_000_000_000);
 		expect(token).toMatch(/^[0-9a-f]{48}$/);
-		expect(await consumeHandoff(store, token)).toBe("user-abc");
+		expect(await consumeHandoff(store, token)).toEqual({
+			user_id: "user-abc",
+			created_at: 1_700_000_000_000,
+		});
 	});
 
 	it("consumes handoff exactly once (replay defense)", async () => {
-		const token = await issueHandoff(store, "user-xyz");
-		expect(await consumeHandoff(store, token)).toBe("user-xyz");
+		const token = await issueHandoff(store, "user-xyz", 1_700_000_000_000);
+		expect(await consumeHandoff(store, token)).toEqual({
+			user_id: "user-xyz",
+			created_at: 1_700_000_000_000,
+		});
+		expect(await consumeHandoff(store, token)).toBeNull();
+	});
+
+	it("rejects handoff payloads missing a valid created_at timestamp", async () => {
+		const token = "b".repeat(48);
+		await store.put(`oauth:handoff:${token}`, JSON.stringify({ user_id: "user-abc" }));
 		expect(await consumeHandoff(store, token)).toBeNull();
 	});
 

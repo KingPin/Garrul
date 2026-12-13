@@ -815,7 +815,9 @@ Triggers (events that produce a send):
   about the queue*. Recipients default to `ADMIN_EMAILS`;
   `MODERATOR_NOTIFY_EMAILS` overrides for a shared alias. Same
   5-minute debounce (`src/lib/moderator-digest.ts`), capped at 25
-  comments per tick, English-only like the admin UI and the bot.
+  comments per tick and 40 recipients per tick (excess recipients are
+  logged and skipped; Telegram daily digests share this 40-recipient
+  cap), English-only like the admin UI and the bot.
   Anything you handled inside the debounce window is dropped rather than
   mailed. Silent no-op if email isn't configured.
 - **Subscription confirmation** — a reader subscribes to a thread
@@ -843,7 +845,14 @@ Triggers (events that produce a send):
 
 Nothing sends *inline* on the request path: every notification is
 queued to D1 and flushed by the cron, so a slow or failing Resend never
-delays or fails a reader's comment.
+delays or fails a reader's comment. All scheduled passes share a per-tick
+`CronBudget` (`40` outbound fetches / `45` D1 queries by default) so a
+busy tick stays under Workers Free limits and defers overflow cleanly
+to the next run. A separate bounded pruning pass (up to `500` rows per
+table per tick) retires delivered `notifications` and
+`moderator_notifications` after 30 days (keyed on `sent_at`), expired
+`owner_login_tokens` after 7 days, and old `webhook_deliveries` even on
+idle ticks when nothing is queued for retry.
 
 ### The confirmation-email ceiling
 
