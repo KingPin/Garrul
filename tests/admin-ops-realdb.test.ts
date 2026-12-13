@@ -135,3 +135,34 @@ describe("POST /admin/api/comments/:id", () => {
 		expect(res.status).toBe(200);
 	});
 });
+
+describe("admin routes without ExecutionContext", () => {
+	it("handles POST /admin/api/comments/bulk (delete) and GET /admin/api/export when executionCtx is absent", async () => {
+		const h = adminHarness();
+		seed(h, 2, CURRENT_RENDERER_VERSION);
+		const app = new Hono().route("/admin", admin);
+		const headers = {
+			cookie: `__Host-garrul_sess=${ADMIN_SID}`,
+			origin: "http://localhost",
+			"content-type": "application/json",
+		};
+		const bulkRes = await app.request(
+			"/admin/api/comments/bulk",
+			{ method: "POST", headers, body: JSON.stringify({ ids: ["c0"], action: "delete" }) },
+			h.env as unknown as Record<string, unknown>,
+		);
+		expect(bulkRes.status).toBe(200);
+		expect(await bulkRes.json()).toEqual({ ok: true, status: "deleted", touched: ["c0"] });
+
+		const exportRes = await app.request(
+			"/admin/api/export?format=json",
+			{ headers: { cookie: `__Host-garrul_sess=${ADMIN_SID}` } },
+			h.env as unknown as Record<string, unknown>,
+		);
+		expect(exportRes.status).toBe(200);
+		const exported = await exportRes.text();
+		expect(exported).toContain('"comments"');
+		const exportAudit = audits(h).find((a) => a.action === "site.export");
+		expect(exportAudit?.meta.complete).toBe(true);
+	});
+});
