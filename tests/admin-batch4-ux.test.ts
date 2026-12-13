@@ -424,6 +424,65 @@ describe("#15 Operator workflows", () => {
 		expect(await cache.match(feedKey)).toBeUndefined();
 	});
 
+	it("clears site feeds first and caps per-slug cache busts at 25 on large imports", async () => {
+		const cache = installMockCaches();
+		const deletedUrls: string[] = [];
+		const origDelete = cache.delete.bind(cache);
+		cache.delete = async (req) => {
+			deletedUrls.push(typeof req === "string" ? req : req.url);
+			return origDelete(req);
+		};
+
+		const h = adminHarness({ IP_HASH_SECRET: "test-import-secret" });
+		const threads = Array.from({ length: 30 }, (_, i) =>
+			`<thread dsq:id="t${i}"><link>https://example.com/bulk-post-${i}</link><title>Post ${i}</title></thread>`,
+		).join("\n");
+		const posts = Array.from({ length: 30 }, (_, i) => `<post dsq:id="p${i}">
+    <message><![CDATA[<p>hello ${i}</p>]]></message>
+    <createdAt>2026-01-01T00:00:00Z</createdAt>
+    <isDeleted>false</isDeleted><isSpam>false</isSpam>
+    <author><name>Ada</name><isAnonymous>true</isAnonymous></author>
+    <thread dsq:id="t${i}" />
+  </post>`).join("\n");
+		const xml = `<disqus>\n${threads}\n${posts}\n</disqus>`;
+
+		const res = await new Hono<{ Bindings: Bindings }>()
+			.route("/admin", admin)
+			.request(
+				"/admin/api/ops/import-disqus",
+				{
+					method: "POST",
+					headers: {
+						cookie: `__Host-garrul_sess=${ADMIN_SID}`,
+						origin: "http://localhost",
+						"content-type": "application/xml",
+					},
+					body: xml,
+				},
+				h.env as unknown as Record<string, unknown>,
+				{ waitUntil() {}, passThroughOnException() {} } as unknown as ExecutionContext,
+			);
+		expect(res.status).toBe(200);
+		expect(((await res.json()) as { plan: { new_comments: number } }).plan.new_comments).toBe(30);
+
+		const isSiteFeed = (u: string) => new URL(u).pathname.includes("/feed-site");
+		const firstPerSlugIdx = deletedUrls.findIndex((u) => !isSiteFeed(u));
+		const lastSiteFeedIdx = deletedUrls.reduce(
+			(last, u, idx) => (isSiteFeed(u) ? idx : last),
+			-1,
+		);
+		expect(lastSiteFeedIdx).toBeGreaterThanOrEqual(0);
+		expect(firstPerSlugIdx).toBeGreaterThan(lastSiteFeedIdx);
+
+		const bustedSlugs = new Set(
+			deletedUrls
+				.filter((u) => !isSiteFeed(u))
+				.map((u) => new URL(u).searchParams.get("slug")),
+		);
+		expect(bustedSlugs.size).toBe(25);
+		expect(deletedUrls.filter((u) => !isSiteFeed(u)).length).toBeLessThanOrEqual(25 * 4);
+	});
+
 	it("skips /tokens/verify on cached /admin/usage load and refreshes via ?refresh=1", async () => {
 		const fetchSpy = vi.fn(async (url: string) => {
 			if (url.includes("/tokens/verify")) {

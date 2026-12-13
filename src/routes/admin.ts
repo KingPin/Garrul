@@ -2845,17 +2845,21 @@ admin.post("/api/ops/audit-retention", async (c) => {
 // Worker; larger imports should go through the CLI
 // (`npm run import-disqus`).
 
+// Bound per-slug invalidation so a large multi-post import doesn't spend hundreds
+// of cache deletes before clearing the site-wide feeds; excess slugs expire via TTL.
+const MAX_IMPORT_CACHE_BUST_SLUGS = 25;
+
 const bustImportCaches = async (
 	env: Bindings,
 	reqUrl: string,
 	slugs: string[],
 ): Promise<void> => {
 	if (slugs.length === 0) return;
+	await bustSiteFeeds(env, reqUrl);
 	const numbers = await loadNumbers(env).catch(() => undefined);
-	for (const slug of slugs) {
+	for (const slug of slugs.slice(0, MAX_IMPORT_CACHE_BUST_SLUGS)) {
 		await bustTreeCache(env, reqUrl, slug, numbers, { siteFeeds: false });
 	}
-	await bustSiteFeeds(env, reqUrl);
 };
 
 admin.post("/api/ops/import-disqus", async (c) => {
