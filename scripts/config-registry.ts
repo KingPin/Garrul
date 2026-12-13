@@ -748,7 +748,7 @@ export const CONFIG_REGISTRY: ConfigEntry[] = [
 			"Optional. Cloudflare account ID; paired with `CF_API_TOKEN` to enable the `/admin/usage` analytics page.",
 		example: "0123abcd...",
 		whereToSet:
-			"`wrangler.toml` (or `wrangler secret put` — the in-app setup guide uses the secret form; both work)",
+			"`wrangler.toml` `[vars]` (or `wrangler secret put`; both work)",
 		addedIn: "1.8.0",
 	},
 	{
