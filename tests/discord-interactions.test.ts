@@ -40,6 +40,7 @@ let keys: CryptoKeyPair;
 let publicHex: string;
 let sqlite: DatabaseSync;
 let kv: ReturnType<typeof makeKv>;
+let rlKv: ReturnType<typeof makeKv>;
 let env: Bindings;
 let fetchMock: ReturnType<typeof vi.fn>;
 
@@ -139,11 +140,12 @@ beforeEach(async () => {
 		sqlite.exec(readFileSync(join(MIGRATIONS_DIR, f), "utf8"));
 	}
 	kv = makeKv();
+	rlKv = makeKv();
 	env = {
 		DB: makeD1(sqlite),
 		OAUTH_STATE: kv,
 		SESSIONS: makeKv(),
-		RATE_LIMITS: makeKv(),
+		RATE_LIMITS: rlKv,
 		TREE_CACHE: makeKv(),
 		ANALYTICS: { writeDataPoint() {} },
 		IP_HASH_SECRET: "test-secret",
@@ -181,7 +183,7 @@ describe("POST /discord/interactions", () => {
 	it("401s a bad signature or stale timestamp with zero D1 and KV calls", async () => {
 		const prepare = vi.spyOn(env.DB, "prepare");
 		const kvSpies = (["get", "put", "delete"] as const).map((m) => vi.spyOn(env.OAUTH_STATE, m as never));
-		const rlSpies = (["get", "put", "delete"] as const).map((m) => vi.spyOn(env.RATE_LIMITS, m as never));
+		const rlSpies = (["get", "put", "delete"] as const).map((m) => vi.spyOn(rlKv, m as never));
 		const bad = await send({ type: 1 }, { sig: "00".repeat(64) });
 		const stale = await send({ type: 1 }, { ts: Math.floor(Date.now() / 1000) - 3600 });
 		expect([bad.status, stale.status]).toEqual([401, 401]);

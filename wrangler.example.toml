@@ -342,10 +342,6 @@ database_id = "PASTE_FROM_WRANGLER_D1_CREATE"
 # Ids are filled in by ./scripts/setup.sh, matched on binding name.
 
 [[kv_namespaces]]
-binding = "RATE_LIMITS"
-id = "PASTE_FROM_WRANGLER_KV_CREATE"
-
-[[kv_namespaces]]
 binding = "OAUTH_STATE"
 id = "PASTE_FROM_WRANGLER_KV_CREATE"
 

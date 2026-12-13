@@ -318,6 +318,9 @@ export const renderSettings = (
 		["ENV", env.ENV ?? "(unset)"],
 		["ALLOWED_ORIGINS", env.ALLOWED_ORIGINS ?? "(unset)"],
 		["ADMIN_EMAILS", env.ADMIN_EMAILS ?? "(unset)"],
+		["PUBLIC_BASE_URL", env.PUBLIC_BASE_URL || "(unset)"],
+		["EMAIL_FROM", env.EMAIL_FROM || "(unset)"],
+		["IMAGE_PUBLIC_URL", env.IMAGE_PUBLIC_URL || "(unset)"],
 		["TURNSTILE_SITE_KEY", env.TURNSTILE_SITE_KEY ? "(set)" : "(unset)"],
 		["GH_CLIENT_ID", env.GH_CLIENT_ID ? "(set)" : "(unset)"],
 		["GOOGLE_CLIENT_ID", env.GOOGLE_CLIENT_ID ? "(set)" : "(unset)"],
@@ -335,6 +338,9 @@ export const renderSettings = (
 		["SPAM_DECISIONS_URL", env.SPAM_DECISIONS_URL || "(default: OpenRouter)"],
 		["SPAM_DECISIONS_API_KEY", env.SPAM_DECISIONS_API_KEY ? "(set)" : "(unset)"],
 		["SPAM_FORM_TS_SECRET", env.SPAM_FORM_TS_SECRET ? "(set)" : "(unset)"],
+		["TELEGRAM_BOT_TOKEN", env.TELEGRAM_BOT_TOKEN ? "(set)" : "(unset)"],
+		["DISCORD_BOT_TOKEN", env.DISCORD_BOT_TOKEN ? "(set)" : "(unset)"],
+		["CF_API_TOKEN", env.CF_API_TOKEN ? "(set)" : "(unset)"],
 	];
 	const body = rows
 		.map(
@@ -798,8 +804,11 @@ export const renderSettings = (
     <h3>Bindings</h3>
     <ul>
       <li><code>DB</code> — D1 database (comments, users, reactions, posts)</li>
-      <li><code>RATE_LIMITS</code>, <code>OAUTH_STATE</code>, <code>SESSIONS</code>, <code>TREE_CACHE</code> — KV namespaces</li>
-      <li><code>ANALYTICS</code> — Workers Analytics Engine dataset (optional)</li>
+      <li><code>OAUTH_STATE</code>, <code>SESSIONS</code>, <code>TREE_CACHE</code> — KV namespaces</li>
+      <li><code>IMAGES</code> — R2 bucket for comment image uploads (optional; ${env.IMAGES ? "bound" : "not bound"})</li>
+      <li><code>AI</code> — Workers AI binding for spam checks (optional; ${env.AI ? "bound" : "not bound"})</li>
+      <li><code>RATE_LIMIT_DO</code> — Durable Object for global rate limiting (optional; ${env.RATE_LIMIT_DO ? "bound" : "not bound"})</li>
+      <li><code>ANALYTICS</code> — Workers Analytics Engine dataset (optional; ${env.ANALYTICS ? "bound" : "not bound"})</li>
     </ul>
   </div>
 </div>`;

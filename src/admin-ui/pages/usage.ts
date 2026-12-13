@@ -110,9 +110,8 @@ const kvPanel = (
   ${usageBar(k.data.reads_today, LIMITS.kv_reads_per_day, "Reads (today)")}
   ${usageBar(k.data.writes_today, LIMITS.kv_writes_per_day, "Writes (today)")}
   <p class="muted" style="font-size:0.8rem;margin-top:0.6rem">
-    Includes every KV namespace on the account. Garrul uses four:
-    <code>SESSIONS</code>, <code>OAUTH_STATE</code>, <code>RATE_LIMITS</code>,
-    <code>TREE_CACHE</code>.
+    Includes every KV namespace on the account. Garrul uses three:
+    <code>SESSIONS</code>, <code>OAUTH_STATE</code>, <code>TREE_CACHE</code>.
   </p>
 </div>`;
 };

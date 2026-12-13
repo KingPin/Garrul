@@ -1014,6 +1014,42 @@ describe("renderSettings field-name contract", () => {
 	it("warns that a long comment list gets crowded", () => {
 		expect(html).toContain("more than about six");
 	});
+
+	it("surfaces key vars, masked tokens, and optional binding states without exposing secrets or BRANDING_HIDDEN", () => {
+		const rendered = renderSettings(
+			{
+				PUBLIC_BASE_URL: "https://comments.example.com",
+				EMAIL_FROM: "comments@example.com",
+				IMAGE_PUBLIC_URL: "https://img.example.com",
+				TELEGRAM_BOT_TOKEN: "tg-secret-value-never-shown",
+				DISCORD_BOT_TOKEN: "dc-secret-value-never-shown",
+				CF_API_TOKEN: "cf-secret-value-never-shown",
+				BRANDING_HIDDEN: "1",
+				IMAGES: {} as R2Bucket,
+				RATE_LIMIT_DO: {} as DurableObjectNamespace,
+			} as unknown as Bindings,
+			flags,
+			numbers,
+			strings,
+			texts,
+		);
+		expect(rendered).toContain("https://comments.example.com");
+		expect(rendered).toContain("comments@example.com");
+		expect(rendered).toContain("https://img.example.com");
+		expect(rendered).toContain("<code>TELEGRAM_BOT_TOKEN</code></td><td>(set)");
+		expect(rendered).toContain("<code>DISCORD_BOT_TOKEN</code></td><td>(set)");
+		expect(rendered).toContain("<code>CF_API_TOKEN</code></td><td>(set)");
+		expect(rendered).not.toContain("tg-secret-value-never-shown");
+		expect(rendered).not.toContain("dc-secret-value-never-shown");
+		expect(rendered).not.toContain("cf-secret-value-never-shown");
+		expect(rendered).not.toContain("<code>BRANDING_HIDDEN</code>");
+		expect(rendered).toContain("<code>IMAGES</code>");
+		expect(rendered).toContain("<code>AI</code>");
+		expect(rendered).toContain("<code>RATE_LIMIT_DO</code>");
+		expect(rendered).toContain("<code>ANALYTICS</code>");
+		expect(rendered).toContain("optional; bound");
+		expect(rendered).toContain("optional; not bound");
+	});
 });
 
 /**

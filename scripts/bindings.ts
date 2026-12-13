@@ -26,7 +26,7 @@ import { join } from "node:path";
 
 export type DerivedBindings = {
 	d1: { binding: string; databaseName: string }[];
-	kv: string[];
+	kv: { binding: string; required: boolean }[];
 	analytics: { binding: string; dataset: string }[];
 	/** Every `string`-typed field, secret or var — classified by the registry. */
 	strings: string[];
@@ -62,10 +62,11 @@ export const parseBindings = (src: string): DerivedBindings => {
 	const out: DerivedBindings = { d1: [], kv: [], analytics: [], strings: [] };
 
 	for (const line of lines) {
-		const match = /^([A-Z_][A-Z0-9_]*)\??:\s*([^;]+);?$/.exec(line);
+		const match = /^([A-Z_][A-Z0-9_]*)(\?)?:\s*([^;]+);?$/.exec(line);
 		if (!match) continue;
 		const name = match[1] as string;
-		const type = (match[2] as string).trim();
+		const optional = match[2] === "?";
+		const type = (match[3] as string).trim();
 
 		if (type === "D1Database") {
 			out.d1.push({
@@ -73,7 +74,7 @@ export const parseBindings = (src: string): DerivedBindings => {
 				databaseName: name === "DB" ? "garrul-db" : name.toLowerCase(),
 			});
 		} else if (type === "KVNamespace") {
-			out.kv.push(name);
+			out.kv.push({ binding: name, required: !optional });
 		} else if (type === "AnalyticsEngineDataset") {
 			out.analytics.push({ binding: name, dataset: ANALYTICS_DATASET });
 		} else if (type === "string") {

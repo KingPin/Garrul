@@ -20,6 +20,8 @@ import {
 	checkVarCoverage,
 	checkMustEditVars,
 } from "../scripts/build-config";
+import { diffKv } from "../scripts/upgrade/drift";
+import { loadLocal } from "../scripts/upgrade/manifest";
 import { parseBindings, readBindingsSource } from "../scripts/bindings";
 import {
 	SECRETS,
@@ -415,19 +417,21 @@ describe("KV binding lists", () => {
 	// NOT registry entries — the parity assertion requires the registry to be
 	// exactly the `string` fields. src/index.ts is their source of truth.
 	const kv = parseBindings(readBindingsSource(REPO_ROOT)).kv;
+	const requiredKv = kv.filter((k) => k.required);
 
 	it("has a binding to generate from", () => {
 		// Guards the tests below: a parser that silently returned [] would make
 		// every "one per binding" assertion vacuously true.
 		expect(kv.length).toBeGreaterThan(0);
+		expect(requiredKv.length).toBeGreaterThan(0);
 	});
 
-	it("calls create_kv once per KVNamespace field", () => {
+	it("calls create_kv once per required KVNamespace field", () => {
 		const calls = buildSetupKvCreates("", kv)
 			.split("\n")
 			.filter((l) => l.startsWith("create_kv "))
 			.map((l) => l.replace("create_kv ", ""));
-		expect(calls).toEqual(kv);
+		expect(calls).toEqual(requiredKv.map((k) => k.binding));
 	});
 
 	it("leaves no create_kv call outside the generated region", () => {
@@ -439,23 +443,49 @@ describe("KV binding lists", () => {
 		// The two in create_kv's own body are the definition and its error
 		// message, not calls — count call sites at column 0 instead.
 		const callSites = (setup.match(/^create_kv .*/gm) ?? []).length;
-		expect(callSites).toBe(kv.length);
+		expect(callSites).toBe(requiredKv.length);
 		expect((region.match(/^create_kv .*/gm) ?? []).length).toBe(callSites);
 	});
 
-	it("emits one TOML block per binding, each with the placeholder", () => {
+	it("emits one TOML block per required binding, each with the placeholder", () => {
 		const toml = buildKvNamespaceBlocks(kv);
 		expect((toml.match(/^\[\[kv_namespaces\]\]$/gm) ?? []).length).toBe(
-			kv.length,
+			requiredKv.length,
 		);
 		// One placeholder per block — a stray extra would be picked up by
 		// whichever set_kv_id call ran last and look like success.
 		expect(
 			(toml.match(/PASTE_FROM_WRANGLER_KV_CREATE/g) ?? []).length,
-		).toBe(kv.length);
-		for (const binding of kv) {
+		).toBe(requiredKv.length);
+		for (const { binding } of requiredKv) {
 			expect(toml, binding).toContain(`binding = "${binding}"`);
 		}
+	});
+
+	it("omits optional KV bindings (RATE_LIMITS) from setup.sh and wrangler.example.toml while keeping them non-required in the manifest", () => {
+		const optional = kv.filter((k) => !k.required).map((k) => k.binding);
+		expect(optional).toContain("RATE_LIMITS");
+		const setup = read("scripts/setup.sh");
+		const toml = read("wrangler.example.toml");
+		for (const binding of optional) {
+			expect(setup).not.toContain(`create_kv ${binding}`);
+			expect(toml).not.toContain(`binding = "${binding}"`);
+		}
+		const manifest = loadLocal(REPO_ROOT);
+		if (!manifest) throw new Error("expected release-manifest.json");
+		for (const binding of optional) {
+			expect(manifest.kvNamespaces.find((k) => k.binding === binding)).toMatchObject({
+				binding,
+				required: false,
+			});
+		}
+		// Fresh setup (3 required KVs) and existing upgrade (with RATE_LIMITS) both pass drift checks.
+		const fresh = requiredKv.map((k) => k.binding);
+		expect(diffKv(fresh, manifest.kvNamespaces)).toEqual({ missing: [], extra: [] });
+		expect(diffKv([...fresh, ...optional], manifest.kvNamespaces)).toEqual({
+			missing: [],
+			extra: [],
+		});
 	});
 
 	it("emits the blocks as live TOML, not commented out", () => {
@@ -473,8 +503,8 @@ describe("KV binding lists", () => {
 		);
 	});
 
-	it("grows both lists when a namespace is added to Bindings", () => {
-		const grown = [...kv, "FUTURE_CACHE"];
+	it("grows both lists when a required namespace is added to Bindings", () => {
+		const grown = [...kv, { binding: "FUTURE_CACHE", required: true }];
 		expect(buildSetupKvCreates("", grown)).toContain("create_kv FUTURE_CACHE");
 		expect(buildKvNamespaceBlocks(grown)).toContain(
 			'binding = "FUTURE_CACHE"',
