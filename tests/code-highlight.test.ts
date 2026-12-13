@@ -85,16 +85,45 @@ describe("code-highlight loader", () => {
 		expect(fn).toHaveBeenCalledTimes(2);
 	});
 
-	it("keeps blocks plain when the script fails, and never retries", async () => {
+	it("keeps blocks plain when the script fails, resets loading, and retries on subsequent calls (#9)", async () => {
 		const m = await load();
 		m.setCodeHighlight("https://c.example");
 		const a = block("a");
 		m.highlightCode(root([a]));
+		expect(scripts).toHaveLength(1);
 		scripts[0]?.onerror?.();
 		await settle();
 		expect(a.html).toBeUndefined();
-		m.highlightCode(root([block("b")]));
-		expect(scripts).toHaveLength(1);
+
+		m.highlightCode(root([a]));
+		expect(scripts).toHaveLength(2);
+		win.__garrulHighlight = (code) => `hl:${code}`;
+		scripts[1]?.onload?.();
+		await settle();
+		expect(a.html).toBe("frag:hl:a");
+	});
+
+	it("resets on timeout and reuses a late-arriving global without injecting a duplicate script (#9)", async () => {
+		vi.useFakeTimers();
+		try {
+			const m = await load();
+			m.setCodeHighlight("https://c.example");
+			const a = block("a");
+			m.highlightCode(root([a]));
+			expect(scripts).toHaveLength(1);
+
+			await vi.advanceTimersByTimeAsync(20_000);
+			expect(a.html).toBeUndefined();
+
+			// Late-arriving bundle sets global after timeout: reuse without second <script>.
+			win.__garrulHighlight = (code) => `late:${code}`;
+			m.highlightCode(root([a]));
+			await vi.runAllTimersAsync();
+			expect(scripts).toHaveLength(1);
+			expect(a.html).toBe("frag:late:a");
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 
 	it("keeps a block plain when highlighting throws and goes on", async () => {
