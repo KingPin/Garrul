@@ -17,6 +17,7 @@ import { Hono } from "hono";
 import type { TestApp, } from "./helpers/app";
 import { votes } from "../src/routes/api.votes";
 import { castVote } from "../src/db/queries";
+import { installMockCaches, uninstallMockCaches } from "./helpers/mock-caches";
 
 type Row = Record<string, unknown> | null;
 
@@ -352,5 +353,138 @@ describe("POST /votes — only approved comments are votable", () => {
 		const { app, env } = mkRouteApp({}, COMMENT_AUTHOR_ID, "approved");
 		const res = await post(app, env, { comment_id: ULID_OK, value: 1 });
 		expect(res.status).toBe(200);
+	});
+});
+
+describe("POST /votes — rate-limit and ban checks precede comment lookup & ghost creation (#4)", () => {
+	const makeTrackedApp = (opts: {
+		barredIp?: boolean;
+		bannedSession?: boolean;
+		comment?: Row;
+	} = {}) => {
+		const captured: Captured[] = [];
+		const db = {
+			prepare(sql: string) {
+				let binds: unknown[] = [];
+				return {
+					bind(...args: unknown[]) {
+						binds = args;
+						return this;
+					},
+					async first() {
+						captured.push({ sql, binds });
+						if (sql.includes("SELECT 1 AS hit FROM users")) {
+							return opts.barredIp ? { hit: 1 } : null;
+						}
+						if (sql.includes("FROM users")) {
+							if (opts.bannedSession) {
+								return {
+									id: "01HBANNED00000000000000000",
+									provider: "github",
+									provider_id: "1",
+									name: "Banned",
+									email: null,
+									avatar_url: null,
+									is_admin: 0,
+									is_banned: 1,
+									role: "user",
+									created_at: 1_700_000_000_000,
+									erased_at: null,
+								};
+							}
+							return null;
+						}
+						if (sql.includes("FROM comments WHERE id")) {
+							return opts.comment ?? null;
+						}
+						return null;
+					},
+					async all() {
+						captured.push({ sql, binds });
+						return { results: [] };
+					},
+					async run() {
+						captured.push({ sql, binds });
+						return { meta: { changes: 1 } };
+					},
+				};
+			},
+			async batch() {
+				return [];
+			},
+		};
+		const app = new Hono<{ Bindings: Record<string, unknown> }>();
+		app.route("/v", votes);
+		const env = {
+			DB: db,
+			TREE_CACHE: { get: async () => null, put: async () => {}, delete: async () => {} },
+			ANALYTICS: { writeDataPoint: () => {} },
+			SESSIONS: {
+				get: async (k: string) =>
+					opts.bannedSession && k.startsWith("sess:")
+						? JSON.stringify({
+								user_id: "01HBANNED00000000000000000",
+								issued_at: 1,
+								expires_at: 4_102_444_800_000,
+							})
+						: null,
+			},
+			IP_HASH_SECRET: "x".repeat(32),
+		};
+		return { app, env, captured };
+	};
+
+	it("returns 429 on rate-limited callers without querying comments or minting a ghost", async () => {
+		installMockCaches();
+		try {
+			const { app, env, captured } = makeTrackedApp();
+			const burstLimit = 30;
+			for (let i = 0; i < burstLimit; i++) {
+				await post(app, env, { comment_id: ULID_OK, value: 1 });
+			}
+			captured.length = 0;
+			const res = await post(app, env, { comment_id: ULID_OK, value: 1 });
+			expect(res.status).toBe(429);
+			expect(captured.some((q) => q.sql.includes("FROM comments"))).toBe(false);
+			expect(captured.some((q) => q.sql.includes("INSERT INTO users"))).toBe(false);
+		} finally {
+			uninstallMockCaches();
+		}
+	});
+
+	it("returns 403 for barred anonymous IPs and banned sessions without querying comments or minting a ghost", async () => {
+		for (const opts of [{ barredIp: true }, { bannedSession: true }]) {
+			const { app, env, captured } = makeTrackedApp(opts);
+			const res = await app.request(
+				"/v",
+				{
+					method: "POST",
+					headers: {
+						"content-type": "application/json",
+						"cf-connecting-ip": "203.0.113.7",
+						...(opts.bannedSession
+							? { cookie: `__Host-garrul_sess=${"a".repeat(64)}` }
+							: {}),
+					},
+					body: JSON.stringify({ comment_id: ULID_OK, value: 1 }),
+				},
+				env,
+			);
+			expect(res.status).toBe(403);
+			expect(captured.some((q) => q.sql.includes("FROM comments"))).toBe(false);
+			expect(captured.some((q) => q.sql.includes("INSERT INTO users"))).toBe(false);
+		}
+	});
+
+	it("does not mint a ghost row when the target comment is missing or not approved", async () => {
+		for (const comment of [
+			null,
+			{ id: ULID_OK, post_slug: "hello", user_id: COMMENT_AUTHOR_ID, status: "pending" },
+		]) {
+			const { app, env, captured } = makeTrackedApp({ comment });
+			const res = await post(app, env, { comment_id: ULID_OK, value: 1 });
+			expect(res.status).toBe(404);
+			expect(captured.some((q) => q.sql.includes("INSERT INTO users"))).toBe(false);
+		}
 	});
 });

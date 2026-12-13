@@ -14,7 +14,7 @@ import {
 	listReactionsForComment,
 	toggleReaction,
 } from "../db/queries";
-import { resolveActor } from "../lib/active-user";
+import { checkActorEligible, materializeActor } from "../lib/active-user";
 import { requireIpHash } from "../lib/ip-hash";
 import { checkRateLimit } from "../lib/ratelimit";
 import { writeEvent } from "../lib/analytics";
@@ -53,15 +53,6 @@ reactions.post("/", async (c) => {
 		return c.json({ error: "invalid_kind" }, 400);
 	}
 
-	const comment = await getComment(c.env.DB, comment_id);
-	if (!comment) return c.json({ error: t("err.not_found") }, 404);
-	// Same gate as votes: anything not `approved` is indistinguishable from a
-	// missing row here. A 200 on a held comment both confirmed the moderation
-	// decision and let reaction rows accumulate on content no reader can see.
-	if (comment.status !== "approved") {
-		return c.json({ error: t("err.not_found") }, 404);
-	}
-
 	const ipHash = await requireIpHash(c);
 	if (ipHash instanceof Response) return ipHash;
 	const rl = await checkRateLimit(c.req.url, ipHash, {
@@ -71,14 +62,28 @@ reactions.post("/", async (c) => {
 	if (!rl.ok) {
 		writeEvent(c.env.ANALYTICS, "ratelimit.hit", {
 			outcome: rl.reason ?? null,
-			post_slug: comment.post_slug,
+			post_slug: null,
 		});
 		return c.json({ error: t("err.ratelimit") }, 429);
 	}
 
+	// Check eligibility before looking up the comment so barred callers never
+	// probe comment existence and rejected/404 requests never mint a ghost row.
+	const eligible = await checkActorEligible(c, ipHash);
+	if (!eligible.ok) return c.json({ error: t("err.banned") }, 403);
+
+	const comment = await getComment(c.env.DB, comment_id);
+	if (!comment) return c.json({ error: t("err.not_found") }, 404);
+	// Same gate as votes: anything not `approved` is indistinguishable from a
+	// missing row here. A 200 on a held comment both confirmed the moderation
+	// decision and let reaction rows accumulate on content no reader can see.
+	if (comment.status !== "approved") {
+		return c.json({ error: t("err.not_found") }, 404);
+	}
+
 	// Anonymous reactors fall back to the ghost user keyed on ip_hash so
 	// repeated clicks from the same browser/IP toggle the same row.
-	const actor = await resolveActor(c, ipHash);
+	const actor = await materializeActor(c.env.DB, ipHash, eligible);
 	if (!actor.ok) return c.json({ error: t("err.banned") }, 403);
 	const userId = actor.userId;
 

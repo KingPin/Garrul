@@ -83,22 +83,59 @@ export const isActiveUser = (user: User): boolean =>
  * that statement — preserving `provider_id` to keep an audit trail, say —
  * can't silently reopen the write window `isActiveUser` exists to close.
  */
-export const resolveActor = async (
+export type ActorEligibility =
+	| { ok: true; userId: string; anon: false }
+	| { ok: true; userId: null; anon: true };
+
+/**
+ * Check whether the caller (signed-in session or anonymous ip_hash) is allowed
+ * to act, without minting a ghost user row yet. Use this before target lookups
+ * (comments/posts) so rejected or 404 requests never create a `users` row or
+ * leak target existence to barred callers.
+ */
+export const checkActorEligible = async (
 	c: ActorCtx,
 	ipHash: string,
-): Promise<{ ok: true; userId: string; anon: boolean } | { ok: false }> => {
+): Promise<ActorEligibility | { ok: false }> => {
 	const session = await readSession(c);
 	if (session) {
 		const user = await requireActiveUser(c.env.DB, session.user_id);
 		return user ? { ok: true, userId: user.id, anon: false } : { ok: false };
 	}
-	const ghost = await getOrCreateGhost(c.env.DB, ipHash, "anon");
+	if (await isInactiveGhost(c.env.DB, ipHash)) {
+		return { ok: false };
+	}
+	return { ok: true, userId: null, anon: true };
+};
+
+/**
+ * Materialize an already-checked actor into a concrete `userId` (creating the
+ * `anon` ghost row only after target validation succeeds).
+ */
+export const materializeActor = async (
+	db: D1Database,
+	ipHash: string,
+	eligible: ActorEligibility,
+): Promise<{ ok: true; userId: string; anon: boolean } | { ok: false }> => {
+	if (!eligible.anon) {
+		return { ok: true, userId: eligible.userId, anon: false };
+	}
+	const ghost = await getOrCreateGhost(db, ipHash, "anon");
 	// A ban on any of this IP's per-name comment ghosts bars it here too — the
 	// admin bans the author of a comment, which is no longer this bare row.
-	if (!isActiveUser(ghost) || (await isIpHashBarred(c.env.DB, ipHash))) {
+	if (!isActiveUser(ghost) || (await isIpHashBarred(db, ipHash))) {
 		return { ok: false };
 	}
 	return { ok: true, userId: ghost.id, anon: true };
+};
+
+export const resolveActor = async (
+	c: ActorCtx,
+	ipHash: string,
+): Promise<{ ok: true; userId: string; anon: boolean } | { ok: false }> => {
+	const eligible = await checkActorEligible(c, ipHash);
+	if (!eligible.ok) return { ok: false };
+	return materializeActor(c.env.DB, ipHash, eligible);
 };
 
 /**
