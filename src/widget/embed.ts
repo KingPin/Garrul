@@ -3313,9 +3313,15 @@ const buildCollapseAll = (list: HTMLElement): HTMLButtonElement => {
 	const btn = el("button", "gr-collapse-all") as HTMLButtonElement;
 	btn.type = "button";
 	const toggles = () => [...list.querySelectorAll<HTMLButtonElement>(".gr-collapse")];
+	// A toggle inside a folded thread is off screen; its expanded state must not
+	// keep the label on "Collapse all" once every visible thread is folded.
+	const shown = (t: HTMLElement) => {
+		for (let e = t.parentElement; e && e !== list; e = e.parentElement) if (e.style.display === "none") return false;
+		return true;
+	};
 	let collapseNext = true;
 	const sync = () => {
-		collapseNext = toggles().some((t) => t.getAttribute("aria-expanded") === "true");
+		collapseNext = toggles().some((t) => shown(t) && t.getAttribute("aria-expanded") === "true");
 		btn.textContent = s(collapseNext ? "w.collapse_all" : "w.expand_all");
 	};
 	btn.addEventListener("click", () => {
