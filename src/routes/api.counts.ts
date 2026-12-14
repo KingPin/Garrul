@@ -12,6 +12,12 @@
  * Each extra is only included when its page-level feature flag is enabled;
  * a disabled feature's totals are never exposed, even if requested. The
  * comment count stays the default so existing callers are unaffected.
+ *   - labels    → { labels: { [slug]: "5 comments" } } for EVERY requested
+ *                 slug, zero included, rendered from `ui.comment_count` in the
+ *                 locale negotiated from ?lang= / the operator default / ?hl=
+ *                 exactly as bootstrap does. Plural rules live server-side so
+ *                 the host page (and /count.js) never re-implements them. No
+ *                 flag gates it: it is the same count, spelled out.
  *
  * Cached per (canonical-slug-list + include set) for 60s at the edge (Cache
  * API, not KV — see lib/response-cache.ts). The slug
@@ -28,7 +34,9 @@ import {
 	countPageVotesBySlugs,
 	type PageVoteTally,
 } from "../db/queries";
-import { loadFlags } from "../lib/settings";
+import { resolveLocale } from "../i18n/negotiate";
+import { tFor } from "../i18n";
+import { loadFlags, loadStrings } from "../lib/settings";
 import { cacheJson, cacheKey, matchCache, tryWaitUntil } from "../lib/response-cache";
 
 const counts = new Hono<{ Bindings: Bindings }>();
@@ -48,14 +56,16 @@ const canonicalize = (raw: string): string[] => {
 
 // Parse ?include= into a normalized, sorted set of recognized extras. Unknown
 // tokens are dropped so a typo can't poison the cache key with junk.
-const parseInclude = (raw: string): ("votes" | "reactions")[] => {
+type Extra = "labels" | "reactions" | "votes";
+const EXTRAS: readonly string[] = ["labels", "reactions", "votes"];
+const parseInclude = (raw: string): Extra[] => {
 	const want = new Set(
 		raw
 			.split(",")
 			.map((s) => s.trim().toLowerCase())
-			.filter((s) => s === "votes" || s === "reactions"),
+			.filter((s) => EXTRAS.includes(s)),
 	);
-	return [...want].sort() as ("votes" | "reactions")[];
+	return [...want].sort() as Extra[];
 };
 
 const hashCacheKey = async (input: string): Promise<string> => {
@@ -72,6 +82,7 @@ type CountsPayload = {
 	counts: Record<string, number>;
 	votes?: Record<string, PageVoteTally>;
 	reactions?: Record<string, Record<string, number>>;
+	labels?: Record<string, string>;
 };
 
 counts.get("/", async (c) => {
@@ -86,17 +97,31 @@ counts.get("/", async (c) => {
 	// Resolve flags up front so the cache key reflects only the extras we
 	// will actually compute — a requested-but-disabled extra collapses to the
 	// same key (and payload) as not requesting it, maximizing cache reuse.
-	const flags = include.length ? await loadFlags(c.env) : null;
+	const flags =
+		include.includes("votes") || include.includes("reactions") ? await loadFlags(c.env) : null;
 	const wantVotes = include.includes("votes") && !!flags?.page_votes_enabled;
 	const wantReactions =
 		include.includes("reactions") && !!flags?.page_reactions_enabled;
+
+	// The labels' language is part of the payload, so it is part of the key —
+	// otherwise the first caller's language is served to every site for the TTL.
+	// Only when labels are asked for, so a plain call keeps its old key.
+	const locale = include.includes("labels")
+		? resolveLocale({
+				requested: c.req.query("lang"),
+				operatorDefault: (await loadStrings(c.env)).default_locale,
+				hostPage: c.req.query("hl"),
+			})
+		: null;
 
 	const effective = [
 		...(wantVotes ? ["votes"] : []),
 		...(wantReactions ? ["reactions"] : []),
 	];
 	const cacheReq = cacheKey(c.req.url, "counts", {
-		h: await hashCacheKey(JSON.stringify({ slugs, include: effective })),
+		h: await hashCacheKey(
+			JSON.stringify(locale ? { slugs, include: effective, locale } : { slugs, include: effective }),
+		),
 	});
 
 	const hit = await matchCache(cacheReq);
@@ -125,6 +150,13 @@ counts.get("/", async (c) => {
 		const reactions: Record<string, Record<string, number>> = {};
 		for (const [slug, byKind] of totals) reactions[slug] = byKind;
 		payload.reactions = reactions;
+	}
+
+	if (locale) {
+		const t = tFor(locale);
+		const labels: Record<string, string> = {};
+		for (const slug of slugs) labels[slug] = t("ui.comment_count", { count: result[slug] ?? 0 });
+		payload.labels = labels;
 	}
 
 	// Counts are non-personalized, so the client copy stays publicly cacheable

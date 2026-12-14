@@ -55,6 +55,14 @@ export const ru = {
 
 	// Server-rendered UI strings
 	"ui.deleted": "[удалён]",
+	// 1 комментарий / 2 комментария / 5 комментариев — the classic
+	// trap; 11–14 select `many`, 21 selects `one`.
+	"ui.comment_count": {
+		one: "{count} комментарий",
+		few: "{count} комментария",
+		many: "{count} комментариев",
+		other: "{count} комментария",
+	},
 	"ui.subscribe.pending": "Проверьте почту, чтобы подтвердить подписку.",
 	"ui.subscribe.confirmed": "Подписка подтверждена.",
 

@@ -1567,6 +1567,14 @@ The `kind` keys are the vocabulary listed under *Voting and reactions*
 above; note that `like` became `fire` in v2.10.0, so a listing page
 reading `reactions[slug].like` needs updating.
 
+`&include=labels` (since v2.53) adds `labels: { slug: "5 comments" }` for
+**every** requested slug, zero included, already pluralized in the
+negotiated locale (`ui.comment_count`). Negotiation is the widget's:
+`&lang=` (explicit), then the operator's `default_locale`, then `&hl=` (the
+host page's `<html lang>`, reviewed locales only). Russian gets
+"1 комментарий / 2 комментария / 5 комментариев" without the host page
+knowing the rules. The locale is part of the edge-cache key.
+
 ### `*.workers.dev`
 
 Cloudflare gives every Worker a `*.workers.dev` URL. Don't use it in a
