@@ -2338,6 +2338,14 @@ const buildActions = (
 	status: ActionStatus,
 ): HTMLElement => {
 	const row = el("div", "gr-actions");
+	// A delayed action settles after its Undo window, when a re-render may have
+	// replaced this row: its error goes to the row on screen, not this one.
+	const liveStatus = (): ActionStatus => {
+		const live = ctx.root
+			.getElementById(commentAnchorId(n.id))
+			?.querySelector<HTMLElement>(":scope > .gr-comment .gr-actions");
+		return live && live !== row ? lazyActionStatus(() => live) : status;
+	};
 
 	// `can_reply` is server-computed from the real stored depth. Past the flatten
 	// threshold every node reports depth 4, so the old `n.depth < 4` test dead-ended
@@ -2473,7 +2481,7 @@ const buildActions = (
 			const mark = liveMark();
 			if (mark) {
 				if (!delBtn.isConnected) restoreFromMark(mark, delBtn);
-				status.fail(failure, failBody);
+				liveStatus().fail(failure, failBody);
 			}
 		};
 		delBtn.addEventListener("click", () => {
@@ -2531,7 +2539,7 @@ const buildActions = (
 				const done = liveReported();
 				if (done) {
 					if (!reportBtn.isConnected) restoreFromMark(done, reportBtn);
-					status.fail(failErr, failBody);
+					liveStatus().fail(failErr, failBody);
 				}
 			}
 		};
