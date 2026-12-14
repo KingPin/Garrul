@@ -2380,12 +2380,14 @@ const buildActions = (
 		// this comment?" confirm. The timer lives in the pending registry, so a
 		// re-render redraws the mark (pendingFor below), and leaving the page sends
 		// the delete at once (keepalive) so a deliberate one is not lost.
-		const markId = `gr-del-${n.id}`;
 		const showDeleting = (pending: Pending): HTMLElement =>
-			undoMark(s("w.delete_done"), markId, delBtn, pending);
-		// The mark on screen now (a re-render may have replaced this row): its
-		// hidden description carries the id.
-		const liveMark = (): HTMLElement | null => ctx.root.getElementById(markId)?.parentElement ?? null;
+			undoMark(s("w.delete_done"), `gr-del-${n.id}`, delBtn, pending);
+		// The mark on screen now (a re-render may have replaced this row). Found by
+		// class, not by its hidden description's id: retireUndo drops that span.
+		const liveMark = (): HTMLElement | null =>
+			ctx.root
+				.getElementById(commentAnchorId(n.id))
+				?.querySelector<HTMLElement>(":scope > .gr-comment .gr-reported") ?? null;
 		const send = async (): Promise<void> => {
 			const mark0 = liveMark();
 			if (mark0) retireUndo(mark0, s("w.delete_done"));
