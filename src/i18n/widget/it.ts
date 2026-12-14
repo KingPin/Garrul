@@ -104,7 +104,6 @@ export const it = {
 	"w.edit_load_failed": "Impossibile caricare questo commento per la modifica.",
 	"w.session_expired": "Sei stato disconnesso. Accedi di nuovo o pubblica come ospite.",
 	"w.delete": "Elimina",
-	"w.delete_confirm": "Eliminare questo commento?",
 	"w.report": "Segnala",
 	"w.reported": "Segnalato, grazie",
 	"w.undo": "Annulla",

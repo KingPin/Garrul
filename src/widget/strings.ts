@@ -126,7 +126,8 @@ export const EN = {
 	"w.edit_load_failed": "Could not load this comment for editing.",
 	"w.session_expired": "You were signed out. Sign in again or post as a guest.",
 	"w.delete": "Delete",
-	"w.delete_confirm": "Delete this comment?",
+	// Shown with an Undo button for a few seconds before the delete is sent.
+	"w.delete_done": "Comment deleted",
 	"w.report": "Report",
 	"w.reported": "Reported, thanks",
 	"w.undo": "Undo",

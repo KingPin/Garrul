@@ -124,7 +124,6 @@ export const pt = {
 	// "Apagar" over Brazilian "Excluir": idiomatic in both variants, where
 	// "Excluir" reads as "exclude" in European Portuguese.
 	"w.delete": "Apagar",
-	"w.delete_confirm": "Apagar este comentário?",
 	"w.report": "Denunciar",
 	"w.reported": "Denunciado, obrigado",
 	"w.undo": "Desfazer",

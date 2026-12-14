@@ -102,7 +102,6 @@ export const nl = {
 	"w.edit_load_failed": "Deze reactie kon niet worden geladen om te bewerken.",
 	"w.session_expired": "Je bent uitgelogd. Log opnieuw in of plaats als gast.",
 	"w.delete": "Verwijderen",
-	"w.delete_confirm": "Deze reactie verwijderen?",
 	"w.report": "Melden",
 	"w.reported": "Gemeld, bedankt",
 	"w.undo": "Ongedaan maken",

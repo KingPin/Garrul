@@ -2373,134 +2373,115 @@ const buildActions = (
 	if (isOwn) {
 		const delBtn = el("button", undefined, s("w.delete"));
 		delBtn.type = "button";
-		delBtn.addEventListener("click", () => {
-			// Two steps in place, not window.confirm(). A native dialog is
-			// unstyleable, says the *page's* origin rather than the site's name,
-			// and is suppressed outright in some webviews and in cross-origin
-			// iframes with no user-activation — where the old code silently did
-			// nothing at all. This is the same in-place replacement the Report
-			// button already does, so it needs no modal layer.
-			const confirmWrap = el("span", "gr-confirm");
-			const yes = el("button", "gr-confirm-yes", s("w.delete"));
-			yes.type = "button";
-			const no = el("button", undefined, s("w.cancel"));
-			no.type = "button";
-			const prompt = el("span", undefined, s("w.delete_confirm"));
-			// Not a live region: the prompt is inserted already populated, which
-			// is the case a live region never announces (see the statusBox
-			// docstring above). Focus is about to move to Cancel regardless, so
-			// aria-describedby on both buttons announces it deterministically
-			// instead.
-			prompt.id = nextId("gr-confirm");
-			yes.setAttribute("aria-describedby", prompt.id);
-			no.setAttribute("aria-describedby", prompt.id);
-			confirmWrap.append(prompt, yes, no);
-			delBtn.replaceWith(confirmWrap);
-			// Replacing the focused button drops focus to <body>, stranding a
-			// keyboard user mid-thread. Land on Cancel: for a destructive action
-			// the safe option is the one a stray Enter should hit.
-			no.focus();
-
-			const dismiss = (): void => {
-				confirmWrap.replaceWith(delBtn);
-				delBtn.focus();
-			};
-			no.addEventListener("click", dismiss);
-			confirmWrap.addEventListener("keydown", (e) => {
-				if (e.key !== "Escape") return;
-				e.preventDefault();
-				e.stopPropagation();
-				dismiss();
-			});
-
-			yes.addEventListener("click", async () => {
-				yes.disabled = true;
-				no.disabled = true;
-				let failure: unknown = null;
-				let failBody: { error?: string } | null = null;
-				// Set once the server has confirmed the delete. A throw after that
-				// is a render problem, not a failed delete: reload, never "failed".
-				let landed = false;
-				const seq = bumpMutation(ctx.root);
-				try {
-					const res = await apiFetch(
-						ctx.apiBase,
-						`/api/v1/comments/${encodeURIComponent(n.id)}`,
-						{ method: "DELETE" },
-					);
-					if (res.ok) {
-						landed = true;
-						// The server answers with the re-rendered thread (null: pruned
-						// whole), so only that thread changes and the reader keeps
-						// their place. No `thread` key is a Worker older than this
-						// widget: reload as before.
-						const json = (await res.json().catch(() => ({}))) as {
-							root_id?: string;
-							thread?: TreeNode | null;
-						};
-						const threadEl = ctx.root.getElementById(commentAnchorId(json.root_id ?? ""));
-						const next = threadEl?.nextElementSibling;
-						const prev = threadEl?.previousElementSibling;
-						// Removing the page's only thread would leave a bare list with no
-						// "no comments yet": reload for that one.
-						// A later delete, post or edit meanwhile: this snapshot may predate it.
-						if (
-							json.root_id &&
-							json.thread !== undefined &&
-							mutationSeq.get(ctx.root) === seq &&
-							(json.thread ||
-								ctx.root.querySelectorAll(".gr-list > .gr-thread").length > 1) &&
-							replaceThreadInPlace(swapCtx(ctx), json.root_id, json.thread)
-						) {
-							// Focus only, no announcement: landing on the tombstone (or
-							// what is left of the thread) is the confirmation for
-							// assistive tech. A thread that went away hands focus to the
-							// adjacent thread's control, or composer/toolbar if none remain.
-							if (!focusPostedComment(ctx.root, n.id) && !focusPostedComment(ctx.root, json.root_id)) {
-								const fallback =
-									(next ?? prev)?.querySelector<HTMLElement>("button, a[href]") ??
-									ctx.root.querySelector<HTMLElement>(
-										".gr-body-input, .gr-subscribe-btn, #gr-sort-select",
-									);
-								fallback?.focus();
-							}
-							return;
+		const key = `delete:${n.id}`;
+		// Delete is delayed REPORT_UNDO_MS, like Report: one click shows
+		// "Comment deleted · Undo" and nothing is sent until the window closes, so
+		// a misclick costs nothing. That window replaces the old in-place "Delete
+		// this comment?" confirm. The timer lives in the pending registry, so a
+		// re-render redraws the mark (pendingFor below), and leaving the page sends
+		// the delete at once (keepalive) so a deliberate one is not lost.
+		const markId = `gr-del-${n.id}`;
+		const showDeleting = (pending: Pending): HTMLElement =>
+			undoMark(s("w.delete_done"), markId, delBtn, pending);
+		// The mark on screen now (a re-render may have replaced this row): its
+		// hidden description carries the id.
+		const liveMark = (): HTMLElement | null => ctx.root.getElementById(markId)?.parentElement ?? null;
+		const send = async (): Promise<void> => {
+			const mark0 = liveMark();
+			if (mark0) retireUndo(mark0, s("w.delete_done"));
+			let failure: unknown = null;
+			let failBody: { error?: string } | null = null;
+			// Set once the server has confirmed the delete. A throw after that
+			// is a render problem, not a failed delete: reload, never "failed".
+			let landed = false;
+			const seq = bumpMutation(ctx.root);
+			try {
+				const res = await apiFetch(
+					ctx.apiBase,
+					`/api/v1/comments/${encodeURIComponent(n.id)}`,
+					{ method: "DELETE", keepalive: true },
+				);
+				if (res.ok) {
+					landed = true;
+					// The server answers with the re-rendered thread (null: pruned
+					// whole), so only that thread changes and the reader keeps
+					// their place. No `thread` key is a Worker older than this
+					// widget: reload as before.
+					const json = (await res.json().catch(() => ({}))) as {
+						root_id?: string;
+						thread?: TreeNode | null;
+					};
+					const threadEl = ctx.root.getElementById(commentAnchorId(json.root_id ?? ""));
+					const next = threadEl?.nextElementSibling;
+					const prev = threadEl?.previousElementSibling;
+					// Removing the page's only thread would leave a bare list with no
+					// "no comments yet": reload for that one.
+					// A later delete, post or edit meanwhile: this snapshot may predate it.
+					if (
+						json.root_id &&
+						json.thread !== undefined &&
+						mutationSeq.get(ctx.root) === seq &&
+						(json.thread ||
+							ctx.root.querySelectorAll(".gr-list > .gr-thread").length > 1) &&
+						replaceThreadInPlace(swapCtx(ctx), json.root_id, json.thread)
+					) {
+						// Focus only, no announcement: landing on the tombstone (or
+						// what is left of the thread) is the confirmation for
+						// assistive tech. A thread that went away hands focus to the
+						// adjacent thread's control, or composer/toolbar if none remain.
+						if (!focusPostedComment(ctx.root, n.id) && !focusPostedComment(ctx.root, json.root_id)) {
+							const fallback =
+								(next ?? prev)?.querySelector<HTMLElement>("button, a[href]") ??
+								ctx.root.querySelector<HTMLElement>(
+									".gr-body-input, .gr-subscribe-btn, #gr-sort-select",
+								);
+							fallback?.focus();
 						}
-						if (!json.thread && ctx.root.querySelectorAll(".gr-list > .gr-thread").length <= 1) {
-							revealAfterReload(
-								ctx.root,
-								null,
-								undefined,
-								".gr-body-input, .gr-subscribe-btn, .gr-page-status",
-							);
-						} else {
-							ctx.revealAfterReload(n.id);
-						}
-						ctx.reload();
 						return;
 					}
-					failBody = await res.json().catch(() => null);
-					if (sessionLost(res, null, true)) {
-						ctx.revealAfterReload(null, s("w.session_expired"));
-						ctx.reload();
-						return;
+					if (!json.thread && ctx.root.querySelectorAll(".gr-list > .gr-thread").length <= 1) {
+						revealAfterReload(
+							ctx.root,
+							null,
+							undefined,
+							".gr-body-input, .gr-subscribe-btn, .gr-page-status",
+						);
+					} else {
+						ctx.revealAfterReload(n.id);
 					}
-				} catch (err) {
-					if (landed) {
-						ctx.reload();
-						return;
-					}
-					// Network failure — same handling as a refusal below.
-					failure = err;
+					ctx.reload();
+					return;
 				}
-				// The delete did not happen, so do not leave the row looking like
-				// it is mid-flight. Back out to the button the reader started
-				// from; a second attempt is one click away. Say why beside it.
-				dismiss();
+				failBody = await res.json().catch(() => null);
+				if (sessionLost(res, null, true)) {
+					ctx.revealAfterReload(null, s("w.session_expired"));
+					ctx.reload();
+					return;
+				}
+			} catch (err) {
+				if (landed) {
+					ctx.reload();
+					return;
+				}
+				// Network failure — same handling as a refusal below.
+				failure = err;
+			}
+			// The delete did not happen: put the button back so a second attempt is
+			// one click away, and say why beside it.
+			const mark = liveMark();
+			if (mark) {
+				if (!delBtn.isConnected) restoreFromMark(mark, delBtn);
 				status.fail(failure, failBody);
-			});
+			}
+		};
+		delBtn.addEventListener("click", () => {
+			const done = showDeleting(schedulePending(key, () => void send(), REPORT_UNDO_MS));
+			delBtn.replaceWith(done);
+			(done.lastElementChild as HTMLElement).focus();
 		});
-		row.appendChild(delBtn);
+		const pending = pendingFor(key);
+		// Rebuilt while a delete is in its Undo window: no focus grab.
+		row.appendChild(pending ? showDeleting(pending) : delBtn);
 	}
 
 	// Report: any reader can flag a visible comment they didn't write. It's

@@ -877,11 +877,14 @@ redraw with its text, restored from the saved draft.
 
 ### Deleting your own comment (since v2.9.0)
 
-Delete asks for confirmation **in place**: the button becomes
-"Delete this comment? [Delete] [Cancel]" in the same row. Focus lands on
-Cancel, and `Escape` backs out. Before v2.9.0 this was `window.confirm()`,
-which is suppressed entirely in some webviews and in cross-origin iframes
-without user activation — where the button appeared to do nothing.
+Delete is one click with an **Undo window**, the same pattern as Report: the
+button becomes "Comment deleted · [Undo]" and nothing is sent for 5 seconds.
+Undo restores the button with no request made. The timer lives in the pending
+registry (`src/widget/pending-action.ts`), so a re-render redraws the mark,
+and leaving the page sends the delete at once with `keepalive`. Until v2.53
+this was an in-place "Delete this comment? [Delete] [Cancel]" confirm, and
+before v2.9.0 a `window.confirm()`, which some webviews and cross-origin
+iframes suppress.
 
 `DELETE /api/v1/comments/:id` answers
 `{ ok: true, root_id, thread }`: the id of the deleted comment's top-level
