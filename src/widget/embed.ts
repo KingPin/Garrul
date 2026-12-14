@@ -3287,6 +3287,36 @@ const buildCollapseToggle = (
 };
 
 /**
+ * "Collapse all" / "Expand all" for every reply toggle in `list`.
+ *
+ * Drives the per-node toggles by clicking them, so each one's closure state,
+ * caret and aria-expanded stay the single source of truth. The label is the
+ * action the next click performs; it re-syncs when a reader flips a single
+ * toggle, so it never promises the opposite of what happens. Hidden by CSS
+ * while the list holds no toggle (a page with no replies yet).
+ */
+const buildCollapseAll = (list: HTMLElement): HTMLButtonElement => {
+	const btn = el("button", "gr-collapse-all") as HTMLButtonElement;
+	btn.type = "button";
+	const toggles = () => [...list.querySelectorAll<HTMLButtonElement>(".gr-collapse")];
+	let collapseNext = true;
+	const sync = () => {
+		collapseNext = toggles().some((t) => t.getAttribute("aria-expanded") === "true");
+		btn.textContent = s(collapseNext ? "w.collapse_all" : "w.expand_all");
+	};
+	btn.addEventListener("click", () => {
+		const want = String(!collapseNext);
+		for (const t of toggles()) if (t.getAttribute("aria-expanded") !== want) t.click();
+		sync();
+	});
+	list.addEventListener("click", (e) => {
+		if (e.target instanceof Element && e.target.closest(".gr-collapse")) sync();
+	});
+	sync();
+	return btn;
+};
+
+/**
  * A node's mounted reply list: the container its direct replies render into,
  * plus what an insert has to tell the toggle in front of it.
  *
@@ -4991,6 +5021,7 @@ const loadOnce = async (
 			const [beforeSel, afterSel] = sAround("w.sort_by", "control");
 			label.append(beforeSel, sel, afterSel);
 			sortWrap.appendChild(label);
+			sortWrap.appendChild(buildCollapseAll(list));
 			sel.addEventListener("change", () => {
 				const picked = opts.find(([value]) => value === sel.value);
 				if (!picked) return;

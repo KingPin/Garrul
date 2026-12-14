@@ -756,6 +756,19 @@ button:focus-visible, textarea:focus-visible, input:focus-visible, select:focus-
 	margin-top: 0.5rem;
 }
 .gr-sort { display: flex; gap: 0.4rem; align-items: center; font-size: 0.85em; color: var(--gr-muted); }
+/* Text button like .gr-subscribe-manage. Nothing to fold until some comment has
+   a reply toggle, so it stays out of the row until then (load more can add one). */
+.gr-collapse-all {
+	font: inherit;
+	background: none;
+	border: 0;
+	padding: 0;
+	color: var(--gr-muted);
+	cursor: pointer;
+	text-decoration: underline;
+}
+.gr-collapse-all:hover { color: var(--gr-accent); }
+.gr-root:not(:has(.gr-collapse)) .gr-collapse-all { display: none; }
 /* margin-inline-start:auto keeps the bell right-aligned when it is the row's
    only child — space-between alone would park it on the left. */
 .gr-subscribe { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem; margin-inline-start: auto; }

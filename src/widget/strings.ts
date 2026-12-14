@@ -158,6 +158,9 @@ export const EN = {
 	// ── The thread ──────────────────────────────────────────────────────────
 	"w.replies": { one: "{n} reply", other: "{n} replies" },
 	"w.more_replies": { one: "Show {n} more reply", other: "Show {n} more replies" },
+	// Thread-bar button that folds (or unfolds) every reply list at once.
+	"w.collapse_all": "Collapse all",
+	"w.expand_all": "Expand all",
 	"w.loading_comments": "Loading comments",
 	"w.permalink": "Permalink to @{name}'s comment, {time}",
 	"w.permalink_missing": "That comment is not available.",
