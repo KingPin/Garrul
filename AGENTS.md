@@ -1022,7 +1022,9 @@ see AGENTS-OPERATE.md §5) control the volume:
   pre-v1.11.0 installs rendered up to ~100 at once — set `COMMENTS_PER_PAGE=100`
   to restore that.
 - **Per-comment collapse.** Any comment with replies gets a `▸`/`▾` toggle that
-  folds its reply subtree — always present, no setting needed.
+  folds its reply subtree — always present, no setting needed. A **"Collapse
+  all" / "Expand all"** button beside the sort selector drives every toggle at
+  once; it is hidden while no comment on the page has replies.
 - **"Show N more replies."** Each parent renders the first `REPLIES_PER_THREAD`
   replies (default **3**) then a button to reveal the rest. `0` = show all.
 - **Auto-collapse depth.** Replies at `AUTO_COLLAPSE_DEPTH` or deeper (default
