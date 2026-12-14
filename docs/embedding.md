@@ -203,6 +203,34 @@ reviewed:
 Resolution order, the iframe variant's `?lang=`, what is and isn't
 translated, and how timestamps render: [`i18n.md`](i18n.md).
 
+## Comment counts on post lists
+
+An index or archive page can show "5 comments" next to each post without
+mounting the widget. Mark each spot with the post's slug (the same value as
+the widget's `data-slug`) and load `count.js` once:
+
+```html
+<a href="/my-post/#garrul" data-garrul-count="my-post">Comments</a>
+<a href="/other-post/#garrul" data-garrul-count="other-post">Comments</a>
+<script src="https://comments.example.com/count.js" data-lang="ru" async></script>
+```
+
+Each element's text becomes the label for its slug, zero included:
+"1 комментарий", "2 комментария", "5 комментариев". The plural rules live in
+the locale tables on the server, so the page needs none of its own. The text
+in your markup stays when the request fails.
+
+The language follows the widget's rules (see [Language](#language)):
+`data-lang` on the script tag, then the operator's default locale, then
+`<html lang>` for reviewed locales only. A machine-seeded locale such as `ru`
+therefore needs `data-lang` or the operator default. `data-api` overrides the
+Worker origin, which otherwise comes from the script's own URL. The script
+is about 0.5 KB gzipped and makes one request per 100 slugs.
+
+For a custom layout, call the API directly:
+`GET /api/v1/counts?slugs=a,b&include=labels&lang=ru` returns
+`{ "counts": { "a": 5 }, "labels": { "a": "5 комментариев", "b": "0 комментариев" } }`.
+
 ## Remembered name and email
 
 After an anonymous reader posts, the widget saves their name in the host

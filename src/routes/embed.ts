@@ -18,6 +18,9 @@
  * GET /embed-highlight.js — the lazily loaded syntax highlighter, built by the
  * same script. Locale-free too; the widget loads it on demand.
  *
+ * GET /count.js — the post-list comment-count script (src/widget/count.ts).
+ * Locale-free as well: the labels' language is negotiated by /api/v1/counts.
+ *
  * **This asset is locale-free and must stay that way.** The widget carries the
  * English table and fetches any other language from /api/v1/config at runtime,
  * precisely so this URL stays one shared edge object across every embed on
@@ -30,6 +33,7 @@ import type { Bindings } from "../index";
 import { EMBED_JS } from "../widget/embed.bundled";
 import { EMBED_HIGHLIGHT_JS } from "../widget/embed-highlight.bundled";
 import { EMBED_UPLOAD_JS } from "../widget/embed-upload.bundled";
+import { COUNT_JS } from "../widget/count.bundled";
 
 const embed = new Hono<{ Bindings: Bindings }>();
 
@@ -52,6 +56,13 @@ embed.get("/embed-upload.js", (c) => {
 	c.header("cache-control", "public, max-age=3600, s-maxage=86400");
 	c.header("x-content-type-options", "nosniff");
 	return c.body(EMBED_UPLOAD_JS);
+});
+
+embed.get("/count.js", (c) => {
+	c.header("content-type", "application/javascript; charset=utf-8");
+	c.header("cache-control", "public, max-age=3600, s-maxage=86400");
+	c.header("x-content-type-options", "nosniff");
+	return c.body(COUNT_JS);
 });
 
 export { embed };

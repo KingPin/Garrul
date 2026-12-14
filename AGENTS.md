@@ -1550,7 +1550,13 @@ CORS gate.)
 ### Comment counts on listing pages
 
 The widget itself only renders the current page's thread. For an index
-or archive page that needs counts next to each post link, hit
+or archive page, the simplest route (since v2.53) is `count.js`: put
+`data-garrul-count="<slug>"` on each badge and load
+`<script src="{{INSTANCE_URL}}/count.js" async></script>` once. It replaces
+each badge's text with the localized, pluralized label (`data-lang` on the
+script tag picks the locale, as on the widget). See `docs/embedding.md`.
+For custom rendering,
+hit
 `GET {{INSTANCE_URL}}/api/v1/counts?slugs=slug-a,slug-b,slug-c` and
 replace your link badges client-side. Response is
 `{ "counts": { "slug-a": 12 } }` — slugs with zero comments are omitted,
