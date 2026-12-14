@@ -3282,9 +3282,10 @@ const buildCollapseToggle = (
  *
  * Drives the per-node toggles by clicking them, so each one's closure state,
  * caret and aria-expanded stay the single source of truth. The label is the
- * action the next click performs; it re-syncs when a reader flips a single
- * toggle, so it never promises the opposite of what happens. Hidden by CSS
- * while the list holds no toggle (a page with no replies yet).
+ * action the next click performs; it re-syncs whenever a toggle flips or the
+ * list's contents change (load more, an in-place insert or thread swap), so it
+ * never promises the opposite of what happens. Hidden by CSS while the list
+ * holds no toggle (a page with no replies yet).
  */
 const buildCollapseAll = (list: HTMLElement): HTMLButtonElement => {
 	const btn = el("button", "gr-collapse-all") as HTMLButtonElement;
@@ -3298,10 +3299,11 @@ const buildCollapseAll = (list: HTMLElement): HTMLButtonElement => {
 	btn.addEventListener("click", () => {
 		const want = String(!collapseNext);
 		for (const t of toggles()) if (t.getAttribute("aria-expanded") !== want) t.click();
-		sync();
 	});
-	list.addEventListener("click", (e) => {
-		if (e.target instanceof Element && e.target.closest(".gr-collapse")) sync();
+	new MutationObserver(sync).observe(list, {
+		subtree: true,
+		childList: true,
+		attributeFilter: ["aria-expanded"],
 	});
 	sync();
 	return btn;
