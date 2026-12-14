@@ -358,3 +358,17 @@ export const expandShowMoreFocus = (
 	more.remove();
 	if (hadFocus) focusFirstRevealed();
 };
+
+/**
+ * Whether focus still sits on a delayed deletion's mark or anywhere inside the
+ * thread about to be replaced/removed. Prevents stealing focus when a reader
+ * moves to another comment's reply form during the 5 s undo window.
+ */
+export const deletionHoldsFocus = <N>(
+	active: N | null,
+	mark: { contains(node: N | null): boolean } | null,
+	thread: { contains(node: N | null): boolean } | null,
+): boolean =>
+	active != null &&
+	((mark != null && (active === (mark as unknown) || mark.contains(active))) ||
+		(thread != null && (active === (thread as unknown) || thread.contains(active))));

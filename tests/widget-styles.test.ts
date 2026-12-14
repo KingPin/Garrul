@@ -175,6 +175,12 @@ describe("widget stylesheet minification", () => {
 		}
 	});
 
+	it("hides collapse-all and empty threadbar chrome until a collapse toggle exists", () => {
+		expect(minified).toContain(".gr-root:not(:has(.gr-collapse)) .gr-collapse-all");
+		expect(minified).toContain(".gr-root:not(:has(.gr-collapse)) .gr-sort:not(:has(select))");
+		expect(minified).toContain(".gr-root:not(:has(.gr-collapse)) .gr-threadbar:not(:has(select,.gr-subscribe))");
+	});
+
 	it("mirrors the collapse caret under RTL and underlines the permalink on touch", () => {
 		expect(minified).toContain(".gr-collapse:dir(rtl) .gr-caret");
 		expect(minified).toMatch(/@media\(hover:none\)\{\.gr-permalink\{text-decoration:underline/);

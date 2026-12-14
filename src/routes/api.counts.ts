@@ -134,28 +134,28 @@ counts.get("/", async (c) => {
 			? countPageReactionsBySlugs(c.env.DB, slugs)
 			: Promise.resolve(null),
 	]);
-	const result: Record<string, number> = {};
+	const result: Record<string, number> = Object.create(null);
 	for (const [slug, count] of map) {
 		result[slug] = count;
 	}
 	const payload: CountsPayload = { counts: result };
 
 	if (tallies !== null) {
-		const votes: Record<string, PageVoteTally> = {};
+		const votes: Record<string, PageVoteTally> = Object.create(null);
 		for (const [slug, tally] of tallies) votes[slug] = tally;
 		payload.votes = votes;
 	}
 
 	if (totals !== null) {
-		const reactions: Record<string, Record<string, number>> = {};
+		const reactions: Record<string, Record<string, number>> = Object.create(null);
 		for (const [slug, byKind] of totals) reactions[slug] = byKind;
 		payload.reactions = reactions;
 	}
 
 	if (locale) {
 		const t = tFor(locale);
-		const labels: Record<string, string> = {};
-		for (const slug of slugs) labels[slug] = t("ui.comment_count", { count: result[slug] ?? 0 });
+		const labels: Record<string, string> = Object.create(null);
+		for (const slug of slugs) labels[slug] = t("ui.comment_count", { count: map.get(slug) ?? 0 });
 		payload.labels = labels;
 	}
 

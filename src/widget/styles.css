@@ -763,7 +763,9 @@ button:focus-visible, textarea:focus-visible, input:focus-visible, select:focus-
 	text-decoration: underline;
 }
 .gr-collapse-all:hover { color: var(--gr-accent); }
-.gr-root:not(:has(.gr-collapse)) .gr-collapse-all { display: none; }
+.gr-root:not(:has(.gr-collapse)) .gr-collapse-all,
+.gr-root:not(:has(.gr-collapse)) .gr-sort:not(:has(select)),
+.gr-root:not(:has(.gr-collapse)) .gr-threadbar:not(:has(select, .gr-subscribe)) { display: none; }
 /* margin-inline-start:auto keeps the bell right-aligned when it is the row's
    only child — space-between alone would park it on the left. */
 .gr-subscribe { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem; margin-inline-start: auto; }

@@ -38,7 +38,11 @@ const run = async (): Promise<void> => {
 			if (!res.ok) throw new Error(`HTTP ${res.status}`);
 			const { labels } = (await res.json()) as { labels?: Record<string, string> };
 			for (const el of els) {
-				const label = labels?.[slugOf(el)];
+				const slug = slugOf(el);
+				const label =
+					labels && typeof labels === "object"
+						? Object.getOwnPropertyDescriptor(labels, slug)?.value
+						: null;
 				if (typeof label === "string") el.textContent = label;
 			}
 		} catch (err) {

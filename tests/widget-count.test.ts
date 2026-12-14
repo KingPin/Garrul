@@ -165,4 +165,21 @@ describe("widget count.js", () => {
 		expect(fetchSpy).toHaveBeenCalledTimes(1);
 		expect(el.textContent).toBe("1 comment");
 	});
+
+	it("handles prototype-named slugs safely without reading Object.prototype properties", async () => {
+		const protoEl: CountEl = { dataset: { garrulCount: "__proto__" }, textContent: "Comments" };
+		const ctorEl: CountEl = { dataset: { garrulCount: "constructor" }, textContent: "Comments" };
+		const missingToStringEl: CountEl = { dataset: { garrulCount: "toString" }, textContent: "Fallback" };
+		await setup({
+			els: [protoEl, ctorEl, missingToStringEl],
+			fetchImpl: async () =>
+				new Response(
+					'{"labels":{"__proto__":"2 comments","constructor":"0 comments"}}',
+					{ status: 200 },
+				),
+		});
+		expect(protoEl.textContent).toBe("2 comments");
+		expect(ctorEl.textContent).toBe("0 comments");
+		expect(missingToStringEl.textContent).toBe("Fallback");
+	});
 });

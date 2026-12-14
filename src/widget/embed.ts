@@ -77,6 +77,7 @@ import {
 	type SwapCtx,
 	type TreeAuthor,
 	type TreeNode,
+	deletionHoldsFocus,
 	expandShowMoreFocus,
 	mergeEdited,
 	prependAnchor,
@@ -2435,6 +2436,11 @@ const buildActions = (
 					const threadEl = ctx.root.getElementById(commentAnchorId(json.root_id ?? ""));
 					const next = threadEl?.nextElementSibling;
 					const prev = threadEl?.previousElementSibling;
+					const hadFocus = deletionHoldsFocus(
+						ctx.root.activeElement,
+						liveMark(),
+						threadEl ?? ctx.root.getElementById(commentAnchorId(n.id)),
+					);
 					// Removing the page's only thread would leave a bare list with no
 					// "no comments yet": reload for that one.
 					// A later delete, post or edit meanwhile: this snapshot may predate it.
@@ -2450,7 +2456,11 @@ const buildActions = (
 						// what is left of the thread) is the confirmation for
 						// assistive tech. A thread that went away hands focus to the
 						// adjacent thread's control, or composer/toolbar if none remain.
-						if (!focusPostedComment(ctx.root, n.id) && !focusPostedComment(ctx.root, json.root_id)) {
+						if (
+							hadFocus &&
+							!focusPostedComment(ctx.root, n.id) &&
+							!focusPostedComment(ctx.root, json.root_id)
+						) {
 							const fallback =
 								(next ?? prev)?.querySelector<HTMLElement>("button, a[href]") ??
 								ctx.root.querySelector<HTMLElement>(
@@ -2460,15 +2470,17 @@ const buildActions = (
 						}
 						return;
 					}
-					if (!json.thread && ctx.root.querySelectorAll(".gr-list > .gr-thread").length <= 1) {
-						revealAfterReload(
-							ctx.root,
-							null,
-							undefined,
-							".gr-body-input, .gr-subscribe-btn, .gr-page-status",
-						);
-					} else {
-						ctx.revealAfterReload(n.id);
+					if (hadFocus) {
+						if (!json.thread && ctx.root.querySelectorAll(".gr-list > .gr-thread").length <= 1) {
+							revealAfterReload(
+								ctx.root,
+								null,
+								undefined,
+								".gr-body-input, .gr-subscribe-btn, .gr-page-status",
+							);
+						} else {
+							ctx.revealAfterReload(n.id);
+						}
 					}
 					ctx.reload();
 					return;
@@ -4990,60 +5002,58 @@ const loadOnce = async (
 	// used to render "Sort by" over "No comments yet" wherever voting was on;
 	// ungating without this check would have spread that to every install.
 	const showSort = data.threads.length > 0;
-	if (showSort || subscriptionsEnabled) {
-		const bar = el("div", "gr-threadbar");
-		if (showSort) {
-			const sortWrap = el("div", "gr-sort");
-			const label = el("label");
-			const sel = el("select") as HTMLSelectElement;
-			// Ids are scoped to this widget's shadow root, so a constant cannot
-			// collide with anything on the host page.
-			sel.id = "gr-sort-select";
-			label.htmlFor = sel.id;
-			const opts: ReadonlyArray<readonly [SortKey, string]> = [
-				["new", s("w.sort.new")],
-				["old", s("w.sort.old")],
-				// Ranking needs scores. Kept when it is the order on screen even so:
-				// voting can be switched off while a reader is sorted by it, and an
-				// option that vanishes under the value it holds leaves the control
-				// naming an order other than the one being displayed.
-				...(votingEnabled || activeSort === "top"
-					? ([["top", s("w.sort.top")]] as const)
-					: []),
-			];
-			for (const [value, text] of opts) {
-				const opt = el("option") as HTMLOptionElement;
-				opt.value = value;
-				opt.textContent = text;
-				sel.appendChild(opt);
-			}
-			sel.value = activeSort;
-			// The control sits inside the label, so the label text is split around it
-			// rather than hard-coded as a "Sort by " prefix — languages that put the
-			// control first (or wrap it) can say so in the string.
-			const [beforeSel, afterSel] = sAround("w.sort_by", "control");
-			label.append(beforeSel, sel, afterSel);
-			sortWrap.appendChild(label);
-			sortWrap.appendChild(buildCollapseAll(list));
-			sel.addEventListener("change", () => {
-				const picked = opts.find(([value]) => value === sel.value);
-				if (!picked) return;
-				setSort(root, picked[0]);
-				revealAfterReload(root, null, undefined, ".gr-sort select");
-				reload();
-			});
-			bar.appendChild(sortWrap);
+	const bar = el("div", "gr-threadbar");
+	const sortWrap = el("div", "gr-sort");
+	if (showSort) {
+		const label = el("label");
+		const sel = el("select") as HTMLSelectElement;
+		// Ids are scoped to this widget's shadow root, so a constant cannot
+		// collide with anything on the host page.
+		sel.id = "gr-sort-select";
+		label.htmlFor = sel.id;
+		const opts: ReadonlyArray<readonly [SortKey, string]> = [
+			["new", s("w.sort.new")],
+			["old", s("w.sort.old")],
+			// Ranking needs scores. Kept when it is the order on screen even so:
+			// voting can be switched off while a reader is sorted by it, and an
+			// option that vanishes under the value it holds leaves the control
+			// naming an order other than the one being displayed.
+			...(votingEnabled || activeSort === "top"
+				? ([["top", s("w.sort.top")]] as const)
+				: []),
+		];
+		for (const [value, text] of opts) {
+			const opt = el("option") as HTMLOptionElement;
+			opt.value = value;
+			opt.textContent = text;
+			sel.appendChild(opt);
 		}
-		if (subscriptionsEnabled) {
-			// `me?.email`, not `me != null` — a session with no address (X/Twitter,
-			// or an anonymous ghost) cannot drive the stateful bell. See the note on
-			// buildSubscribeBell.
-			bar.appendChild(
-				buildSubscribeBell(apiBase, slug, me?.email ?? null, ctx.seed),
-			);
-		}
-		wrap.appendChild(bar);
+		sel.value = activeSort;
+		// The control sits inside the label, so the label text is split around it
+		// rather than hard-coded as a "Sort by " prefix — languages that put the
+		// control first (or wrap it) can say so in the string.
+		const [beforeSel, afterSel] = sAround("w.sort_by", "control");
+		label.append(beforeSel, sel, afterSel);
+		sortWrap.appendChild(label);
+		sel.addEventListener("change", () => {
+			const picked = opts.find(([value]) => value === sel.value);
+			if (!picked) return;
+			setSort(root, picked[0]);
+			revealAfterReload(root, null, undefined, ".gr-sort select");
+			reload();
+		});
 	}
+	sortWrap.appendChild(buildCollapseAll(list));
+	bar.appendChild(sortWrap);
+	if (subscriptionsEnabled) {
+		// `me?.email`, not `me != null` — a session with no address (X/Twitter,
+		// or an anonymous ghost) cannot drive the stateful bell. See the note on
+		// buildSubscribeBell.
+		bar.appendChild(
+			buildSubscribeBell(apiBase, slug, me?.email ?? null, ctx.seed),
+		);
+	}
+	wrap.appendChild(bar);
 
 	wrap.appendChild(list);
 

@@ -384,4 +384,34 @@ describe("counts — include=labels", () => {
 		const { app, env } = mkApp(ruSeed);
 		expect(await (await get(app, env, "/?slugs=one&lang=ru")).json()).toEqual({ counts: { one: 1 } });
 	});
+
+	it("labels zero-comment Object.prototype slug names without reading inherited properties", async () => {
+		const { app, env } = mkApp({ comments: [] });
+		const zeroRes = await get(app, env, "/?slugs=__proto__,constructor,toString&include=labels");
+		expect(zeroRes.status).toBe(200);
+		const zeroBody = (await zeroRes.json()) as {
+			counts: Record<string, number>;
+			labels: Record<string, string>;
+		};
+		for (const slug of ["__proto__", "constructor", "toString"]) {
+			expect(Object.hasOwn(zeroBody.labels, slug)).toBe(true);
+			expect(Object.getOwnPropertyDescriptor(zeroBody.labels, slug)?.value).toBe("0 comments");
+		}
+	});
+
+	it("preserves non-zero counts and labels for __proto__ alongside zero-comment prototype slugs", async () => {
+		const { app, env } = mkApp({ comments: seed(2, "__proto__") });
+		const res = await get(app, env, "/?slugs=__proto__,constructor,toString&include=labels");
+		expect(res.status).toBe(200);
+		const body = (await res.json()) as {
+			counts: Record<string, number>;
+			labels: Record<string, string>;
+		};
+		expect(Object.hasOwn(body.counts, "__proto__")).toBe(true);
+		expect(Object.getOwnPropertyDescriptor(body.counts, "__proto__")?.value).toBe(2);
+		expect(Object.hasOwn(body.labels, "__proto__")).toBe(true);
+		expect(Object.getOwnPropertyDescriptor(body.labels, "__proto__")?.value).toBe("2 comments");
+		expect(body.labels.constructor).toBe("0 comments");
+		expect(body.labels.toString).toBe("0 comments");
+	});
 });
