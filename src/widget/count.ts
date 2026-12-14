@@ -25,7 +25,7 @@ const script = document.currentScript as HTMLScriptElement | null;
 const MAX_SLUGS = 100;
 
 const run = async (): Promise<void> => {
-	const api = script?.dataset.api ?? (script?.src ? new URL(script.src).origin : location.origin);
+	const api = (script?.dataset.api?.trim() || (script?.src ? new URL(script.src).origin : location.origin)).replace(/\/+$/, "");
 	const els = [...document.querySelectorAll<HTMLElement>("[data-garrul-count]")];
 	const slugOf = (el: HTMLElement): string => (el.dataset.garrulCount ?? "").trim();
 	const slugs = [...new Set(els.map(slugOf).filter(Boolean))];

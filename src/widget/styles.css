@@ -998,7 +998,7 @@ button:active:not([disabled]) { opacity: 0.75; }
 /* WCAG 2.2 target size (2.5.8): every standalone pointer target needs 24 CSS
    px in both axes. Kept as one block so the floor is visible in one place. */
 /* biome-ignore lint/style/noDescendingSpecificity: WCAG 2.2 2.5.8 24px floor kept grouped */
-.gr-actions button, .gr-reaction, .gr-collapse, .gr-showmore, .gr-form .gr-notify, .gr-subscribe-manage, .gr-signed button, .gr-low-score, .gr-subscribe-drop {
+.gr-actions button, .gr-reaction, .gr-collapse, .gr-collapse-all, .gr-showmore, .gr-form .gr-notify, .gr-subscribe-manage, .gr-signed button, .gr-low-score, .gr-subscribe-drop {
 	min-height: 24px;
 }
 /* Touch screens: WCAG 2.5.5 (AAA) asks for 44px targets, and a reader reported

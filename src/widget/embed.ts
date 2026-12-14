@@ -432,6 +432,11 @@ const unsubRowUi = new Map<
 	{ isConnected(): boolean; sent(): void; fail(msg: string): void }
 >();
 const unsubbing = new Set<string>();
+// Live ActionStatus per `.gr-actions` row and in-flight delayed actions, so
+// failures after an Undo window route to the row on screen (even if a
+// re-render replaced the row mid-flight).
+const rowStatusOf = new WeakMap<HTMLElement, ActionStatus>();
+const inFlightActions = new Set<string>();
 
 const markHasFocus = (mark: HTMLElement): boolean => {
 	const active = (mark.getRootNode() as Document | ShadowRoot).activeElement;
@@ -2338,14 +2343,20 @@ const buildActions = (
 	status: ActionStatus,
 ): HTMLElement => {
 	const row = el("div", "gr-actions");
+	rowStatusOf.set(row, status);
 	// A delayed action settles after its Undo window, when a re-render may have
-	// replaced this row: its error goes to the row on screen, not this one.
-	const liveStatus = (): ActionStatus => {
-		const live = ctx.root
+	// replaced this row: route errors and marks to the row on screen, not this one.
+	const liveRow = (): HTMLElement | null =>
+		ctx.root
 			.getElementById(commentAnchorId(n.id))
-			?.querySelector<HTMLElement>(":scope > .gr-comment .gr-actions");
-		return live && live !== row ? lazyActionStatus(() => live) : status;
+			?.querySelector<HTMLElement>(":scope > .gr-comment .gr-actions") ?? null;
+	const liveStatus = (): ActionStatus | null => {
+		const live = liveRow();
+		if (live) return rowStatusOf.get(live) ?? status;
+		return row.isConnected ? status : null;
 	};
+	const liveMark = (): HTMLElement | null =>
+		liveRow()?.querySelector<HTMLElement>(".gr-reported") ?? null;
 
 	// `can_reply` is server-computed from the real stored depth. Past the flatten
 	// threshold every node reports depth 4, so the old `n.depth < 4` test dead-ended
@@ -2388,15 +2399,10 @@ const buildActions = (
 		// this comment?" confirm. The timer lives in the pending registry, so a
 		// re-render redraws the mark (pendingFor below), and leaving the page sends
 		// the delete at once (keepalive) so a deliberate one is not lost.
-		const showDeleting = (pending: Pending): HTMLElement =>
+		const showDeleting = (pending: Pending | null): HTMLElement =>
 			undoMark(s("w.delete_done"), `gr-del-${n.id}`, delBtn, pending);
-		// The mark on screen now (a re-render may have replaced this row). Found by
-		// class, not by its hidden description's id: retireUndo drops that span.
-		const liveMark = (): HTMLElement | null =>
-			ctx.root
-				.getElementById(commentAnchorId(n.id))
-				?.querySelector<HTMLElement>(":scope > .gr-comment .gr-reported") ?? null;
 		const send = async (): Promise<void> => {
+			inFlightActions.add(key);
 			const mark0 = liveMark();
 			if (mark0) retireUndo(mark0, s("w.delete_done"));
 			let failure: unknown = null;
@@ -2406,11 +2412,16 @@ const buildActions = (
 			let landed = false;
 			const seq = bumpMutation(ctx.root);
 			try {
-				const res = await apiFetch(
-					ctx.apiBase,
-					`/api/v1/comments/${encodeURIComponent(n.id)}`,
-					{ method: "DELETE", keepalive: true },
-				);
+				let res: Response;
+				try {
+					res = await apiFetch(
+						ctx.apiBase,
+						`/api/v1/comments/${encodeURIComponent(n.id)}`,
+						{ method: "DELETE", keepalive: true },
+					);
+				} finally {
+					inFlightActions.delete(key);
+				}
 				if (res.ok) {
 					landed = true;
 					// The server answers with the re-rendered thread (null: pruned
@@ -2433,7 +2444,7 @@ const buildActions = (
 						mutationSeq.get(ctx.root) === seq &&
 						(json.thread ||
 							ctx.root.querySelectorAll(".gr-list > .gr-thread").length > 1) &&
-						replaceThreadInPlace(swapCtx(ctx), json.root_id, json.thread)
+						replaceThreadInPlace(swapCtx(mountCtx.get(ctx.root) ?? ctx), json.root_id, json.thread)
 					) {
 						// Focus only, no announcement: landing on the tombstone (or
 						// what is left of the thread) is the confirmation for
@@ -2479,19 +2490,20 @@ const buildActions = (
 			// The delete did not happen: put the button back so a second attempt is
 			// one click away, and say why beside it.
 			const mark = liveMark();
-			if (mark) {
-				if (!delBtn.isConnected) restoreFromMark(mark, delBtn);
-				liveStatus().fail(failure, failBody);
-			}
+			if (mark && !delBtn.isConnected) restoreFromMark(mark, delBtn);
+			liveStatus()?.fail(failure, failBody);
 		};
 		delBtn.addEventListener("click", () => {
+			liveStatus()?.clear();
 			const done = showDeleting(schedulePending(key, () => void send(), REPORT_UNDO_MS));
 			delBtn.replaceWith(done);
 			(done.lastElementChild as HTMLElement).focus();
 		});
 		const pending = pendingFor(key);
-		// Rebuilt while a delete is in its Undo window: no focus grab.
-		row.appendChild(pending ? showDeleting(pending) : delBtn);
+		// Rebuilt while a delete is in its Undo window or in flight: no focus grab.
+		if (pending) row.appendChild(showDeleting(pending));
+		else if (inFlightActions.has(key)) row.appendChild(showDeleting(null));
+		else row.appendChild(delBtn);
 	}
 
 	// Report: any reader can flag a visible comment they didn't write. It's
@@ -2509,18 +2521,13 @@ const buildActions = (
 		// this closure, so a re-render that rebuilds this row redraws the same
 		// "Reported · Undo" state (see the pendingFor check below). Leaving the
 		// page sends it at once (keepalive) so a deliberate report is not lost.
-		const showReported = (pending: Pending): HTMLElement =>
+		const showReported = (pending: Pending | null): HTMLElement =>
 			undoMark(s("w.reported"), `gr-rep-${n.id}`, reportBtn, pending);
-		// The settled result must land on the row on screen now, not on the
-		// node this closure was built with (a re-render may have replaced it).
-		const liveReported = (): HTMLElement | null =>
-			ctx.root
-				.getElementById(commentAnchorId(n.id))
-				?.querySelector<HTMLElement>(":scope > .gr-comment .gr-reported") ?? null;
 		const send = async (): Promise<void> => {
+			inFlightActions.add(key);
 			// The report is on its way: retire Undo now so it cannot restore Report
 			// while the POST is in flight. Keep focus on a live node.
-			const done0 = liveReported();
+			const done0 = liveMark();
 			if (done0) retireUndo(done0, s("w.reported"));
 			let ok = false;
 			let failBody: { error?: string } | null = null;
@@ -2534,16 +2541,17 @@ const buildActions = (
 				if (!ok) failBody = await res.json().catch(() => null);
 			} catch (err) {
 				failErr = err;
+			} finally {
+				inFlightActions.delete(key);
 			}
 			if (!ok) {
-				const done = liveReported();
-				if (done) {
-					if (!reportBtn.isConnected) restoreFromMark(done, reportBtn);
-					liveStatus().fail(failErr, failBody);
-				}
+				const done = liveMark();
+				if (done && !reportBtn.isConnected) restoreFromMark(done, reportBtn);
+				liveStatus()?.fail(failErr, failBody);
 			}
 		};
 		reportBtn.addEventListener("click", () => {
+			liveStatus()?.clear();
 			const done = showReported(schedulePending(key, send, REPORT_UNDO_MS));
 			reportBtn.replaceWith(done);
 			(done.lastElementChild as HTMLElement).focus();
@@ -2552,6 +2560,8 @@ const buildActions = (
 		if (pending) {
 			// Rebuilt while a report is in its Undo window: no focus grab.
 			row.appendChild(showReported(pending));
+		} else if (inFlightActions.has(key)) {
+			row.appendChild(showReported(null));
 		} else {
 			row.appendChild(reportBtn);
 		}
