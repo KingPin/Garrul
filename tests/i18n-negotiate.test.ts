@@ -56,17 +56,28 @@ describe("matchLocale", () => {
 		}
 	});
 
-	it("does not guess a Chinese script from ambiguous or Simplified tags", () => {
+	it("routes Simplified Chinese script and region tags to zh-Hans", () => {
 		for (const tag of [
-			"zh",
-			"zh-CN",
-			"zh-SG",
 			"zh-Hans",
 			"zh-Hans-CN",
+			"zh-Hans-SG",
 			"zh-Hans-TW",
+			"zh-CN",
+			"zh-SG",
+			"zh-MY",
 			"zh-CN-x-hk",
-			"zh-x-tw",
 		]) {
+			expect(matchLocale(tag), tag).toBe("zh-Hans");
+		}
+	});
+
+	it("lets the explicit script win over the region for Chinese", () => {
+		expect(matchLocale("zh-Hant-CN")).toBe("zh-Hant");
+		expect(matchLocale("zh-Hans-HK")).toBe("zh-Hans");
+	});
+
+	it("does not guess a Chinese script from ambiguous tags", () => {
+		for (const tag of ["zh", "zh-x-tw", "zh-US", "zh-XX"]) {
 			expect(matchLocale(tag), tag).toBeUndefined();
 		}
 	});

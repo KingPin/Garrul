@@ -9,6 +9,7 @@ import { nb } from "./nb";
 import { nl } from "./nl";
 import { pl } from "./pl";
 import { pt } from "./pt";
+import { zhHans } from "./zh-Hans";
 import { zhHant } from "./zh-Hant";
 
 export type { StringKey };
@@ -113,6 +114,12 @@ export const LOCALES: Record<string, LocaleMeta> = {
 	// subtag, so a `pt-BR` key would never match a host page's `<html lang="pt">`.
 	// One table serves both variants — see the variant policy in src/i18n/pt.ts.
 	pt: { label: "Portuguese", endonym: "Português", rtl: false, status: "machine-seeded" },
+	"zh-Hans": {
+		label: "Simplified Chinese",
+		endonym: "简体中文",
+		rtl: false,
+		status: "machine-seeded",
+	},
 	"zh-Hant": {
 		label: "Traditional Chinese",
 		endonym: "繁體中文",
@@ -143,6 +150,7 @@ export const TABLES: Record<string, LocaleTable> = {
 	nl,
 	pl,
 	pt,
+	"zh-Hans": zhHans,
 	"zh-Hant": zhHant,
 };
 
