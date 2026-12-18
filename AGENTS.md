@@ -420,12 +420,12 @@ therefore auto-selectable from `<html lang>`; the other eleven are machine-seede
 opt-in per the paragraph above. `ar` renders right-to-left. `pt` is the bare primary subtag and serves
 `pt-BR` and `pt-PT` alike; there is no `pt-BR` entry to match. `zh-Hans`
 serves the explicit Simplified Chinese script and the `zh-CN`, `zh-SG` and
-`zh-MY` regions; it translates the widget only and leaves its server table
-empty, so server-rendered text stays English. `zh-Hant`
+`zh-MY` regions when no script is given. `zh-Hant`
 serves the explicit Traditional Chinese script and the `zh-TW`, `zh-HK` and
 `zh-MO` regions when no script is given; explicit other scripts win over the
 region, and BCP 47 extension subtags are ignored. Ambiguous `zh` and regions
-with no default script fall back to English. Its API error messages stay English.
+with no default script fall back to English. API error messages stay English
+in both.
 `nb` is Bokmål, and the
 macrolanguage tag `no` is aliased onto it, so `no`, `no-NO` and `nb-NO` all
 match. The current list with endonyms is `docs/i18n.md`.

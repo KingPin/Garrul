@@ -1,8 +1,8 @@
 /**
  * Simplified Chinese widget strings (zh-Hans). Machine-seeded; awaiting native-speaker review.
  *
- * 覆盖大陆、新加坡、马来西亚等使用简体中文的地区。只包含读者在评论组件里看到的文字；
- * 服务端文案（API 错误、订阅页、邮件、Atom feed）暂未翻译，按逐键回退机制显示英文。
+ * 覆盖中国大陆、新加坡、马来西亚等使用简体中文的地区。请保持简体字；
+ * API 错误信息在服务端字符串表中有意保留英文。
  */
 import type { WidgetTable } from "./index";
 

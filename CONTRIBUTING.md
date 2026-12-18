@@ -153,10 +153,8 @@ scripts such as Arabic; the widget applies its own direction and uses
 logical layout properties.
 
 Some locales can intentionally leave selected server keys untranslated.
-For example, `zh-Hant` omits `err.*` so API error messages remain English,
-and `zh-Hans` translates the widget only and leaves its server table empty so
-every server-rendered page stays English;
-the normal per-key fallback supplies those English values. Keep that policy
+For example, `zh-Hans` and `zh-Hant` omit `err.*` so API error messages remain
+English; the normal per-key fallback supplies those English values. Keep that policy
 documented in the locale file and `docs/i18n.md`.
 
 Rules:
