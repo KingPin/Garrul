@@ -84,7 +84,6 @@ export const fr = {
 	"w.edit_load_failed": "Impossible de charger ce commentaire pour le modifier.",
 	"w.session_expired": "Votre session a été fermée. Reconnectez-vous ou publiez en tant qu'invité.",
 	"w.delete": "Supprimer",
-	"w.delete_confirm": "Supprimer ce commentaire ?",
 	"w.report": "Signaler",
 	"w.reported": "Signalé, merci",
 	"w.undo": "Annuler",

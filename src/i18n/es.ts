@@ -48,6 +48,7 @@ export const es = {
 
 	// Server-rendered UI strings
 	"ui.deleted": "[eliminado]",
+	"ui.comment_count": { one: "{count} comentario", other: "{count} comentarios" },
 	"ui.subscribe.pending": "Revisa tu correo para confirmar la suscripción.",
 	"ui.subscribe.confirmed": "Suscripción confirmada.",
 

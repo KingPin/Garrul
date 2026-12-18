@@ -12,6 +12,7 @@ import { Hono } from "hono";
 import type { TestApp, } from "./helpers/app";
 import { counts } from "../src/routes/api.counts";
 import { corsAndCsrf } from "../src/lib/cors";
+import { bustSettingsCache } from "../src/lib/settings";
 import {
 	installMockCaches,
 	uninstallMockCaches,
@@ -335,5 +336,82 @@ describe("counts — cache key varies by include set", () => {
 		for (const k of keys) {
 			expect(k.length).toBeLessThan(256);
 		}
+	});
+});
+
+describe("counts — include=labels", () => {
+	// Settings are memoized per isolate; each case seeds its own default_locale.
+	beforeEach(() => bustSettingsCache({ TREE_CACHE: { delete: async () => {} } } as never));
+
+	const seed = (n: number, slug: string): Comment[] =>
+		Array.from({ length: n }, () => ({ post_slug: slug, status: "approved" }));
+	const ruSeed = {
+		comments: [...seed(1, "one"), ...seed(2, "two"), ...seed(5, "five"), ...seed(11, "eleven"), ...seed(21, "twentyone")],
+	};
+	const labelsOf = async (app: TestApp, env: Record<string, unknown>, q: string) =>
+		((await (await get(app, env, q)).json()) as { labels: Record<string, string> }).labels;
+
+	it("labels every requested slug, zero included, with Russian plural forms", async () => {
+		const { app, env } = mkApp(ruSeed);
+		expect(await labelsOf(app, env, "/?slugs=zero,one,two,five,eleven,twentyone&include=labels&lang=ru")).toEqual({
+			zero: "0 комментариев",
+			one: "1 комментарий",
+			two: "2 комментария",
+			five: "5 комментариев",
+			eleven: "11 комментариев",
+			twentyone: "21 комментарий",
+		});
+	});
+
+	it("keys the edge cache on the locale, so one site's language never reaches another", async () => {
+		const { app, env } = mkApp(ruSeed);
+		expect((await labelsOf(app, env, "/?slugs=five&include=labels&lang=ru")).five).toBe("5 комментариев");
+		expect((await labelsOf(app, env, "/?slugs=five&include=labels")).five).toBe("5 comments");
+	});
+
+	it("never auto-selects a machine-seeded locale from the host-page hint", async () => {
+		const { app, env } = mkApp(ruSeed);
+		expect((await labelsOf(app, env, "/?slugs=one&include=labels&hl=ru")).one).toBe("1 comment");
+		expect((await labelsOf(app, env, "/?slugs=two&include=labels&hl=pl")).two).toBe("2 komentarze");
+	});
+
+	it("follows the operator's default_locale when no lang is sent", async () => {
+		const { app, env } = mkApp({ ...ruSeed, settings: { default_locale: "ru" } });
+		expect((await labelsOf(app, env, "/?slugs=two&include=labels")).two).toBe("2 комментария");
+	});
+
+	it("leaves a call without labels byte-identical", async () => {
+		const { app, env } = mkApp(ruSeed);
+		expect(await (await get(app, env, "/?slugs=one&lang=ru")).json()).toEqual({ counts: { one: 1 } });
+	});
+
+	it("labels zero-comment Object.prototype slug names without reading inherited properties", async () => {
+		const { app, env } = mkApp({ comments: [] });
+		const zeroRes = await get(app, env, "/?slugs=__proto__,constructor,toString&include=labels");
+		expect(zeroRes.status).toBe(200);
+		const zeroBody = (await zeroRes.json()) as {
+			counts: Record<string, number>;
+			labels: Record<string, string>;
+		};
+		for (const slug of ["__proto__", "constructor", "toString"]) {
+			expect(Object.hasOwn(zeroBody.labels, slug)).toBe(true);
+			expect(Object.getOwnPropertyDescriptor(zeroBody.labels, slug)?.value).toBe("0 comments");
+		}
+	});
+
+	it("preserves non-zero counts and labels for __proto__ alongside zero-comment prototype slugs", async () => {
+		const { app, env } = mkApp({ comments: seed(2, "__proto__") });
+		const res = await get(app, env, "/?slugs=__proto__,constructor,toString&include=labels");
+		expect(res.status).toBe(200);
+		const body = (await res.json()) as {
+			counts: Record<string, number>;
+			labels: Record<string, string>;
+		};
+		expect(Object.hasOwn(body.counts, "__proto__")).toBe(true);
+		expect(Object.getOwnPropertyDescriptor(body.counts, "__proto__")?.value).toBe(2);
+		expect(Object.hasOwn(body.labels, "__proto__")).toBe(true);
+		expect(Object.getOwnPropertyDescriptor(body.labels, "__proto__")?.value).toBe("2 comments");
+		expect(body.labels.constructor).toBe("0 comments");
+		expect(body.labels.toString).toBe("0 comments");
 	});
 });

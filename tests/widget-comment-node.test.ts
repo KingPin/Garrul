@@ -20,6 +20,7 @@ import {
 	type PostedEcho,
 	type SwapCtx,
 	type TreeNode,
+	deletionHoldsFocus,
 	expandShowMoreFocus,
 	mergeEdited,
 	readPostedEcho,
@@ -463,5 +464,41 @@ describe("expandShowMoreFocus", () => {
 
 		expect(removed).toBe(true);
 		expect(focused).toBe(0);
+	});
+});
+
+describe("deletionHoldsFocus", () => {
+	type FakeNode = { contains(other: FakeNode | null): boolean };
+	const makeLeaf = (): FakeNode => {
+		const node: FakeNode = { contains: (other) => other === node };
+		return node;
+	};
+	const makeContainer = (...children: FakeNode[]): FakeNode => {
+		const node: FakeNode = {
+			contains: (other) => other === node || children.some((c) => c.contains(other)),
+		};
+		return node;
+	};
+
+	it("returns false when active is null or inside another comment's reply form", () => {
+		const undoBtn = makeLeaf();
+		const mark = makeContainer(undoBtn);
+		const thread = makeContainer(mark);
+		const otherReplyTextarea = makeLeaf();
+
+		expect(deletionHoldsFocus(null, mark, thread)).toBe(false);
+		expect(deletionHoldsFocus(otherReplyTextarea, mark, thread)).toBe(false);
+	});
+
+	it("returns true when active is on the deletion mark, its Undo button, or inside the removed thread", () => {
+		const undoBtn = makeLeaf();
+		const mark = makeContainer(undoBtn);
+		const replyBtn = makeLeaf();
+		const thread = makeContainer(mark, replyBtn);
+
+		expect(deletionHoldsFocus(mark, mark, thread)).toBe(true);
+		expect(deletionHoldsFocus(undoBtn, mark, thread)).toBe(true);
+		expect(deletionHoldsFocus(replyBtn, null, thread)).toBe(true);
+		expect(deletionHoldsFocus(thread, null, thread)).toBe(true);
 	});
 });

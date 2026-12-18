@@ -415,8 +415,8 @@ Regional tags match their base language (`de-AT` → `de`), and anything
 unrecognized falls back to English rather than failing the mount.
 
 Shipped tags: `en` (source) plus `ar`, `de`, `es`, `fr`, `it`, `ja`, `nb`,
-`nl`, `pl`, `pt`, `zh-Hans` and `zh-Hant`. `nb` and `pl` are reviewed and therefore
-auto-selectable from `<html lang>`; the other ten are machine-seeded and
+`nl`, `pl`, `pt`, `ru`, `zh-Hans` and `zh-Hant`. `nb` and `pl` are reviewed and
+therefore auto-selectable from `<html lang>`; the other eleven are machine-seeded and
 opt-in per the paragraph above. `ar` renders right-to-left. `pt` is the bare primary subtag and serves
 `pt-BR` and `pt-PT` alike; there is no `pt-BR` entry to match. `zh-Hans`
 serves the explicit Simplified Chinese script and the `zh-CN`, `zh-SG` and
@@ -880,11 +880,14 @@ redraw with its text, restored from the saved draft.
 
 ### Deleting your own comment (since v2.9.0)
 
-Delete asks for confirmation **in place**: the button becomes
-"Delete this comment? [Delete] [Cancel]" in the same row. Focus lands on
-Cancel, and `Escape` backs out. Before v2.9.0 this was `window.confirm()`,
-which is suppressed entirely in some webviews and in cross-origin iframes
-without user activation — where the button appeared to do nothing.
+Delete is one click with an **Undo window**, the same pattern as Report: the
+button becomes "Comment deleted · [Undo]" and nothing is sent for 5 seconds.
+Undo restores the button with no request made. The timer lives in the pending
+registry (`src/widget/pending-action.ts`), so a re-render redraws the mark,
+and leaving the page sends the delete at once with `keepalive`. Until v2.53
+this was an in-place "Delete this comment? [Delete] [Cancel]" confirm, and
+before v2.9.0 a `window.confirm()`, which some webviews and cross-origin
+iframes suppress.
 
 `DELETE /api/v1/comments/:id` answers
 `{ ok: true, root_id, thread }`: the id of the deleted comment's top-level
@@ -1022,7 +1025,9 @@ see AGENTS-OPERATE.md §5) control the volume:
   pre-v1.11.0 installs rendered up to ~100 at once — set `COMMENTS_PER_PAGE=100`
   to restore that.
 - **Per-comment collapse.** Any comment with replies gets a `▸`/`▾` toggle that
-  folds its reply subtree — always present, no setting needed.
+  folds its reply subtree — always present, no setting needed. A **"Collapse
+  all" / "Expand all"** button beside the sort selector drives every toggle at
+  once; it is hidden while no comment on the page has replies.
 - **"Show N more replies."** Each parent renders the first `REPLIES_PER_THREAD`
   replies (default **3**) then a button to reveal the rest. `0` = show all.
 - **Auto-collapse depth.** Replies at `AUTO_COLLAPSE_DEPTH` or deeper (default
@@ -1548,7 +1553,13 @@ CORS gate.)
 ### Comment counts on listing pages
 
 The widget itself only renders the current page's thread. For an index
-or archive page that needs counts next to each post link, hit
+or archive page, the simplest route (since v2.53) is `count.js`: put
+`data-garrul-count="<slug>"` on each badge and load
+`<script src="{{INSTANCE_URL}}/count.js" async></script>` once. It replaces
+each badge's text with the localized, pluralized label (`data-lang` on the
+script tag picks the locale, as on the widget). See `docs/embedding.md`.
+For custom rendering,
+hit
 `GET {{INSTANCE_URL}}/api/v1/counts?slugs=slug-a,slug-b,slug-c` and
 replace your link badges client-side. Response is
 `{ "counts": { "slug-a": 12 } }` — slugs with zero comments are omitted,
@@ -1564,6 +1575,14 @@ unchanged (backward compatible); each extra is added only when requested
 The `kind` keys are the vocabulary listed under *Voting and reactions*
 above; note that `like` became `fire` in v2.10.0, so a listing page
 reading `reactions[slug].like` needs updating.
+
+`&include=labels` (since v2.53) adds `labels: { slug: "5 comments" }` for
+**every** requested slug, zero included, already pluralized in the
+negotiated locale (`ui.comment_count`). Negotiation is the widget's:
+`&lang=` (explicit), then the operator's `default_locale`, then `&hl=` (the
+host page's `<html lang>`, reviewed locales only). Russian gets
+"1 комментарий / 2 комментария / 5 комментариев" without the host page
+knowing the rules. The locale is part of the edge-cache key.
 
 ### `*.workers.dev`
 

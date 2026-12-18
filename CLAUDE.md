@@ -10,7 +10,7 @@ Self-hosted comment system on Cloudflare Workers + D1 + KV + Turnstile. Conventi
 - **Edge cache**: the comment-tree response cache and the rate limiter use the Cache API (`caches.default`) — `src/lib/response-cache.ts`, `src/lib/ratelimit.ts`. `TREE_CACHE` is kept for historical reasons; `RATE_LIMITS` is deprecated/optional and no longer provisioned on new installs.
 - **Anti-spam**: Turnstile, plus `src/lib/spam/` (heuristics, blocklist, Akismet, Workers AI).
 - **Email**: Resend and Brevo are the adapters (`src/lib/email.ts`), picked by `EMAIL_PROVIDER`; `emailConfigured()` is the one provider+key gate.
-- **Widget**: vanilla TypeScript, no framework, esbuild. Budget: `embed.js` ≤ 30 KB gzipped. A second bundle, `embed-highlight.js` (the lazy code highlighter), has its own 40 KB gzipped budget and loads only for tagged code blocks. A third, `embed-upload.js` (lazy image compression), has an 8 KB budget and loads only when a reader attaches an image. CSS lives in `src/widget/styles.css` and is minified into `styles.gen.ts` at build time, so comments there are free.
+- **Widget**: vanilla TypeScript, no framework, esbuild. Budget: `embed.js` ≤ 30 KB gzipped. A second bundle, `embed-highlight.js` (the lazy code highlighter), has its own 40 KB gzipped budget and loads only for tagged code blocks. A third, `embed-upload.js` (lazy image compression), has an 8 KB budget and loads only when a reader attaches an image. A fourth, `count.js` (post-list "N comments" labels, `src/widget/count.ts`), has a 2 KB budget and is loaded by host pages, never by the widget. CSS lives in `src/widget/styles.css` and is minified into `styles.gen.ts` at build time, so comments there are free.
 - **Admin UI**: server-rendered HTML (Hono JSX) + Alpine.js. English-only by design, as is the Telegram bot.
 - **Tests**: Vitest, plain `node` pool. D1/KV are hand-rolled in-memory stubs in `tests/helpers/`, *not* Miniflare. `@cloudflare/vitest-pool-workers` is deliberately not a dependency until integration tests move to the Workers pool (see the header of `vitest.config.ts`).
 
@@ -29,7 +29,7 @@ src/
                   ip-hash, webhook*, email, tree-cache, moderation, …
     import/       core.ts (source-agnostic importer) + one adapter per source
     spam/         heuristics, blocklist, akismet, workers-ai
-  i18n/           per-locale string tables (en + 11), widget/ mirrors them for the
+  i18n/           per-locale string tables (en + 12), widget/ mirrors them for the
                   widget surface, negotiate.ts (resolveLocale), tFor()
   widget/         embed.ts (source) → embed.bundled.ts (generated); boot.ts is the
                   DOM-free mount/fallback logic and the only browser-free testable part

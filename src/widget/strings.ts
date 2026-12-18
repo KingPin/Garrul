@@ -126,7 +126,8 @@ export const EN = {
 	"w.edit_load_failed": "Could not load this comment for editing.",
 	"w.session_expired": "You were signed out. Sign in again or post as a guest.",
 	"w.delete": "Delete",
-	"w.delete_confirm": "Delete this comment?",
+	// Shown with an Undo button for a few seconds before the delete is sent.
+	"w.delete_done": "Comment deleted",
 	"w.report": "Report",
 	"w.reported": "Reported, thanks",
 	"w.undo": "Undo",
@@ -158,6 +159,9 @@ export const EN = {
 	// ── The thread ──────────────────────────────────────────────────────────
 	"w.replies": { one: "{n} reply", other: "{n} replies" },
 	"w.more_replies": { one: "Show {n} more reply", other: "Show {n} more replies" },
+	// Thread-bar button that folds (or unfolds) every reply list at once.
+	"w.collapse_all": "Collapse all",
+	"w.expand_all": "Expand all",
 	"w.loading_comments": "Loading comments",
 	"w.permalink": "Permalink to @{name}'s comment, {time}",
 	"w.permalink_missing": "That comment is not available.",

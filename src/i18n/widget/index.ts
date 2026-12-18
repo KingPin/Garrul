@@ -23,6 +23,7 @@ import { nb } from "./nb";
 import { nl } from "./nl";
 import { pl } from "./pl";
 import { pt } from "./pt";
+import { ru } from "./ru";
 import { zhHans } from "./zh-Hans";
 import { zhHant } from "./zh-Hant";
 
@@ -40,6 +41,7 @@ export const WIDGET_TABLES: Record<string, WidgetTable> = {
 	nl,
 	pl,
 	pt,
+	ru,
 	"zh-Hans": zhHans,
 	"zh-Hant": zhHant,
 };

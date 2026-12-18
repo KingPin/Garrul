@@ -69,6 +69,7 @@ export const pt = {
 
 	// Server-rendered UI strings
 	"ui.deleted": "[apagado]",
+	"ui.comment_count": { one: "{count} comentário", other: "{count} comentários" },
 	"ui.subscribe.pending": "Verifique a caixa de entrada para confirmar a inscrição.",
 	"ui.subscribe.confirmed": "Inscrição confirmada.",
 

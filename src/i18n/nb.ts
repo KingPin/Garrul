@@ -63,6 +63,8 @@ export const nb = {
 
 	// Server-rendered UI strings
 	"ui.deleted": "[slettet]",
+	// Added after the native review in PR #125: unreviewed.
+	"ui.comment_count": { one: "{count} kommentar", other: "{count} kommentarer" },
 	"ui.subscribe.pending": "Sjekk innboksen for å bekrefte abonnementet.",
 	"ui.subscribe.confirmed": "Abonnementet er bekreftet.",
 

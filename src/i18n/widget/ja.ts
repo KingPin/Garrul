@@ -109,7 +109,6 @@ export const ja = {
 	"w.edit_load_failed": "このコメントを編集用に読み込めませんでした。",
 	"w.session_expired": "ログアウトされました。もう一度ログインするか、ゲストとして投稿してください。",
 	"w.delete": "削除",
-	"w.delete_confirm": "このコメントを削除しますか？",
 	"w.report": "報告",
 	"w.reported": "報告しました。ありがとうございます",
 	"w.undo": "元に戻す",

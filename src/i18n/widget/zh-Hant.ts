@@ -73,7 +73,6 @@ export const zhHant = {
 	"w.edit_load_failed": "無法載入這則留言以供編輯。",
 	"w.session_expired": "你已登出。請重新登入，或以訪客身分發佈。",
 	"w.delete": "刪除",
-	"w.delete_confirm": "確定要刪除這則留言嗎？",
 	"w.report": "檢舉",
 	"w.reported": "已檢舉，謝謝",
 	"w.undo": "復原",

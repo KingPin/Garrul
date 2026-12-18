@@ -11,6 +11,7 @@ import type { LocaleTable } from "./index";
 export const zhHant = {
 	// Server-rendered UI strings
 	"ui.deleted": "[已刪除]",
+	"ui.comment_count": { other: "{count} 則留言" },
 	"ui.subscribe.pending": "請查看收件匣以確認訂閱。",
 	"ui.subscribe.confirmed": "訂閱已確認。",
 

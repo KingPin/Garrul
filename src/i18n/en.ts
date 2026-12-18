@@ -38,6 +38,8 @@ export const en = {
 	// `ui.*` keys "for widget templates" that the widget never imported while
 	// it kept its own hardcoded twins; they were pure decoys and are gone.
 	"ui.deleted": "[deleted]",
+	// The "N comments" label /count.js writes into a host page's post list.
+	"ui.comment_count": { one: "{count} comment", other: "{count} comments" },
 	"ui.subscribe.pending": "Check your inbox to confirm your subscription.",
 	"ui.subscribe.confirmed": "Subscription confirmed.",
 
