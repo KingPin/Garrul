@@ -24,6 +24,7 @@ import { nl } from "./nl";
 import { pl } from "./pl";
 import { pt } from "./pt";
 import { ru } from "./ru";
+import { zhHans } from "./zh-Hans";
 import { zhHant } from "./zh-Hant";
 
 /** A locale's overrides. Partial by design; missing keys render English. */
@@ -41,5 +42,6 @@ export const WIDGET_TABLES: Record<string, WidgetTable> = {
 	pl,
 	pt,
 	ru,
+	"zh-Hans": zhHans,
 	"zh-Hant": zhHant,
 };

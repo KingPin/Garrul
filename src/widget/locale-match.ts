@@ -28,16 +28,17 @@ const MACROLANGUAGE_ALIASES: Record<string, string> = { no: "nb" };
 
 /** Chinese regions that use Traditional Chinese when no script is specified. */
 const TRADITIONAL_CHINESE_REGIONS = new Set(["tw", "hk", "mo"]);
+/** Chinese regions that use Simplified Chinese when no script is specified. */
+const SIMPLIFIED_CHINESE_REGIONS = new Set(["cn", "sg", "my"]);
 
 /**
  * Resolve Chinese script and region subtags without reading BCP 47 extensions.
  * An explicit script wins over the region: `zh-Hans-TW` must not become
- * Traditional Chinese just because its region is Taiwan.
+ * Traditional Chinese just because its region is Taiwan, and `zh-Hant-CN` stays
+ * Traditional. A bare `zh` or a region with no default script is left to the
+ * caller's English fallback.
  */
-const traditionalChineseLocale = (
-	keys: readonly string[],
-	subtags: string[],
-): string | undefined => {
+const chineseLocale = (keys: readonly string[], subtags: string[]): string | undefined => {
 	if (subtags[0] !== "zh") return undefined;
 
 	// Extension sequences begin with a singleton (`u`, `x`, etc.). Their values
@@ -50,14 +51,18 @@ const traditionalChineseLocale = (
 	const second = languageSubtags[1];
 	const hasScript = second !== undefined && /^[a-z]{4}$/.test(second);
 	if (hasScript) {
-		if (second !== "hant") return undefined;
-		return canonical(keys, "zh-hant");
+		if (second === "hant") return canonical(keys, "zh-hant");
+		if (second === "hans") return canonical(keys, "zh-hans");
+		return undefined;
 	}
 
-	return TRADITIONAL_CHINESE_REGIONS.has(second ?? "") ? canonical(keys, "zh-hant") : undefined;
+	const region = second ?? "";
+	if (TRADITIONAL_CHINESE_REGIONS.has(region)) return canonical(keys, "zh-hant");
+	if (SIMPLIFIED_CHINESE_REGIONS.has(region)) return canonical(keys, "zh-hans");
+	return undefined;
 };
 
-/** Exact match first, then Traditional Chinese, then the primary subtag. */
+/** Exact match first, then Chinese script/region, then the primary subtag. */
 export const matchLocaleIn = (
 	keys: readonly string[],
 	raw: string | null | undefined,
@@ -67,8 +72,8 @@ export const matchLocaleIn = (
 	if (!tag || tag.length > MAX_TAG_LENGTH) return undefined;
 	const exact = canonical(keys, tag);
 	if (exact) return exact;
-	const traditionalChinese = traditionalChineseLocale(keys, tag.split("-"));
-	if (traditionalChinese) return traditionalChinese;
+	const chinese = chineseLocale(keys, tag.split("-"));
+	if (chinese) return chinese;
 	const primary = tag.split("-")[0];
 	return primary ? canonical(keys, MACROLANGUAGE_ALIASES[primary] ?? primary) : undefined;
 };

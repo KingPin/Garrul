@@ -10,6 +10,7 @@ import { nl } from "./nl";
 import { pl } from "./pl";
 import { pt } from "./pt";
 import { ru } from "./ru";
+import { zhHans } from "./zh-Hans";
 import { zhHant } from "./zh-Hant";
 
 export type { StringKey };
@@ -115,6 +116,14 @@ export const LOCALES: Record<string, LocaleMeta> = {
 	// One table serves both variants — see the variant policy in src/i18n/pt.ts.
 	pt: { label: "Portuguese", endonym: "Português", rtl: false, status: "machine-seeded" },
 	ru: { label: "Russian", endonym: "Русский", rtl: false, status: "machine-seeded" },
+	// Reviewed by @hotbob011, a native speaker, in PR #286, who also maintains it.
+	"zh-Hans": {
+		label: "Simplified Chinese",
+		endonym: "简体中文",
+		rtl: false,
+		status: "reviewed",
+		maintainer: "@hotbob011",
+	},
 	"zh-Hant": {
 		label: "Traditional Chinese",
 		endonym: "繁體中文",
@@ -146,6 +155,7 @@ export const TABLES: Record<string, LocaleTable> = {
 	pl,
 	pt,
 	ru,
+	"zh-Hans": zhHans,
 	"zh-Hant": zhHant,
 };
 
