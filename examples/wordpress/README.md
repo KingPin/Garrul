@@ -88,8 +88,11 @@ useful for a single demo page.
   recipes rather than correctness.
 - WordPress core's comment count helpers (`comments_number`,
   `get_comments_number`) won't reflect Garrul comments. If you want the
-  count badge in your post list, fetch `GET /api/v1/counts?slugs=a,b,c`
-  from your theme footer JS and replace `.comments-link` text yourself.
+  count badge in your post list, add `data-garrul-count="<slug>"` to each
+  `.comments-link` and load `count.js` once from your theme footer — it
+  writes a localized "5 comments" label into each one (see
+  `docs/embedding.md`). For custom rendering, fetch
+  `GET /api/v1/counts?slugs=a,b,c` yourself.
   The response is `{ "counts": { "a": 12 } }` — slugs with zero comments
   are omitted, so default a missing key to 0.
 - To also show page-level engagement (only if you've enabled the

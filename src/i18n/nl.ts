@@ -59,6 +59,7 @@ export const nl = {
 
 	// Server-rendered UI strings
 	"ui.deleted": "[verwijderd]",
+	"ui.comment_count": { one: "{count} reactie", other: "{count} reacties" },
 	"ui.subscribe.pending": "Bevestig het abonnement via de e-mail in je inbox.",
 	"ui.subscribe.confirmed": "Abonnement bevestigd.",
 

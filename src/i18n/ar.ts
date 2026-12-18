@@ -33,6 +33,15 @@ export const ar = {
 
 	// Server-rendered reader UI
 	"ui.deleted": "[محذوف]",
+	// Arabic selects all six categories for realistic counts (0 is `zero`).
+	"ui.comment_count": {
+		zero: "لا توجد تعليقات",
+		one: "تعليق واحد",
+		two: "تعليقان",
+		few: "{count} تعليقات",
+		many: "{count} تعليقًا",
+		other: "{count} تعليق",
+	},
 	"ui.subscribe.pending": "تحقق من بريدك الوارد لتأكيد الاشتراك.",
 	"ui.subscribe.confirmed": "تم تأكيد الاشتراك.",
 	"ui.subscribe.link_expired": "انتهت صلاحية الرابط أو سبق استخدامه.",

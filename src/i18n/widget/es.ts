@@ -82,7 +82,6 @@ export const es = {
 	"w.edit_load_failed": "No se pudo cargar este comentario para editarlo.",
 	"w.session_expired": "Se cerró tu sesión. Vuelve a iniciar sesión o publica como invitado.",
 	"w.delete": "Eliminar",
-	"w.delete_confirm": "¿Eliminar este comentario?",
 	"w.report": "Denunciar",
 	"w.reported": "Denunciado, gracias",
 	"w.undo": "Deshacer",

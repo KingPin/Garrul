@@ -115,7 +115,6 @@ export const pl = {
 	"w.edit_load_failed": "Nie można wczytać tego komentarza do edycji.",
 	"w.session_expired": "Zostałeś wylogowany. Zaloguj się ponownie lub opublikuj jako gość.",
 	"w.delete": "Usuń",
-	"w.delete_confirm": "Usunąć ten komentarz?",
 	"w.report": "Zgłoś",
 	"w.reported": "Zgłoszono, dzięki",
 	"w.undo": "Cofnij",

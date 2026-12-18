@@ -65,6 +65,7 @@ export const ja = {
 
 	// Server-rendered UI strings
 	"ui.deleted": "[削除済み]",
+	"ui.comment_count": { other: "{count} 件のコメント" },
 	"ui.subscribe.pending": "受信トレイを確認して登録を完了してください。",
 	"ui.subscribe.confirmed": "登録が完了しました。",
 

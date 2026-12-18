@@ -59,6 +59,14 @@ export const pl = {
 
 	// Server-rendered UI strings
 	"ui.deleted": "[usunięty]",
+	// Added after the native review in PR #125: unreviewed. 1 komentarz,
+	// 2 komentarze, 5 komentarzy; `many` is what 0 and 5–21 select.
+	"ui.comment_count": {
+		one: "{count} komentarz",
+		few: "{count} komentarze",
+		many: "{count} komentarzy",
+		other: "{count} komentarza",
+	},
 	"ui.subscribe.pending": "Sprawdź skrzynkę, aby potwierdzić subskrypcję.",
 	"ui.subscribe.confirmed": "Subskrypcja potwierdzona.",
 

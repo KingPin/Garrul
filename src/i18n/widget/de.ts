@@ -85,7 +85,6 @@ export const de = {
 	"w.edit_load_failed": "Dieser Kommentar konnte nicht zum Bearbeiten geladen werden.",
 	"w.session_expired": "Die Sitzung wurde beendet. Erneut anmelden oder als Gast posten.",
 	"w.delete": "Löschen",
-	"w.delete_confirm": "Diesen Kommentar löschen?",
 	"w.report": "Melden",
 	"w.reported": "Gemeldet, danke",
 	"w.undo": "Rückgängig",

@@ -77,6 +77,7 @@ import {
 	type SwapCtx,
 	type TreeAuthor,
 	type TreeNode,
+	deletionHoldsFocus,
 	expandShowMoreFocus,
 	mergeEdited,
 	prependAnchor,
@@ -432,6 +433,11 @@ const unsubRowUi = new Map<
 	{ isConnected(): boolean; sent(): void; fail(msg: string): void }
 >();
 const unsubbing = new Set<string>();
+// Live ActionStatus per `.gr-actions` row and in-flight delayed actions, so
+// failures after an Undo window route to the row on screen (even if a
+// re-render replaced the row mid-flight).
+const rowStatusOf = new WeakMap<HTMLElement, ActionStatus>();
+const inFlightActions = new Set<string>();
 
 const markHasFocus = (mark: HTMLElement): boolean => {
 	const active = (mark.getRootNode() as Document | ShadowRoot).activeElement;
@@ -2338,6 +2344,20 @@ const buildActions = (
 	status: ActionStatus,
 ): HTMLElement => {
 	const row = el("div", "gr-actions");
+	rowStatusOf.set(row, status);
+	// A delayed action settles after its Undo window, when a re-render may have
+	// replaced this row: route errors and marks to the row on screen, not this one.
+	const liveRow = (): HTMLElement | null =>
+		ctx.root
+			.getElementById(commentAnchorId(n.id))
+			?.querySelector<HTMLElement>(":scope > .gr-comment .gr-actions") ?? null;
+	const liveStatus = (): ActionStatus | null => {
+		const live = liveRow();
+		if (live) return rowStatusOf.get(live) ?? status;
+		return row.isConnected ? status : null;
+	};
+	const liveMark = (): HTMLElement | null =>
+		liveRow()?.querySelector<HTMLElement>(".gr-reported") ?? null;
 
 	// `can_reply` is server-computed from the real stored depth. Past the flatten
 	// threshold every node reports depth 4, so the old `n.depth < 4` test dead-ended
@@ -2373,99 +2393,84 @@ const buildActions = (
 	if (isOwn) {
 		const delBtn = el("button", undefined, s("w.delete"));
 		delBtn.type = "button";
-		delBtn.addEventListener("click", () => {
-			// Two steps in place, not window.confirm(). A native dialog is
-			// unstyleable, says the *page's* origin rather than the site's name,
-			// and is suppressed outright in some webviews and in cross-origin
-			// iframes with no user-activation — where the old code silently did
-			// nothing at all. This is the same in-place replacement the Report
-			// button already does, so it needs no modal layer.
-			const confirmWrap = el("span", "gr-confirm");
-			const yes = el("button", "gr-confirm-yes", s("w.delete"));
-			yes.type = "button";
-			const no = el("button", undefined, s("w.cancel"));
-			no.type = "button";
-			const prompt = el("span", undefined, s("w.delete_confirm"));
-			// Not a live region: the prompt is inserted already populated, which
-			// is the case a live region never announces (see the statusBox
-			// docstring above). Focus is about to move to Cancel regardless, so
-			// aria-describedby on both buttons announces it deterministically
-			// instead.
-			prompt.id = nextId("gr-confirm");
-			yes.setAttribute("aria-describedby", prompt.id);
-			no.setAttribute("aria-describedby", prompt.id);
-			confirmWrap.append(prompt, yes, no);
-			delBtn.replaceWith(confirmWrap);
-			// Replacing the focused button drops focus to <body>, stranding a
-			// keyboard user mid-thread. Land on Cancel: for a destructive action
-			// the safe option is the one a stray Enter should hit.
-			no.focus();
-
-			const dismiss = (): void => {
-				confirmWrap.replaceWith(delBtn);
-				delBtn.focus();
-			};
-			no.addEventListener("click", dismiss);
-			confirmWrap.addEventListener("keydown", (e) => {
-				if (e.key !== "Escape") return;
-				e.preventDefault();
-				e.stopPropagation();
-				dismiss();
-			});
-
-			yes.addEventListener("click", async () => {
-				yes.disabled = true;
-				no.disabled = true;
-				let failure: unknown = null;
-				let failBody: { error?: string } | null = null;
-				// Set once the server has confirmed the delete. A throw after that
-				// is a render problem, not a failed delete: reload, never "failed".
-				let landed = false;
-				const seq = bumpMutation(ctx.root);
+		const key = `delete:${n.id}`;
+		// Delete is delayed REPORT_UNDO_MS, like Report: one click shows
+		// "Comment deleted · Undo" and nothing is sent until the window closes, so
+		// a misclick costs nothing. That window replaces the old in-place "Delete
+		// this comment?" confirm. The timer lives in the pending registry, so a
+		// re-render redraws the mark (pendingFor below), and leaving the page sends
+		// the delete at once (keepalive) so a deliberate one is not lost.
+		const showDeleting = (pending: Pending | null): HTMLElement =>
+			undoMark(s("w.delete_done"), `gr-del-${n.id}`, delBtn, pending);
+		const send = async (): Promise<void> => {
+			inFlightActions.add(key);
+			const mark0 = liveMark();
+			if (mark0) retireUndo(mark0, s("w.delete_done"));
+			let failure: unknown = null;
+			let failBody: { error?: string } | null = null;
+			// Set once the server has confirmed the delete. A throw after that
+			// is a render problem, not a failed delete: reload, never "failed".
+			let landed = false;
+			const seq = bumpMutation(ctx.root);
+			try {
+				let res: Response;
 				try {
-					const res = await apiFetch(
+					res = await apiFetch(
 						ctx.apiBase,
 						`/api/v1/comments/${encodeURIComponent(n.id)}`,
-						{ method: "DELETE" },
+						{ method: "DELETE", keepalive: true },
 					);
-					if (res.ok) {
-						landed = true;
-						// The server answers with the re-rendered thread (null: pruned
-						// whole), so only that thread changes and the reader keeps
-						// their place. No `thread` key is a Worker older than this
-						// widget: reload as before.
-						const json = (await res.json().catch(() => ({}))) as {
-							root_id?: string;
-							thread?: TreeNode | null;
-						};
-						const threadEl = ctx.root.getElementById(commentAnchorId(json.root_id ?? ""));
-						const next = threadEl?.nextElementSibling;
-						const prev = threadEl?.previousElementSibling;
-						// Removing the page's only thread would leave a bare list with no
-						// "no comments yet": reload for that one.
-						// A later delete, post or edit meanwhile: this snapshot may predate it.
+				} finally {
+					inFlightActions.delete(key);
+				}
+				if (res.ok) {
+					landed = true;
+					// The server answers with the re-rendered thread (null: pruned
+					// whole), so only that thread changes and the reader keeps
+					// their place. No `thread` key is a Worker older than this
+					// widget: reload as before.
+					const json = (await res.json().catch(() => ({}))) as {
+						root_id?: string;
+						thread?: TreeNode | null;
+					};
+					const threadEl = ctx.root.getElementById(commentAnchorId(json.root_id ?? ""));
+					const next = threadEl?.nextElementSibling;
+					const prev = threadEl?.previousElementSibling;
+					const hadFocus = deletionHoldsFocus(
+						ctx.root.activeElement,
+						liveMark(),
+						threadEl ?? ctx.root.getElementById(commentAnchorId(n.id)),
+					);
+					// Removing the page's only thread would leave a bare list with no
+					// "no comments yet": reload for that one.
+					// A later delete, post or edit meanwhile: this snapshot may predate it.
+					if (
+						json.root_id &&
+						json.thread !== undefined &&
+						mutationSeq.get(ctx.root) === seq &&
+						(json.thread ||
+							ctx.root.querySelectorAll(".gr-list > .gr-thread").length > 1) &&
+						replaceThreadInPlace(swapCtx(mountCtx.get(ctx.root) ?? ctx), json.root_id, json.thread)
+					) {
+						// Focus only, no announcement: landing on the tombstone (or
+						// what is left of the thread) is the confirmation for
+						// assistive tech. A thread that went away hands focus to the
+						// adjacent thread's control, or composer/toolbar if none remain.
 						if (
-							json.root_id &&
-							json.thread !== undefined &&
-							mutationSeq.get(ctx.root) === seq &&
-							(json.thread ||
-								ctx.root.querySelectorAll(".gr-list > .gr-thread").length > 1) &&
-							replaceThreadInPlace(swapCtx(ctx), json.root_id, json.thread)
+							hadFocus &&
+							!focusPostedComment(ctx.root, n.id) &&
+							!focusPostedComment(ctx.root, json.root_id)
 						) {
-							// Focus only, no announcement: landing on the tombstone (or
-							// what is left of the thread) is the confirmation for
-							// assistive tech. A thread that went away hands focus to the
-							// adjacent thread's control, or composer/toolbar if none remain.
-							if (!focusPostedComment(ctx.root, n.id) && !focusPostedComment(ctx.root, json.root_id)) {
-								const fallback =
-									(next ?? prev)?.querySelector<HTMLElement>("button, a[href]") ??
-									ctx.root.querySelector<HTMLElement>(
-										".gr-body-input, .gr-subscribe-btn, #gr-sort-select",
-									);
-								fallback?.focus();
-							}
-							return;
+							const fallback =
+								(next ?? prev)?.querySelector<HTMLElement>("button, a[href]") ??
+								ctx.root.querySelector<HTMLElement>(
+									".gr-body-input, .gr-subscribe-btn, #gr-sort-select",
+								);
+							fallback?.focus();
 						}
+						return;
+					}
+					if (hadFocus) {
 						if (!json.thread && ctx.root.querySelectorAll(".gr-list > .gr-thread").length <= 1) {
 							revealAfterReload(
 								ctx.root,
@@ -2476,31 +2481,41 @@ const buildActions = (
 						} else {
 							ctx.revealAfterReload(n.id);
 						}
-						ctx.reload();
-						return;
 					}
-					failBody = await res.json().catch(() => null);
-					if (sessionLost(res, null, true)) {
-						ctx.revealAfterReload(null, s("w.session_expired"));
-						ctx.reload();
-						return;
-					}
-				} catch (err) {
-					if (landed) {
-						ctx.reload();
-						return;
-					}
-					// Network failure — same handling as a refusal below.
-					failure = err;
+					ctx.reload();
+					return;
 				}
-				// The delete did not happen, so do not leave the row looking like
-				// it is mid-flight. Back out to the button the reader started
-				// from; a second attempt is one click away. Say why beside it.
-				dismiss();
-				status.fail(failure, failBody);
-			});
+				failBody = await res.json().catch(() => null);
+				if (sessionLost(res, null, true)) {
+					ctx.revealAfterReload(null, s("w.session_expired"));
+					ctx.reload();
+					return;
+				}
+			} catch (err) {
+				if (landed) {
+					ctx.reload();
+					return;
+				}
+				// Network failure — same handling as a refusal below.
+				failure = err;
+			}
+			// The delete did not happen: put the button back so a second attempt is
+			// one click away, and say why beside it.
+			const mark = liveMark();
+			if (mark && !delBtn.isConnected) restoreFromMark(mark, delBtn);
+			liveStatus()?.fail(failure, failBody);
+		};
+		delBtn.addEventListener("click", () => {
+			liveStatus()?.clear();
+			const done = showDeleting(schedulePending(key, () => void send(), REPORT_UNDO_MS));
+			delBtn.replaceWith(done);
+			(done.lastElementChild as HTMLElement).focus();
 		});
-		row.appendChild(delBtn);
+		const pending = pendingFor(key);
+		// Rebuilt while a delete is in its Undo window or in flight: no focus grab.
+		if (pending) row.appendChild(showDeleting(pending));
+		else if (inFlightActions.has(key)) row.appendChild(showDeleting(null));
+		else row.appendChild(delBtn);
 	}
 
 	// Report: any reader can flag a visible comment they didn't write. It's
@@ -2518,18 +2533,13 @@ const buildActions = (
 		// this closure, so a re-render that rebuilds this row redraws the same
 		// "Reported · Undo" state (see the pendingFor check below). Leaving the
 		// page sends it at once (keepalive) so a deliberate report is not lost.
-		const showReported = (pending: Pending): HTMLElement =>
+		const showReported = (pending: Pending | null): HTMLElement =>
 			undoMark(s("w.reported"), `gr-rep-${n.id}`, reportBtn, pending);
-		// The settled result must land on the row on screen now, not on the
-		// node this closure was built with (a re-render may have replaced it).
-		const liveReported = (): HTMLElement | null =>
-			ctx.root
-				.getElementById(commentAnchorId(n.id))
-				?.querySelector<HTMLElement>(":scope > .gr-comment .gr-reported") ?? null;
 		const send = async (): Promise<void> => {
+			inFlightActions.add(key);
 			// The report is on its way: retire Undo now so it cannot restore Report
 			// while the POST is in flight. Keep focus on a live node.
-			const done0 = liveReported();
+			const done0 = liveMark();
 			if (done0) retireUndo(done0, s("w.reported"));
 			let ok = false;
 			let failBody: { error?: string } | null = null;
@@ -2543,16 +2553,17 @@ const buildActions = (
 				if (!ok) failBody = await res.json().catch(() => null);
 			} catch (err) {
 				failErr = err;
+			} finally {
+				inFlightActions.delete(key);
 			}
 			if (!ok) {
-				const done = liveReported();
-				if (done) {
-					if (!reportBtn.isConnected) restoreFromMark(done, reportBtn);
-					status.fail(failErr, failBody);
-				}
+				const done = liveMark();
+				if (done && !reportBtn.isConnected) restoreFromMark(done, reportBtn);
+				liveStatus()?.fail(failErr, failBody);
 			}
 		};
 		reportBtn.addEventListener("click", () => {
+			liveStatus()?.clear();
 			const done = showReported(schedulePending(key, send, REPORT_UNDO_MS));
 			reportBtn.replaceWith(done);
 			(done.lastElementChild as HTMLElement).focus();
@@ -2561,6 +2572,8 @@ const buildActions = (
 		if (pending) {
 			// Rebuilt while a report is in its Undo window: no focus grab.
 			row.appendChild(showReported(pending));
+		} else if (inFlightActions.has(key)) {
+			row.appendChild(showReported(null));
 		} else {
 			row.appendChild(reportBtn);
 		}
@@ -3284,6 +3297,44 @@ const buildCollapseToggle = (
 			apply();
 		},
 	};
+};
+
+/**
+ * "Collapse all" / "Expand all" for every reply toggle in `list`.
+ *
+ * Drives the per-node toggles by clicking them, so each one's closure state,
+ * caret and aria-expanded stay the single source of truth. The label is the
+ * action the next click performs; it re-syncs whenever a toggle flips or the
+ * list's contents change (load more, an in-place insert or thread swap), so it
+ * never promises the opposite of what happens. Hidden by CSS while the list
+ * holds no toggle (a page with no replies yet).
+ */
+const buildCollapseAll = (list: HTMLElement): HTMLButtonElement => {
+	const btn = el("button", "gr-collapse-all") as HTMLButtonElement;
+	btn.type = "button";
+	const toggles = () => [...list.querySelectorAll<HTMLButtonElement>(".gr-collapse")];
+	// A toggle inside a folded thread is off screen; its expanded state must not
+	// keep the label on "Collapse all" once every visible thread is folded.
+	const shown = (t: HTMLElement) => {
+		for (let e = t.parentElement; e && e !== list; e = e.parentElement) if (e.style.display === "none") return false;
+		return true;
+	};
+	let collapseNext = true;
+	const sync = () => {
+		collapseNext = toggles().some((t) => shown(t) && t.getAttribute("aria-expanded") === "true");
+		btn.textContent = s(collapseNext ? "w.collapse_all" : "w.expand_all");
+	};
+	btn.addEventListener("click", () => {
+		const want = String(!collapseNext);
+		for (const t of toggles()) if (t.getAttribute("aria-expanded") !== want) t.click();
+	});
+	new MutationObserver(sync).observe(list, {
+		subtree: true,
+		childList: true,
+		attributeFilter: ["aria-expanded"],
+	});
+	sync();
+	return btn;
 };
 
 /**
@@ -4957,59 +5008,58 @@ const loadOnce = async (
 	// used to render "Sort by" over "No comments yet" wherever voting was on;
 	// ungating without this check would have spread that to every install.
 	const showSort = data.threads.length > 0;
-	if (showSort || subscriptionsEnabled) {
-		const bar = el("div", "gr-threadbar");
-		if (showSort) {
-			const sortWrap = el("div", "gr-sort");
-			const label = el("label");
-			const sel = el("select") as HTMLSelectElement;
-			// Ids are scoped to this widget's shadow root, so a constant cannot
-			// collide with anything on the host page.
-			sel.id = "gr-sort-select";
-			label.htmlFor = sel.id;
-			const opts: ReadonlyArray<readonly [SortKey, string]> = [
-				["new", s("w.sort.new")],
-				["old", s("w.sort.old")],
-				// Ranking needs scores. Kept when it is the order on screen even so:
-				// voting can be switched off while a reader is sorted by it, and an
-				// option that vanishes under the value it holds leaves the control
-				// naming an order other than the one being displayed.
-				...(votingEnabled || activeSort === "top"
-					? ([["top", s("w.sort.top")]] as const)
-					: []),
-			];
-			for (const [value, text] of opts) {
-				const opt = el("option") as HTMLOptionElement;
-				opt.value = value;
-				opt.textContent = text;
-				sel.appendChild(opt);
-			}
-			sel.value = activeSort;
-			// The control sits inside the label, so the label text is split around it
-			// rather than hard-coded as a "Sort by " prefix — languages that put the
-			// control first (or wrap it) can say so in the string.
-			const [beforeSel, afterSel] = sAround("w.sort_by", "control");
-			label.append(beforeSel, sel, afterSel);
-			sortWrap.appendChild(label);
-			sel.addEventListener("change", () => {
-				const picked = opts.find(([value]) => value === sel.value);
-				if (!picked) return;
-				setSort(root, picked[0]);
-				revealAfterReload(root, null, undefined, ".gr-sort select");
-				reload();
-			});
-			bar.appendChild(sortWrap);
+	const bar = el("div", "gr-threadbar");
+	const sortWrap = el("div", "gr-sort");
+	if (showSort) {
+		const label = el("label");
+		const sel = el("select") as HTMLSelectElement;
+		// Ids are scoped to this widget's shadow root, so a constant cannot
+		// collide with anything on the host page.
+		sel.id = "gr-sort-select";
+		label.htmlFor = sel.id;
+		const opts: ReadonlyArray<readonly [SortKey, string]> = [
+			["new", s("w.sort.new")],
+			["old", s("w.sort.old")],
+			// Ranking needs scores. Kept when it is the order on screen even so:
+			// voting can be switched off while a reader is sorted by it, and an
+			// option that vanishes under the value it holds leaves the control
+			// naming an order other than the one being displayed.
+			...(votingEnabled || activeSort === "top"
+				? ([["top", s("w.sort.top")]] as const)
+				: []),
+		];
+		for (const [value, text] of opts) {
+			const opt = el("option") as HTMLOptionElement;
+			opt.value = value;
+			opt.textContent = text;
+			sel.appendChild(opt);
 		}
-		if (subscriptionsEnabled) {
-			// `me?.email`, not `me != null` — a session with no address (X/Twitter,
-			// or an anonymous ghost) cannot drive the stateful bell. See the note on
-			// buildSubscribeBell.
-			bar.appendChild(
-				buildSubscribeBell(apiBase, slug, me?.email ?? null, ctx.seed),
-			);
-		}
-		wrap.appendChild(bar);
+		sel.value = activeSort;
+		// The control sits inside the label, so the label text is split around it
+		// rather than hard-coded as a "Sort by " prefix — languages that put the
+		// control first (or wrap it) can say so in the string.
+		const [beforeSel, afterSel] = sAround("w.sort_by", "control");
+		label.append(beforeSel, sel, afterSel);
+		sortWrap.appendChild(label);
+		sel.addEventListener("change", () => {
+			const picked = opts.find(([value]) => value === sel.value);
+			if (!picked) return;
+			setSort(root, picked[0]);
+			revealAfterReload(root, null, undefined, ".gr-sort select");
+			reload();
+		});
 	}
+	sortWrap.appendChild(buildCollapseAll(list));
+	bar.appendChild(sortWrap);
+	if (subscriptionsEnabled) {
+		// `me?.email`, not `me != null` — a session with no address (X/Twitter,
+		// or an anonymous ghost) cannot drive the stateful bell. See the note on
+		// buildSubscribeBell.
+		bar.appendChild(
+			buildSubscribeBell(apiBase, slug, me?.email ?? null, ctx.seed),
+		);
+	}
+	wrap.appendChild(bar);
 
 	wrap.appendChild(list);
 

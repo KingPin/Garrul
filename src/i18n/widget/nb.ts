@@ -99,7 +99,6 @@ export const nb = {
 	"w.edit_load_failed": "Kunne ikke laste denne kommentaren for redigering.",
 	"w.session_expired": "Du ble logget ut. Logg inn igjen eller publiser som gjest.",
 	"w.delete": "Slett",
-	"w.delete_confirm": "Slette denne kommentaren?",
 	"w.report": "Rapporter",
 	"w.reported": "Rapportert, takk",
 	"w.undo": "Angre",

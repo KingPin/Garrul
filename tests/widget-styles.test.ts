@@ -168,11 +168,17 @@ describe("widget stylesheet minification", () => {
 		}
 	});
 
-	it("the 24px floor covers the subscribe, signed-in and low-score controls", () => {
+	it("the 24px floor covers the subscribe, signed-in, collapse-all and low-score controls", () => {
 		const rule = source.match(/\.gr-actions button, \.gr-reaction[^{]*\{[^}]*min-height: 24px/s)?.[0] ?? "";
-		for (const c of [".gr-subscribe-manage", ".gr-signed button", ".gr-low-score", ".gr-subscribe-drop"]) {
+		for (const c of [".gr-collapse-all", ".gr-subscribe-manage", ".gr-signed button", ".gr-low-score", ".gr-subscribe-drop"]) {
 			expect(rule).toContain(c);
 		}
+	});
+
+	it("hides collapse-all and empty threadbar chrome until a collapse toggle exists", () => {
+		expect(minified).toContain(".gr-root:not(:has(.gr-collapse)) .gr-collapse-all");
+		expect(minified).toContain(".gr-root:not(:has(.gr-collapse)) .gr-sort:not(:has(select))");
+		expect(minified).toContain(".gr-root:not(:has(.gr-collapse)) .gr-threadbar:not(:has(select,.gr-subscribe))");
 	});
 
 	it("mirrors the collapse caret under RTL and underlines the permalink on touch", () => {
