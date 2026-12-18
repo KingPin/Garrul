@@ -415,8 +415,8 @@ Regional tags match their base language (`de-AT` → `de`), and anything
 unrecognized falls back to English rather than failing the mount.
 
 Shipped tags: `en` (source) plus `ar`, `de`, `es`, `fr`, `it`, `ja`, `nb`,
-`nl`, `pl`, `pt`, `ru`, `zh-Hans` and `zh-Hant`. `nb` and `pl` are reviewed and
-therefore auto-selectable from `<html lang>`; the other eleven are machine-seeded and
+`nl`, `pl`, `pt`, `ru`, `zh-Hans` and `zh-Hant`. `nb`, `pl` and `zh-Hans` are reviewed and
+therefore auto-selectable from `<html lang>`; the other ten are machine-seeded and
 opt-in per the paragraph above. `ar` renders right-to-left. `pt` is the bare primary subtag and serves
 `pt-BR` and `pt-PT` alike; there is no `pt-BR` entry to match. `zh-Hans`
 serves the explicit Simplified Chinese script and the `zh-CN`, `zh-SG` and

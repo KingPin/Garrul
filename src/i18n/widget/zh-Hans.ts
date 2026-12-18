@@ -1,5 +1,5 @@
 /**
- * Simplified Chinese widget strings (zh-Hans). Machine-seeded; awaiting native-speaker review.
+ * Simplified Chinese widget strings (zh-Hans). **Reviewed by @hotbob011, a native speaker, in PR #286; maintained by @hotbob011.**
  *
  * 覆盖中国大陆、新加坡、马来西亚等使用简体中文的地区。请保持简体字；
  * API 错误信息在服务端字符串表中有意保留英文。

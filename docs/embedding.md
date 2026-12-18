@@ -192,7 +192,7 @@ German composer under English prose reads as broken. `Accept-Language` and
 ```
 
 English plus `ar`, `de`, `es`, `fr`, `it`, `ja`, `nb`, `nl`, `pl`, `pt`, `ru`, `zh-Hans` and `zh-Hant` ship —
-[the full table is in `i18n.md`](i18n.md#shipped-locales). `nb` and `pl` are
+[the full table is in `i18n.md`](i18n.md#shipped-locales). `nb`, `pl` and `zh-Hans` are
 reviewed by native speakers; the rest are **machine-seeded** (LLM output no
 native speaker has checked), so those are reachable only through an explicit
 `data-lang` and are never picked up automatically from your `<html lang>`. If

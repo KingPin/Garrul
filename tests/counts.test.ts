@@ -383,6 +383,8 @@ describe("counts — include=labels", () => {
 	it("labels Simplified Chinese from a zh-CN tag", async () => {
 		const { app, env } = mkApp(ruSeed);
 		expect((await labelsOf(app, env, "/?slugs=five&include=labels&lang=zh-CN")).five).toBe("5 条评论");
+		// Reviewed, so the host page's <html lang> alone is enough.
+		expect((await labelsOf(app, env, "/?slugs=five&include=labels&hl=zh-CN")).five).toBe("5 条评论");
 	});
 
 	it("leaves a call without labels byte-identical", async () => {

@@ -1,5 +1,5 @@
 /**
- * Simplified Chinese server strings. Machine-seeded; awaiting native-speaker review.
+ * Simplified Chinese server strings. **Reviewed by @hotbob011, a native speaker, in PR #286; maintained by @hotbob011.**
  *
  * Reader-facing subscription pages, mail and feed entries are translated.
  * `err.*` is deliberately omitted so API errors continue to use the English

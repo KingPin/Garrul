@@ -116,11 +116,13 @@ export const LOCALES: Record<string, LocaleMeta> = {
 	// One table serves both variants — see the variant policy in src/i18n/pt.ts.
 	pt: { label: "Portuguese", endonym: "Português", rtl: false, status: "machine-seeded" },
 	ru: { label: "Russian", endonym: "Русский", rtl: false, status: "machine-seeded" },
+	// Reviewed by @hotbob011, a native speaker, in PR #286, who also maintains it.
 	"zh-Hans": {
 		label: "Simplified Chinese",
 		endonym: "简体中文",
 		rtl: false,
-		status: "machine-seeded",
+		status: "reviewed",
+		maintainer: "@hotbob011",
 	},
 	"zh-Hant": {
 		label: "Traditional Chinese",
