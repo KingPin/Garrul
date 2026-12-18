@@ -73,7 +73,7 @@ export const zhHans = {
 	"w.edit_load_failed": "无法加载这条评论进行编辑。",
 	"w.session_expired": "你已退出登录。请重新登录，或以访客身份发表评论。",
 	"w.delete": "删除",
-	"w.delete_confirm": "确定要删除这条评论吗？",
+	"w.delete_done": "评论已删除",
 	"w.report": "举报",
 	"w.reported": "已举报，谢谢",
 	"w.undo": "撤销",
@@ -101,6 +101,8 @@ export const zhHans = {
 	// ── The thread ──────────────────────────────────────────────────────────
 	"w.replies": { other: "{n} 条回复" },
 	"w.more_replies": { other: "显示另外 {n} 条回复" },
+	"w.collapse_all": "全部折叠",
+	"w.expand_all": "全部展开",
 	"w.loading_comments": "正在加载评论",
 	"w.permalink": "@{name} 的评论永久链接，{time}",
 	"w.permalink_missing": "该评论不可用。",
