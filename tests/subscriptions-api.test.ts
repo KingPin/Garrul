@@ -156,6 +156,54 @@ describe("POST /subscribe — response is not a subscription oracle", () => {
 	});
 });
 
+describe("POST /subscribe — Mailkube", () => {
+	beforeEach(() => {
+		Object.assign(env, { EMAIL_PROVIDER: "mailkube", RESEND_API_KEY: "", MAILKUBE_API_KEY: "mk_test" });
+	});
+
+	it("posts the confirmation to Mailkube with the bearer key", async () => {
+		const calls: { url: string; init: RequestInit }[] = [];
+		vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+			calls.push({ url: String(url), init });
+			return new Response(JSON.stringify({ id: "id_1", message_id: "<x@msg.example.com>" }), {
+				status: 200,
+			});
+		});
+		const res = await subscribe({ post_slug: SLUG, email: EMAIL });
+		expect(((await res.json()) as Payload).status).toBe("pending");
+		expect(calls).toHaveLength(1);
+		expect(calls[0]?.url).toBe("https://api.mailkube.com/mta/v1/emails");
+		expect(calls[0]?.init.headers).toMatchObject({ authorization: "Bearer mk_test" });
+		const mail = JSON.parse(String(calls[0]?.init.body)) as {
+			from: string;
+			to: string[];
+			html: string;
+		};
+		expect(mail.from).toBe("no-reply@example.com");
+		expect(mail.to).toEqual([EMAIL]);
+		const row = sqlite
+			.prepare("SELECT confirm_token FROM subscriptions WHERE email = ?")
+			.get(EMAIL) as { confirm_token: string };
+		expect(mail.html).toContain(`/api/v1/subscribe/confirm/${row.confirm_token}`);
+	});
+
+	it("still answers pending when Mailkube refuses the send", async () => {
+		const calls: string[] = [];
+		vi.stubGlobal("fetch", async (url: string) => {
+			calls.push(String(url));
+			return new Response(JSON.stringify({ name: "invalid_api_key", statusCode: 403 }), {
+				status: 403,
+			});
+		});
+		const res = await subscribe({ post_slug: SLUG, email: EMAIL });
+		expect(res.status).toBe(200);
+		const body = (await res.json()) as Payload;
+		expect(body.status).toBe("pending");
+		expect(body.subscription_id).toBeUndefined();
+		expect(calls).toEqual(["https://api.mailkube.com/mta/v1/emails"]);
+	});
+});
+
 describe("POST /subscribe — post_slug is held to the read side's alphabet", () => {
 	// The slug is stored verbatim, becomes the mail-subject fallback when the
 	// post has no title, and is rendered on the confirm/unsubscribe pages. A
