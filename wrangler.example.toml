@@ -294,6 +294,7 @@ crons = ["*/15 * * * *"]
 #   DISCORD_CLIENT_SECRET — from discord.com/developers → OAuth2
 #   RESEND_API_KEY — from resend.com/api-keys
 #   BREVO_API_KEY — from app.brevo.com → SMTP & API → API keys
+#   MAILKUBE_API_KEY — from app.mailkube.com → API keys
 #   WEBHOOK_URL — legacy single-URL webhook; prefer /admin/webhooks endpoints
 #   TELEGRAM_BOT_TOKEN — BotFather token; see docs/telegram.md
 #   TELEGRAM_WEBHOOK_SECRET — shared secret for setWebhook; required for inbound commands
