@@ -37,6 +37,7 @@ export const ADMIN_CSS = `
    wins via the prefers-color-scheme block below (scoped to :not([data-theme])
    so an explicit data-theme="light" always beats a dark OS). */
 :root {
+  color-scheme: light;
   --bg: #f6f8fa; --surface: #ffffff; --surface-2: #f0f3f6;
   --border: #e2e7ec; --border-strong: #cdd5dd;
   --text: #1b2733; --muted: #5c6b7a;
@@ -49,6 +50,7 @@ export const ADMIN_CSS = `
   --radius: 10px; --radius-sm: 7px;
 }
 [data-theme="dark"] {
+  color-scheme: dark;
   --bg: #0b0d10; --surface: #131820; --surface-2: #0f141b;
   --border: #1e2530; --border-strong: #2a3340;
   --text: #e7eaf0; --muted: #8a93a6;
@@ -62,6 +64,7 @@ export const ADMIN_CSS = `
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme]) {
+    color-scheme: dark;
     --bg: #0b0d10; --surface: #131820; --surface-2: #0f141b;
     --border: #1e2530; --border-strong: #2a3340;
     --text: #e7eaf0; --muted: #8a93a6;
@@ -77,6 +80,12 @@ export const ADMIN_CSS = `
 body { margin: 0; background: var(--bg); color: var(--text);
        font: 14px/1.5 system-ui, -apple-system, Segoe UI, sans-serif; }
 a { color: var(--accent); text-decoration: none; }
+/* Form controls don't inherit the page font or theme by default. :where()
+   keeps this at zero specificity so any component rule below still wins. */
+button, input, select, textarea { font-family: inherit; }
+:where(select, textarea, input:not([type=checkbox], [type=radio], [type=file])) {
+  background: var(--surface); color: var(--text);
+  border: 1px solid var(--border-strong); border-radius: var(--radius-sm); }
 a:hover { text-decoration: underline; }
 /* Consistent keyboard focus ring across all interactive chrome. The switch
    input manages its own ring (it's visually hidden), so exclude it here. */
@@ -216,11 +225,12 @@ button:disabled, .btn:disabled { opacity: 0.5; cursor: not-allowed; }
                white-space: nowrap; }
 .author-sub { font-size: 0.7rem; }
 .filter-bar { display: flex; gap: 0.5rem; align-items: center; margin-bottom: 1rem; }
-.filter-bar input[type=text], .filter-bar input[type=date] {
+.filter-bar input[type=text], .filter-bar input[type=date], .filter-bar select {
                                 background: var(--surface); border: 1px solid var(--border);
                                 color: var(--text); padding: 0.4rem 0.6rem;
                                 border-radius: var(--radius-sm); }
-.filter-bar input[type=text]:focus, .filter-bar input[type=date]:focus {
+.filter-bar input[type=text]:focus, .filter-bar input[type=date]:focus,
+.filter-bar select:focus {
                                 outline: 2px solid var(--accent); outline-offset: 1px;
                                 border-color: var(--accent); }
 .filter-bar input[type=text] { min-width: 200px; }
