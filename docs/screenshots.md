@@ -2,7 +2,8 @@
 
 A visual tour of the reader-facing widget and the admin UI.
 
-> Screenshots reflect **v2.16.0** and may lag the current UI. They are
+> Screenshots reflect **v2.16.0**, except the moderation queue, which shows the
+> list layout that follows **v2.53.0**. They may lag the current UI. They are
 > regenerated from seeded demo data, not from a live instance — every name,
 > avatar, comment, email address and webhook URL below is invented.
 
@@ -45,9 +46,10 @@ volume chart.
 ### Moderation queue
 
 The default view is everything awaiting a decision. Approve, spam, or delete
-inline; filter by status or host.
+inline, or tick several and act on them from the bar above the list; filter by
+status, post, domain or date.
 
-![Moderation queue filtered to pending comments, each row showing author, body, metadata and action buttons](screenshots/admin-queue-pending.png)
+![Moderation queue filtered to pending comments, each entry showing the author, the comment, the post it is on and action buttons](screenshots/admin-queue-pending.png)
 
 Switch to approved comments to browse or retro-moderate published threads:
 
@@ -60,7 +62,7 @@ What the spam filter caught, so you can spot false positives:
 Reader reports cut across statuses — a reported comment may already be
 approved:
 
-![Moderation queue filtered to reader-reported comments, showing the report reason](screenshots/admin-queue-reported.png)
+![Moderation queue filtered to reader-reported comments, each flagged with its number of open reports](screenshots/admin-queue-reported.png)
 
 ### Comment detail
 
