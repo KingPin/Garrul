@@ -425,9 +425,12 @@ kbd { background: var(--surface-2); border: 1px solid var(--border);
    hamburger; a scrim covers the content behind it. navOpen drives both. */
 @media (max-width: 880px) {
   .sidebar { position: fixed; top: 0; left: 0; height: 100vh;
-             transform: translateX(-100%); transition: transform 0.2s ease;
-             box-shadow: var(--shadow-lg); }
-  .sidebar.open { transform: translateX(0); }
+             transform: translateX(-100%); visibility: hidden;
+             transition: transform 0.2s ease, visibility 0.2s; }
+  /* visibility, not just the transform: it takes the closed drawer's links out
+     of the tab order. The shadow goes with it, or it shows on the left edge. */
+  .sidebar.open { transform: translateX(0); visibility: visible;
+                  box-shadow: var(--shadow-lg); }
   .scrim { display: block; position: fixed; inset: 0; z-index: 45;
            background: rgba(0,0,0,0.45); }
   .hamburger { display: inline-flex; }
