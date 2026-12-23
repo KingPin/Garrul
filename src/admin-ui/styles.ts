@@ -225,7 +225,7 @@ td.actions > button, td.actions > .btn { margin: 0 0.25rem 0.3rem 0; }
 .author-name { font-size: 0.85rem; overflow: hidden; text-overflow: ellipsis;
                white-space: nowrap; }
 .author-sub { font-size: 0.7rem; }
-.filter-bar { display: flex; gap: 0.5rem; align-items: center; margin-bottom: 1rem; }
+.filter-bar { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; margin-bottom: 1rem; }
 .filter-bar input[type=text], .filter-bar input[type=date], .filter-bar select {
                                 background: var(--surface); border: 1px solid var(--border);
                                 color: var(--text); padding: 0.4rem 0.6rem;
@@ -235,7 +235,6 @@ td.actions > button, td.actions > .btn { margin: 0 0.25rem 0.3rem 0; }
                                 outline: 2px solid var(--accent); outline-offset: 1px;
                                 border-color: var(--accent); }
 .filter-bar input[type=text] { min-width: 200px; }
-.filter-bar.queue-filter { flex-wrap: wrap; }
 .filter-bar.queue-filter input[type=text] { min-width: 140px; }
 .muted { color: var(--muted); }
 .pager { display: flex; justify-content: space-between; margin-top: 1rem; }
@@ -243,8 +242,8 @@ td.actions > button, td.actions > .btn { margin: 0 0.25rem 0.3rem 0; }
 .score-pos { color: var(--ok); }
 .score-neg { color: var(--bad); }
 /* ── Moderation queue: one grid row per comment ─────────────────────────── */
-.queue-filters, .filter-more { flex-wrap: wrap; align-items: flex-end; }
-.filter-more { display: flex; gap: 0.5rem; }
+.queue-filters { align-items: flex-end; }
+.filter-more { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 0.5rem; }
 .queue-filters label { display: grid; gap: 0.2rem; font-size: 0.75rem; color: var(--muted); }
 .queue-filters input, .queue-filters select, .queue-filters button { height: 34px; }
 .queue-filters input, .queue-filters select { font-size: 0.85rem; }
