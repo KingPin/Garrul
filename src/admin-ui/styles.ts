@@ -48,6 +48,7 @@ export const ADMIN_CSS = `
   --shadow: 0 1px 2px rgba(16,24,40,.06), 0 1px 3px rgba(16,24,40,.10);
   --shadow-lg: 0 8px 28px rgba(16,24,40,.16);
   --radius: 10px; --radius-sm: 7px;
+  --topbar-h: 48px;
 }
 [data-theme="dark"] {
   color-scheme: dark;
@@ -124,7 +125,8 @@ a:hover { text-decoration: underline; }
             border: 1px solid transparent; border-radius: var(--radius-sm); color: var(--muted); }
 .icon-btn:hover { background: var(--surface-2); color: var(--text); border-color: transparent; }
 .content { flex: 1; min-width: 0; display: flex; flex-direction: column; }
-.topbar { display: flex; align-items: center; gap: 0.6rem; padding: 0.6rem 1.25rem;
+.topbar { display: flex; align-items: center; gap: 0.6rem; padding: 0 1.25rem;
+          height: var(--topbar-h);
           border-bottom: 1px solid var(--border); background: var(--surface);
           position: sticky; top: 0; z-index: 40; }
 .topbar h1 { font-size: 1.05rem; margin: 0; font-weight: 600; }
@@ -161,8 +163,8 @@ table { width: 100%; border-collapse: collapse; }
 th, td { padding: 0.55rem 0.5rem; border-bottom: 1px solid var(--border);
          text-align: left; vertical-align: top; }
 th { color: var(--muted); font-weight: 600; font-size: 0.72rem; text-transform: uppercase;
-     letter-spacing: 0.04em; position: sticky; top: 0; background: var(--surface);
-     z-index: 1; }
+     letter-spacing: 0.04em; position: sticky; top: var(--topbar-h);
+     background: var(--surface); z-index: 1; }
 tbody tr:nth-child(even) { background: var(--surface-2); }
 tbody tr:hover { background: var(--accent-weak); }
 .row-body { color: var(--text); width: 45%; min-width: 340px; overflow-wrap: anywhere; }
@@ -211,6 +213,10 @@ button.btn-danger:hover, .btn-danger:hover, button.bad:hover, .btn.bad:hover {
 button:disabled, .btn:disabled { opacity: 0.5; cursor: not-allowed; }
 .actions { display: flex; gap: 0.4rem; flex-wrap: wrap; max-width: 168px; }
 .actions button { padding: 0.28rem 0.55rem; font-size: 0.8rem; }
+/* A flex <td> drops out of table layout and its bottom border stops lining up
+   with the rest of the row, so table cells space their buttons with margins. */
+td.actions { display: table-cell; }
+td.actions > button, td.actions > .btn { margin: 0 0.25rem 0.3rem 0; }
 .author-cell { display: flex; gap: 0.5rem; align-items: center; color: inherit;
                text-decoration: none; max-width: 180px; }
 .author-cell:hover .author-name { text-decoration: underline; }
@@ -428,11 +434,14 @@ kbd { background: var(--surface-2); border: 1px solid var(--border);
 }
 
 @media (max-width: 720px) {
-  .topbar { padding: 0.5rem 0.75rem; }
+  .topbar { padding: 0 0.75rem; }
   .topbar h1 { font-size: 0.95rem; }
   main { margin: 0.75rem auto; padding: 0 0.6rem; }
   .card { padding: 0.75rem 0.85rem; border-radius: 6px; }
   .card table { display: block; overflow-x: auto; }
+  /* The table is its own scroll container here, so a sticky offset would push
+     the header down over the first row. */
+  th { position: static; }
   .author-cell { max-width: 140px; }
   .row-body { width: auto; min-width: 240px; max-width: 280px; }
   .bulk-bar { flex-wrap: wrap; }
