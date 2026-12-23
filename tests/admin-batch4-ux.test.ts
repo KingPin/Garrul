@@ -94,7 +94,7 @@ afterEach(() => {
 describe("#14 Admin UX", () => {
 	it("renders Details -> link on every queue row and single Delete confirmation via data attributes", () => {
 		const html = renderQueue([mkComment({ id: "c/special" })], emptyQueueFilters, null);
-		expect(html).toContain('href="/admin/comments/c%2Fspecial">Details →</a>');
+		expect(html).toContain('href="/admin/comments/c%2Fspecial">Details</a>');
 		expect(html).toContain(
 			'data-id="c/special" data-action="delete" data-toast="Deleted" @click="runRowAct($el.dataset, v => { busy = v; })"',
 		);
@@ -107,7 +107,7 @@ describe("#14 Admin UX", () => {
 			emptyQueueFilters,
 			null,
 		);
-		const m = html.match(/<div class="card" x-data="([^"]+)"/);
+		const m = html.match(/<div class="card queue-card" x-data="([^"]+)"/);
 		const rawAttr = m?.[1];
 		if (!rawAttr) throw new Error("missing x-data");
 		const decoded = rawAttr

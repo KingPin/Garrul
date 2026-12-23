@@ -24,7 +24,7 @@ const relTime = (ts: number, now: number = Date.now()): string => {
 const auditStrip = (a: AuditRowWithAdmin | undefined): string => {
 	if (!a) return "";
 	const who = a.admin_name ?? a.admin_id.slice(0, 8);
-	return `<div class="muted audit-strip">${escapeHtml(a.action)} by ${escapeHtml(who)} · ${relTime(a.created_at)}</div>`;
+	return `<span class="audit-strip">${escapeHtml(a.action)} by ${escapeHtml(who)} · ${relTime(a.created_at)}</span>`;
 };
 
 /**
@@ -70,29 +70,33 @@ export type QueueNoteCounts = {
 };
 
 /**
- * The queue's keyboard shortcuts, in the order they're listed to the user.
+ * The queue's keyboard shortcuts, in the order they're listed to the user:
+ * keys, full description, and the short label the hint strip has room for.
  *
- * One list, three consumers: the hint strip above the table, the help
- * popover (the route hands this to `layout` as `opts.shortcuts`), and the
- * `onKey` switch below. Splitting them is how a popover ends up promising a
- * key the page no longer handles.
+ * One list, three consumers: the hint strip above the list, the help
+ * popover (the route hands QUEUE_SHORTCUTS to `layout` as `opts.shortcuts`),
+ * and the `onKey` switch below. Splitting them is how a popover ends up
+ * promising a key the page no longer handles.
  */
-export const QUEUE_SHORTCUTS: ReadonlyArray<readonly [string, string]> = [
-	["j / k", "Move the row cursor"],
-	["a", "Approve the row under the cursor"],
-	["s", "Mark it as spam"],
-	["d", "Delete it (asks first)"],
-	["r", "Reply to it"],
-	["Esc", "Clear the cursor"],
+const QUEUE_KEYS: ReadonlyArray<readonly [string, string, string]> = [
+	["j / k", "Move the row cursor", "move"],
+	["a", "Approve the row under the cursor", "approve"],
+	["s", "Mark it as spam", "spam"],
+	["d", "Delete it (asks first)", "delete"],
+	["r", "Reply to it", "reply"],
+	["Esc", "Clear the cursor", "clear"],
 ];
+
+export const QUEUE_SHORTCUTS: ReadonlyArray<readonly [string, string]> =
+	QUEUE_KEYS.map(([keys, desc]) => [keys, desc] as const);
 
 // Same keys the help popover lists, spelled out where the moderating
 // happens — a shortcut nobody knows about is a shortcut nobody uses.
 const shortcutStrip = (): string =>
-	`<p class="muted shortcut-strip">${QUEUE_SHORTCUTS.map(
-		([keys, desc]) =>
-			`<span>${kbdKeys(keys)} ${escapeHtml(desc.toLowerCase())}</span>`,
-	).join(" · ")}</p>`;
+	`<p class="muted shortcut-strip" x-show="selected.length === 0">${QUEUE_KEYS.map(
+		([keys, desc, short]) =>
+			`<span title="${escapeHtml(desc.toLowerCase())}">${kbdKeys(keys)} ${escapeHtml(short)}</span>`,
+	).join("")}</p>`;
 
 export type QueueFilters = {
 	status: CommentStatus | "all";
@@ -120,37 +124,33 @@ const queryString = (f: QueueFilters): string => {
 	return s ? `?${s}` : "";
 };
 
-const authorCell = (c: AdminComment, noteCount: number, isAdmin = true): string => {
-	const name = c.author_name ?? "(deleted user)";
-	const provider = c.author_provider ?? "anon";
+// Who wrote it. Account-level badges sit next to the name, ahead of the
+// comment-level ones, so the two kinds of note badge stay tellable apart.
+const authorLine = (c: AdminComment, noteCount: number, isAdmin = true): string => {
 	const avatar = c.author_avatar_url
 		? `<img class="author-avatar" src="${escapeHtml(c.author_avatar_url)}" alt="" width="28" height="28">`
 		: `<span class="author-avatar">${identiconSvg(c.user_id, 28)}</span>`;
 	const badges: string[] = [];
 	if (c.author_is_admin) badges.push('<span class="pill admin">admin</span>');
 	if (c.author_is_banned) badges.push('<span class="pill banned">banned</span>');
-	const inner = `
-  ${avatar}
-  <span class="author-meta">
-    <span class="author-name">${escapeHtml(name)} ${badges.join(" ")}${noteBadge(noteCount, "this account")}</span>
-    <span class="author-sub muted">${escapeHtml(provider)}</span>
-  </span>`;
-	return isAdmin
-		? `\n<a class="author-cell" href="/admin/users/${escapeHtml(c.user_id)}">${inner}\n</a>`
-		: `\n<div class="author-cell">${inner}\n</div>`;
+	const inner = `${avatar}<span>${escapeHtml(c.author_name ?? "(deleted user)")}</span>`;
+	const who = isAdmin
+		? `<a class="queue-author" href="/admin/users/${escapeHtml(c.user_id)}">${inner}</a>`
+		: `<span class="queue-author">${inner}</span>`;
+	const exact = new Date(c.created_at).toISOString().slice(0, 16).replace("T", " ");
+	return `${who}${badges.join("")}${noteBadge(noteCount, "this account")}
+      <span class="muted queue-when" title="${escapeHtml(exact)} UTC">${escapeHtml(c.author_provider ?? "anon")} · ${relTime(c.created_at)}</span>`;
 };
 
 // Net vote score with up/down split. We render the net first (the value
-// brigading mitigation cares about) and a muted sub-line with the raw
-// counts so a mod scanning the queue can spot e.g. 50↑/49↓ noise.
-const scoreCell = (c: AdminComment): string => {
+// brigading mitigation cares about) and the raw counts after it so a mod
+// scanning the queue can spot e.g. 50↑/49↓ noise.
+const scoreFacts = (c: AdminComment): string => {
 	const up = c.score_up ?? 0;
 	const down = c.score_down ?? 0;
 	const net = up - down;
 	const cls = net > 0 ? "score-pos" : net < 0 ? "score-neg" : "muted";
-	return `
-<span class="score ${cls}">${net > 0 ? "+" : ""}${net}</span>
-<div class="muted" style="font-size:0.75rem">${up}↑ ${down}↓</div>`;
+	return `<span title="Vote score"><span class="score ${cls}">${net > 0 ? "+" : ""}${net}</span> ${up}↑ ${down}↓</span>`;
 };
 
 // Only http(s) page URLs get turned into a link. A stored post.url could in
@@ -159,30 +159,21 @@ const scoreCell = (c: AdminComment): string => {
 const isHttpUrl = (u: string | null | undefined): u is string =>
 	typeof u === "string" && /^https?:\/\//i.test(u);
 
-// META cell: when, where, and which comment. The host/slug link back to the
-// page the comment lives on (new tab) when we have a usable URL; otherwise we
-// fall back to plain text. The ULID is click-to-copy rather than visual filler.
-const metaCell = (c: AdminComment): string => {
-	const exact = new Date(c.created_at)
-		.toISOString()
-		.slice(0, 16)
-		.replace("T", " ");
-	const where = `
-    <div><code>${escapeHtml(c.host)}</code></div>
-    <div><code>${escapeHtml(c.post_slug)}</code></div>`;
-	const whereLinked = isHttpUrl(c.post_url)
-		? `<a href="${escapeHtml(c.post_url)}" target="_blank" rel="noopener noreferrer nofollow" title="Open page in new tab">${where}<span class="meta-ext muted">view&#8599;</span></a>`
-		: where;
-	const title = c.post_title
-		? `<div class="meta-title">${escapeHtml(c.post_title)}</div>`
-		: "";
-	return `
-    <div class="muted" title="${escapeHtml(exact)} UTC">${relTime(c.created_at)}</div>
-    ${title}
-    ${whereLinked}
-    <div><a href="/admin/comments/${encodeURIComponent(c.id)}">Details →</a></div>
-    <span class="cid muted" role="button" title="Copy comment ID"
-          @click="navigator.clipboard.writeText(${jsLiteral(c.id)}); $dispatch('toast',{text:'ID copied'})">${escapeHtml(c.id)}</span>`;
+// Which post, and which comment. The title links back to the page the comment
+// lives on (new tab) when we have a usable URL; otherwise it is plain text.
+// Host and slug are in the tooltip: a long slug must not set the row height.
+const rowFoot = (c: AdminComment, audit: AuditRowWithAdmin | undefined): string => {
+	const label = escapeHtml(c.post_title || c.post_slug);
+	const where = escapeHtml(`${c.host} · ${c.post_slug}`);
+	const post = isHttpUrl(c.post_url)
+		? `<a href="${escapeHtml(c.post_url)}" target="_blank" rel="noopener noreferrer nofollow" title="${where} (opens in a new tab)">${label} ↗</a>`
+		: `<span title="${where}">${label}</span>`;
+	return `<span class="queue-post">on ${post}</span>
+      <span class="queue-facts">${scoreFacts(c)}
+        <a href="/admin/comments/${encodeURIComponent(c.id)}">Details</a>
+        <button type="button" class="copy-id" title="Copy comment ID"
+          @click="navigator.clipboard.writeText(${jsLiteral(c.id)}); $dispatch('toast',{text:'ID copied'})">Copy ID</button>
+        ${auditStrip(audit)}</span>`;
 };
 
 // Opening the reply modal carries the row's saved-reply variable context
@@ -235,10 +226,11 @@ export const rowActionToasts = (): Record<string, Record<string, string>> =>
 	);
 
 const actionButtons = (c: AdminComment): string => {
-	const parts: string[] = ROW_ACTIONS[c.status].map(
+	const moderate = ROW_ACTIONS[c.status].map(
 		({ action, label, toast }) =>
-			`<button :disabled="busy"${action === "approve" ? "" : ' class="bad"'} data-id="${escapeHtml(c.id)}" data-action="${action}" data-toast="${escapeHtml(toast)}" @click="runRowAct($el.dataset, v => { busy = v; })">${label}</button>`,
+			`<button :disabled="busy" class="${action === "approve" ? "good" : "bad"}" data-id="${escapeHtml(c.id)}" data-action="${action}" data-toast="${escapeHtml(toast)}" @click="runRowAct($el.dataset, v => { busy = v; })">${label}</button>`,
 	);
+	const parts: string[] = [];
 	// Reply opens the free-text composer — mods only see it on
 	// approved/pending comments. No point replying to deleted/spam.
 	if (c.status !== "deleted" && c.status !== "spam") {
@@ -255,7 +247,12 @@ const actionButtons = (c: AdminComment): string => {
 			`<button :disabled="busy" @click="busy=true; act(${jsLiteral(c.id)},${jsLiteral(verb)}).then(()=>location.reload()).catch(e=>$dispatch('toast',{text:e.message||'Action failed',kind:'bad'})).finally(()=>busy=false)">${verb === "pin" ? "Pin" : "Unpin"}</button>`,
 		);
 	}
-	return parts.join("");
+	// A pending row leads with the decision; a published one is mostly replied
+	// to, so its destructive buttons go last.
+	return (c.status === "pending"
+		? [...moderate, ...parts]
+		: [...parts, ...moderate]
+	).join("");
 };
 
 /**
@@ -363,24 +360,24 @@ export const renderQueue = (
 		? rows
 				.map(
 					(c) => `
-<tr x-data="{ busy: false, gone: false }"
+<li class="queue-row" x-data="{ busy: false, gone: false }"
     x-show="!gone" x-transition.opacity
     :class="allIds[cursor] === ${jsLiteral(c.id)} ? 'row-cursor' : ''"
     @bulk-done.window="if ($event.detail.ids.includes(${jsLiteral(c.id)})) gone = true">
-  <td class="bulk-cell"><input type="checkbox" :value="${jsLiteral(c.id)}" x-model="selected" :disabled="busy"></td>
-  <td><span class="pill ${c.status}">${c.status}</span>${reportBadge(reportCounts[c.id] ?? 0)}${replyHint(c)}${noteBadge(noteCounts.comment[c.id] ?? 0, "this comment")}</td>
-  <td>${authorCell(c, noteCounts.user[c.user_id] ?? 0, isAdmin)}</td>
-  <td class="score-cell" title="up / down">${scoreCell(c)}</td>
-  <td class="meta-cell">${metaCell(c)}</td>
-  <td class="row-body">
-    <div class="md">${resanitizeBodyHtml(c.body_html, imageOrigin)}</div>
-    ${auditStrip(latestAudit.get(c.id))}
-  </td>
-  <td class="actions">${actionButtons(c)}</td>
-</tr>`,
+  <label class="queue-check"><input type="checkbox" aria-label="Select comment by ${escapeHtml(c.author_name ?? "(deleted user)")}" :value="${jsLiteral(c.id)}" x-model="selected" :disabled="busy"></label>
+  <div>
+    <div class="queue-head">
+      ${authorLine(c, noteCounts.user[c.user_id] ?? 0, isAdmin)}
+      <span><span class="pill ${c.status}">${c.status}</span>${reportBadge(reportCounts[c.id] ?? 0)}${replyHint(c)}${noteBadge(noteCounts.comment[c.id] ?? 0, "this comment")}</span>
+    </div>
+    <div class="md queue-body">${resanitizeBodyHtml(c.body_html, imageOrigin)}</div>
+    <div class="muted queue-foot">${rowFoot(c, latestAudit.get(c.id))}</div>
+  </div>
+  <div class="queue-actions">${actionButtons(c)}</div>
+</li>`,
 				)
 				.join("")
-		: `<tr><td colspan="7" class="muted">No comments match.</td></tr>`;
+		: `<li class="muted queue-empty">No comments match.</li>`;
 
 	const allIds = rows.map((r) => r.id);
 	// Saved-reply variable context per row: the author's display name and the
@@ -412,12 +409,11 @@ export const renderQueue = (
 <div class="filter-bar"><span class="muted">filter:</span> ${tabs}</div>
 ${filterBar}
 ${lifecycleBar}
-${shortcutStrip()}
 <div x-data="{ open: false, commentId: null, authorName: '', postTitle: '' }"
 @open-reply.window="open = true; commentId = $event.detail.id; authorName = $event.detail.name || ''; postTitle = $event.detail.post || '';"
 @reply-posted="open = false"
 @keydown.escape.window="open = false">
-<div class="card" x-data="{
+<div class="card queue-card" x-data="{
   selected: [],
   bulkBusy: false,
   allIds: ${escapeHtml(JSON.stringify(allIds))},
@@ -431,8 +427,8 @@ ${shortcutStrip()}
   },
   // --- keyboard driving ------------------------------------------------
   // The cursor is an index into allIds, not a DOM pointer: rows leave the
-  // table by going x-show=false, so 'the next row' means the next index
-  // this page hasn't already acted on, not the next visible <tr>.
+  // list by going x-show=false, so 'the next row' means the next index
+  // this page hasn't already acted on, not the next visible row.
   nextLive(from, dir) {
     for (let i = from; i >= 0 && i < this.allIds.length; i += dir) {
       if (!this.done[this.allIds[i]]) return i;
@@ -444,7 +440,7 @@ ${shortcutStrip()}
     const next = this.nextLive(start, dir);
     if (next < 0) return;
     this.cursor = next;
-    const row = this.$el.querySelectorAll('tbody tr')[next];
+    const row = this.$el.querySelectorAll('.queue-row')[next];
     if (row && row.scrollIntoView) row.scrollIntoView({ block: 'nearest' });
   },
   advance() {
@@ -560,21 +556,19 @@ ${shortcutStrip()}
   }
 }" @keydown.window="onKey($event)"
    @bulk-done.window="$event.detail.ids.forEach(i => { done[i] = true; }); selected = selected.filter(i => !done[i]);">
-  <table>
-    <thead><tr>
-      <th class="bulk-cell"><input type="checkbox" @change="toggleAll($event)" :checked="liveIds().length > 0 && selected.length === liveIds().length"></th>
-      <th>Status</th><th>Author</th><th title="Vote score">Score</th><th>Meta</th><th>Body</th><th>Actions</th>
-    </tr></thead>
-    <tbody>${rowsHtml}</tbody>
-  </table>
-  <div class="pager">${next}</div>
-  <div class="bulk-bar" x-show="selected.length > 0" x-cloak>
-    <span><span x-text="selected.length"></span> selected</span>
-    <button :disabled="bulkBusy" @click="bulk('approve')">Approve</button>
-    <button :disabled="bulkBusy" class="bad" @click="bulk('spam')">Spam</button>
-    <button :disabled="bulkBusy" class="bad" @click="bulk('delete')">Delete</button>
-    <button :disabled="bulkBusy" @click="selected = []">Clear</button>
+  <div class="queue-bar">
+    <label><input type="checkbox" @change="toggleAll($event)" :checked="liveIds().length > 0 && selected.length === liveIds().length">
+      <span x-text="selected.length ? selected.length + ' selected' : 'Select all'">Select all</span></label>
+    ${shortcutStrip()}
+    <div class="bulk-actions" x-show="selected.length > 0" x-cloak>
+      <button :disabled="bulkBusy" class="good" @click="bulk('approve')">Approve</button>
+      <button :disabled="bulkBusy" class="bad" @click="bulk('spam')">Spam</button>
+      <button :disabled="bulkBusy" class="bad" @click="bulk('delete')">Delete</button>
+      <button :disabled="bulkBusy" class="bulk-clear" @click="selected = []">Clear</button>
+    </div>
   </div>
+  <ul class="queue-list" role="list">${rowsHtml}</ul>
+  <div class="pager">${next}</div>
 </div>
 <div class="reply-modal" x-show="open" x-cloak role="dialog" aria-label="Reply to this comment"
      @click.self="open=false">

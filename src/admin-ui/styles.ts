@@ -177,14 +177,6 @@ tbody tr:hover { background: var(--accent-weak); }
    out of that calculation and let it scroll in place instead. */
 .md pre { contain: inline-size; overflow-x: auto; }
 .md img { display: block; max-width: 100%; max-height: 480px; height: auto; }
-.meta-cell { max-width: 200px; }
-.meta-cell code { overflow-wrap: anywhere; }
-.meta-cell a { color: inherit; text-decoration: none; }
-.meta-cell a:hover code { text-decoration: underline; }
-.meta-title { font-weight: 600; font-size: 0.82rem; overflow-wrap: anywhere; }
-.meta-ext { font-size: 0.7rem; }
-.cid { display: inline-block; font-size: 0.72rem; cursor: pointer; overflow-wrap: anywhere; }
-.cid:hover { color: var(--text); text-decoration: underline; }
 .pill { display: inline-block; padding: 0.12rem 0.5rem; border-radius: 999px;
         font-size: 0.7rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em;
         border: 1px solid transparent; background: var(--surface-2); color: var(--muted); }
@@ -206,6 +198,9 @@ button.btn-primary:hover, .btn-primary:hover { filter: brightness(1.05);
 /* Secondary alias keeps existing class="secondary" markup working. */
 button.btn-secondary, .btn-secondary, button.secondary, .secondary {
   background: var(--surface-2); color: var(--text); border-color: var(--border); }
+/* Positive action: approve, restore. */
+button.good { color: var(--ok); background: var(--ok-weak); border-color: transparent; }
+button.good:hover { background: var(--ok-weak); border-color: var(--ok); }
 /* Danger; .bad is the historical alias used in <td class="actions"> rows. */
 button.btn-danger, .btn-danger, button.bad, .btn.bad { color: var(--bad); }
 button.btn-danger:hover, .btn-danger:hover, button.bad:hover, .btn.bad:hover {
@@ -244,28 +239,61 @@ td.actions > button, td.actions > .btn { margin: 0 0.25rem 0.3rem 0; }
 .filter-bar.queue-filter input[type=text] { min-width: 140px; }
 .muted { color: var(--muted); }
 .pager { display: flex; justify-content: space-between; margin-top: 1rem; }
-.bulk-cell { width: 32px; }
-.score-cell { width: 70px; text-align: center; font-variant-numeric: tabular-nums; }
 .score { font-weight: 600; }
 .score-pos { color: var(--ok); }
 .score-neg { color: var(--bad); }
-.bulk-bar { position: sticky; bottom: 0; display: flex; align-items: center;
-            gap: 0.5rem; padding: 0.75rem 1rem; background: var(--surface);
-            border-top: 1px solid var(--border); margin: 1rem -1rem -1rem;
-            border-radius: 0 0 var(--radius) var(--radius); box-shadow: var(--shadow-lg); }
-.bulk-bar span:first-child { font-weight: 600; margin-right: auto; }
-/* The keyboard cursor. An outline and no background tint, because the tint has
-   nowhere to land: tbody tr:nth-child(even) is already surface-2, so tinting
-   the cursor row surface-2 marked odd rows and left even ones looking exactly
-   as they did.
-   Drawn on the <tr>, which border-collapse: collapse makes paintable, and not
-   on the cells: .actions is display:flex, so that td is out of table layout
-   and sizes to its buttons — per-cell edges came up short there and the
-   rectangle didn't close. scroll-margin keeps the row clear of the sticky bulk
-   bar when j/k scrolls it into view. */
-.row-cursor { border: 2px solid var(--accent); scroll-margin: 4rem 0; }
-.shortcut-strip { display: flex; flex-wrap: wrap; gap: 0.25rem 0.75rem;
-                  font-size: 0.8rem; margin: 0 0 0.75rem; }
+/* ── Moderation queue: one grid row per comment ─────────────────────────── */
+.card.queue-card { padding: 0; }
+.queue-card .pager { margin: 0; padding: 0.75rem 1rem; }
+/* Select-all, then either the key hints or the bulk actions. Sticks under the
+   topbar so the bulk actions stay reachable from anywhere in the list. */
+.queue-bar { position: sticky; top: var(--topbar-h); z-index: 5;
+             display: flex; align-items: center; justify-content: space-between;
+             gap: 0.75rem; min-height: 49px; padding: 0.5rem 1rem;
+             background: var(--surface); border-bottom: 1px solid var(--border);
+             border-radius: var(--radius) var(--radius) 0 0; }
+.queue-bar label { display: flex; align-items: center; gap: 0.75rem; white-space: nowrap; }
+.shortcut-strip { display: flex; flex-wrap: wrap; justify-content: flex-end;
+                  gap: 0.25rem 0.75rem; font-size: 0.8rem; margin: 0; }
+.bulk-actions { display: flex; gap: 0.4rem; }
+.queue-list { list-style: none; margin: 0; padding: 0; }
+.queue-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto;
+             gap: 0.75rem; padding: 0.75rem 1rem;
+             border-bottom: 1px solid var(--border);
+             /* Keeps a row clear of the topbar and the queue bar when j/k scrolls
+                to it. On every row, because the scroll runs before Alpine has
+                put .row-cursor on the new one. */
+             scroll-margin: calc(var(--topbar-h) + 60px) 0 1rem; }
+.queue-row:hover { background: var(--surface-2); }
+/* The keyboard cursor. An outline and no background tint, because the tint is
+   already what hover means. */
+.row-cursor { outline: 2px solid var(--accent); outline-offset: -2px; }
+.queue-check { padding-top: 0.35rem; }
+.queue-head { display: flex; flex-wrap: wrap; align-items: center; gap: 0.3rem 0.5rem; }
+.queue-author { display: inline-flex; align-items: center; gap: 0.5rem; min-width: 0;
+                color: inherit; font-weight: 600; overflow-wrap: anywhere; }
+.queue-when { font-size: 0.8rem; }
+.queue-body { margin: 0.3rem 0 0.35rem; max-width: 80ch; font-size: 0.9rem;
+              overflow-wrap: anywhere; }
+.queue-body > :first-child { margin-top: 0; }
+.queue-body > :last-child { margin-bottom: 0; }
+/* The queue is itself a list, so a browser would draw these as nested bullets. */
+.queue-body > ul { list-style-type: disc; }
+.queue-body pre { margin: 0.4rem 0; padding: 0.5rem 0.7rem; background: var(--surface-2);
+                  border: 1px solid var(--border); border-radius: var(--radius-sm); }
+.queue-body pre code { padding: 0; background: none; }
+.queue-foot { display: flex; align-items: baseline; gap: 0.25rem 1rem; font-size: 0.8rem; }
+.queue-facts .score { margin-right: 0.35rem; }
+.queue-foot a, .queue-foot .copy-id { color: inherit; text-decoration: underline;
+                                      text-underline-offset: 2px; }
+.queue-foot a:hover, .queue-foot .copy-id:hover { color: var(--text); }
+.queue-post { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.queue-facts { display: flex; flex: none; align-items: baseline; gap: 0.6rem; font-variant-numeric: tabular-nums; }
+.copy-id { padding: 0; background: none; border: 0; font-size: inherit; font-weight: inherit; }
+.copy-id:hover { background: none; }
+.queue-actions { display: flex; align-items: flex-start; gap: 0.35rem; }
+.queue-actions button { font-size: 0.82rem; }
+.queue-empty { padding: 1rem; }
 /* Moderator notes. Bodies are plain text, so pre-wrap is what makes a note
    someone typed with line breaks read back the way they typed it — nothing
    else in this admin renders unparsed operator input. */
@@ -413,13 +441,13 @@ kbd { background: var(--surface-2); border: 1px solid var(--border);
 .chart-x { display: flex; justify-content: space-between; margin-top: 0.3rem;
            font-size: 0.7rem; color: var(--muted); }
 .settings-actions { display: flex; gap: 0.5rem; flex-wrap: wrap; margin-top: 1rem; }
-/* Usage page bars (Cloudflare dashboard) and the queue audit strip. */
+/* Usage page bars (Cloudflare dashboard); the queue drops its audit note when narrow. */
 .usage-row { margin: 0.75rem 0; }
 .usage-row:first-of-type { margin-top: 0.25rem; }
 .usage-label { display: flex; justify-content: space-between; align-items: baseline;
                gap: 0.5rem; margin-bottom: 0.3rem; font-size: 0.9rem; }
 .usage-label .muted { font-variant-numeric: tabular-nums; }
-.audit-strip { font-size: 0.8rem; margin-top: 0.4rem; }
+@media (max-width: 1100px) { .audit-strip { display: none; } }
 
 /* Below 880px the sidebar becomes an off-canvas drawer toggled by the
    hamburger; a scrim covers the content behind it. navOpen drives both. */
@@ -434,6 +462,7 @@ kbd { background: var(--surface-2); border: 1px solid var(--border);
   .scrim { display: block; position: fixed; inset: 0; z-index: 45;
            background: rgba(0,0,0,0.45); }
   .hamburger { display: inline-flex; }
+  .shortcut-strip { display: none; }
 }
 
 @media (max-width: 720px) {
@@ -447,7 +476,18 @@ kbd { background: var(--surface-2); border: 1px solid var(--border);
   th { position: static; }
   .author-cell { max-width: 140px; }
   .row-body { width: auto; min-width: 240px; max-width: 280px; }
-  .bulk-bar { flex-wrap: wrap; }
+  .card.queue-card { margin-inline: -0.6rem; border-radius: 0; border-inline: 0; }
+  .queue-bar { border-radius: 0; padding-inline: 0.85rem; }
+  .bulk-actions button { min-height: 40px; }
+  /* Unticking the box clears the selection, and four buttons don't fit. */
+  .bulk-clear { display: none; }
+  .queue-row { grid-template-columns: auto minmax(0, 1fr); padding: 0.85rem; }
+  .queue-foot { display: block; }
+  .queue-post { display: block; }
+  .queue-facts { margin-top: 0.2rem; }
+  .queue-actions { grid-column: 1 / -1; display: grid; grid-auto-flow: column;
+                   grid-auto-columns: 1fr; }
+  .queue-actions button { min-height: 44px; justify-content: center; font-size: 0.9rem; }
   .filter-bar.queue-filter { gap: 0.35rem; }
   .filter-bar.queue-filter input[type=text] { min-width: 120px; }
   .toast-tray { left: 0.5rem; right: 0.5rem; align-items: stretch; }
