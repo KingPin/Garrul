@@ -183,6 +183,25 @@ describe("renderQueue", () => {
 		expect(html).toContain('href="/admin/queue?reported=1"');
 	});
 
+	// On phones the filters fold behind a button. One that is narrowing the
+	// list must start unfolded, or the moderator can't see why rows are missing.
+	it("starts the extra filters unfolded only when one is set", () => {
+		const render = (over: Partial<QueueFilters>): string =>
+			renderQueue([], { ...emptyQueueFilters, ...over }, null);
+		expect(render({ q: "foo" })).toContain('x-data="{ more: false }"');
+		for (const key of ["post_slug", "user_id", "from", "to", "host"] as const) {
+			expect(render({ [key]: "x" })).toContain('x-data="{ more: true }"');
+		}
+	});
+
+	it("marks only the open tab as current", () => {
+		const current = (over: Partial<QueueFilters>): string[] =>
+			[...renderQueue([], { ...emptyQueueFilters, ...over }, null)
+				.matchAll(/aria-current="page">(\w+)</g)].map((m) => m[1] ?? "");
+		expect(current({})).toEqual(["pending"]);
+		expect(current({ reported: true })).toEqual(["reported"]);
+	});
+
 	it("encodes the keyset cursor into the Next link", () => {
 		const html = renderQueue(
 			[makeComment()],

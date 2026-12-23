@@ -261,6 +261,9 @@ const actionButtons = (c: AdminComment): string => {
  */
 export type PostLifecycle = { slug: string; closed: boolean };
 
+const tabLink = (href: string, status: string, active: boolean): string =>
+	`<a class="tab${active ? " active" : ""}" href="${href}"${active ? ' aria-current="page"' : ""}>${status}</a>`;
+
 export const renderQueue = (
 	rows: AdminComment[],
 	filters: QueueFilters,
@@ -288,22 +291,23 @@ export const renderQueue = (
 			};
 			const href = `/admin/queue${queryString(tabFilters)}`;
 			const active = !filters.reported && s === filters.status;
-			return `<a href="${href}" ${active ? 'style="font-weight:600"' : ""}>${s}</a>`;
+			return tabLink(href, s, active);
 		})
-		.join(" · ");
+		.join("");
 	// Cross-status "reported" tab — its own filter dimension, not a status.
 	const reportedHref = `/admin/queue${queryString({ ...filters, reported: true })}`;
-	const reportedTab = `<a href="${reportedHref}" ${filters.reported ? 'style="font-weight:600"' : ""}>reported</a>`;
-	const tabs = `${statusTabs} · ${reportedTab}`;
+	const tabs = statusTabs + tabLink(reportedHref, "reported", filters.reported);
 
-	const hasFilters =
-		filters.q ||
+	// Everything but the search box folds behind a button on phones, and starts
+	// unfolded when one of those filters is what's narrowing the list.
+	const hasMoreFilters = Boolean(
 		filters.post_slug ||
-		filters.user_id ||
-		filters.from ||
-		filters.to ||
-		filters.host ||
-		filters.reported;
+			filters.user_id ||
+			filters.from ||
+			filters.to ||
+			filters.host,
+	);
+	const hasFilters = filters.q || hasMoreFilters || filters.reported;
 	// Submitting the filter form (or clearing) must keep the active tab. The
 	// reported view is its own dimension, so carry it through as a hidden field
 	// and point "clear" back at it; otherwise the form would silently drop the
@@ -315,16 +319,24 @@ export const renderQueue = (
 		? "/admin/queue?reported=1"
 		: `/admin/queue?status=${escapeHtml(filters.status)}`;
 	const filterBar = `
-<form class="filter-bar queue-filter" method="get" action="/admin/queue">
+<form class="filter-bar queue-filters" method="get" action="/admin/queue" x-data="{ more: ${hasMoreFilters} }">
   ${tabHidden}
-  <input type="text" name="q" placeholder="search body" value="${escapeHtml(filters.q)}">
-  <input type="text" name="post_slug" placeholder="post slug" value="${escapeHtml(filters.post_slug)}">
-  ${renderHostFilter({ hosts, selected: filters.host })}
-  <input type="date" name="from" value="${escapeHtml(filters.from)}" title="from (UTC)">
-  <input type="date" name="to" value="${escapeHtml(filters.to)}" title="to (UTC, inclusive)">
-  ${filters.user_id ? `<input type="hidden" name="user_id" value="${escapeHtml(filters.user_id)}"><span class="muted">user: <code>${escapeHtml(filters.user_id)}</code></span>` : ""}
-  <button type="submit">Filter</button>
-  ${hasFilters ? `<a href="${clearHref}" class="muted">clear</a>` : ""}
+  <label class="filter-search">Search comments
+    <input type="text" name="q" placeholder="Words in the comment" value="${escapeHtml(filters.q)}"></label>
+  <button type="button" class="filter-toggle" aria-controls="queue-more-filters" :aria-expanded="more" @click="more = !more">Filters</button>
+  <div class="filter-more" id="queue-more-filters" :class="more && 'open'">
+    <label>Post
+      <input type="text" name="post_slug" placeholder="post slug" value="${escapeHtml(filters.post_slug)}"></label>
+    <label>Domain
+      ${renderHostFilter({ hosts, selected: filters.host })}</label>
+    <label>From (UTC)
+      <input type="date" name="from" value="${escapeHtml(filters.from)}"></label>
+    <label>To (UTC, inclusive)
+      <input type="date" name="to" value="${escapeHtml(filters.to)}"></label>
+    ${filters.user_id ? `<input type="hidden" name="user_id" value="${escapeHtml(filters.user_id)}"><span class="muted">user: <code>${escapeHtml(filters.user_id)}</code></span>` : ""}
+    <button type="submit">Filter</button>
+    ${hasFilters ? `<a href="${clearHref}" class="muted">clear</a>` : ""}
+  </div>
 </form>`;
 
 	// Per-post freeze toggle. Only meaningful when the queue is scoped to one
@@ -406,7 +418,7 @@ export const renderQueue = (
 		: `${firstLink}<span class="muted">end</span>`;
 
 	return `
-<div class="filter-bar"><span class="muted">filter:</span> ${tabs}</div>
+<nav class="tabs" aria-label="Comment status">${tabs}</nav>
 ${filterBar}
 ${lifecycleBar}
 <div x-data="{ open: false, commentId: null, authorName: '', postTitle: '' }"

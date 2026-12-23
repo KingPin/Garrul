@@ -243,6 +243,15 @@ td.actions > button, td.actions > .btn { margin: 0 0.25rem 0.3rem 0; }
 .score-pos { color: var(--ok); }
 .score-neg { color: var(--bad); }
 /* ── Moderation queue: one grid row per comment ─────────────────────────── */
+.queue-filters, .filter-more { flex-wrap: wrap; align-items: flex-end; }
+.filter-more { display: flex; gap: 0.5rem; }
+.queue-filters label { display: grid; gap: 0.2rem; font-size: 0.75rem; color: var(--muted); }
+.queue-filters input, .queue-filters select, .queue-filters button { height: 34px; }
+.queue-filters input, .queue-filters select { font-size: 0.85rem; }
+.queue-filters input[type=text] { min-width: 0; width: 100%; }
+.queue-filters .filter-search { flex: 1 1 200px; }
+.queue-filters .filter-toggle { display: none; }
+.filter-more > a, .filter-more > span { align-self: center; padding-top: 1rem; }
 .card.queue-card { padding: 0; }
 .queue-card .pager { margin: 0; padding: 0.75rem 1rem; }
 /* Select-all, then either the key hints or the bulk actions. Sticks under the
@@ -288,7 +297,8 @@ td.actions > button, td.actions > .btn { margin: 0 0.25rem 0.3rem 0; }
                                       text-underline-offset: 2px; }
 .queue-foot a:hover, .queue-foot .copy-id:hover { color: var(--text); }
 .queue-post { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.queue-facts { display: flex; flex: none; align-items: baseline; gap: 0.6rem; font-variant-numeric: tabular-nums; }
+.queue-facts { display: flex; flex: none; align-items: baseline; gap: 0.6rem;
+               font-variant-numeric: tabular-nums; }
 .copy-id { padding: 0; background: none; border: 0; font-size: inherit; font-weight: inherit; }
 .copy-id:hover { background: none; }
 .queue-actions { display: flex; align-items: flex-start; gap: 0.35rem; }
@@ -430,6 +440,10 @@ kbd { background: var(--surface-2); border: 1px solid var(--border);
 .tab { background: transparent; border: 0; border-bottom: 2px solid transparent;
        border-radius: 0; padding: 0.5rem 0.75rem; color: var(--muted);
        font-size: 0.9rem; cursor: pointer; }
+nav.tabs { flex-wrap: nowrap; overflow-x: auto; }
+a.tab { white-space: nowrap; text-transform: capitalize; }
+a.tab:hover { text-decoration: none; }
+a.tab:focus-visible { outline-offset: -2px; }
 .tab:hover { color: var(--text); border-color: transparent; }
 .tab.active { color: var(--accent); border-bottom-color: var(--accent); }
 .chart { display: block; width: 100%; }
@@ -476,6 +490,17 @@ kbd { background: var(--surface-2); border: 1px solid var(--border);
   th { position: static; }
   .author-cell { max-width: 140px; }
   .row-body { width: auto; min-width: 240px; max-width: 280px; }
+  /* Tight enough that all six queue tabs fit a 390px screen unscrolled. */
+  nav.tabs { gap: 0; }
+  a.tab { padding: 0.7rem 0.4rem; font-size: 0.85rem; }
+  .queue-filters .filter-toggle { display: inline-flex; }
+  .filter-more { display: none; flex: 1 0 100%; }
+  .filter-more.open { display: grid; }
+  /* 16px stops iOS zooming the page when a field takes focus. */
+  .queue-filters input, .queue-filters select, .queue-filters button {
+    height: 44px; font-size: 16px; }
+  .filter-more button { justify-content: center; }
+  .filter-more > a, .filter-more > span { padding-top: 0; }
   .card.queue-card { margin-inline: -0.6rem; border-radius: 0; border-inline: 0; }
   .queue-bar { border-radius: 0; padding-inline: 0.85rem; }
   .bulk-actions button { min-height: 40px; }
