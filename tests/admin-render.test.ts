@@ -116,11 +116,11 @@ describe("renderQueue", () => {
 		expect(html).toContain("&lt;img src=x");
 	});
 
-	// Action buttons we care about live inside a per-row <td class="actions">.
-	// The bulk-bar at the bottom also has Approve/Spam/Delete buttons, so any
-	// status-conditional assertion must scope to the row's actions cell.
+	// Action buttons we care about live inside a per-row .queue-actions.
+	// The bulk actions in the queue bar also have Approve/Spam/Delete buttons, so any
+	// status-conditional assertion must scope to the row's own actions.
 	const rowActionsCell = (html: string): string => {
-		const m = html.match(/<td class="actions">([\s\S]*?)<\/td>/);
+		const m = html.match(/<div class="queue-actions">([\s\S]*?)<\/div>/);
 		return m ? m[1] ?? "" : "";
 	};
 
@@ -181,6 +181,25 @@ describe("renderQueue", () => {
 		expect(html).not.toContain('name="status"');
 		// Clear returns to the reported tab rather than dropping to status view.
 		expect(html).toContain('href="/admin/queue?reported=1"');
+	});
+
+	// On phones the filters fold behind a button. One that is narrowing the
+	// list must start unfolded, or the moderator can't see why rows are missing.
+	it("starts the extra filters unfolded only when one is set", () => {
+		const render = (over: Partial<QueueFilters>): string =>
+			renderQueue([], { ...emptyQueueFilters, ...over }, null);
+		expect(render({ q: "foo" })).toContain('x-data="{ more: false }"');
+		for (const key of ["post_slug", "user_id", "from", "to", "host"] as const) {
+			expect(render({ [key]: "x" })).toContain('x-data="{ more: true }"');
+		}
+	});
+
+	it("marks only the open tab as current", () => {
+		const current = (over: Partial<QueueFilters>): string[] =>
+			[...renderQueue([], { ...emptyQueueFilters, ...over }, null)
+				.matchAll(/aria-current="page">(\w+)</g)].map((m) => m[1] ?? "");
+		expect(current({})).toEqual(["pending"]);
+		expect(current({ reported: true })).toEqual(["reported"]);
 	});
 
 	it("encodes the keyset cursor into the Next link", () => {
@@ -252,7 +271,7 @@ describe("renderQueue", () => {
 		expect(html).toContain("&lt;script&gt;");
 	});
 
-	it("links the META cell to the original page in a new tab", () => {
+	it("links the post title to the original page in a new tab", () => {
 		const html = renderQueue(
 			[makeComment({ post_url: "https://blog.example.com/hello" })],
 			emptyQueueFilters,
@@ -285,7 +304,7 @@ describe("renderQueue", () => {
 
 	it("renders a click-to-copy comment ID", () => {
 		const html = renderQueue([makeComment()], emptyQueueFilters, null);
-		expect(html).toContain('class="cid muted"');
+		expect(html).toContain('class="copy-id"');
 		expect(html).toContain("navigator.clipboard.writeText");
 	});
 
@@ -1267,7 +1286,7 @@ describe("queue keyboard shortcuts", () => {
 		Delete: "delete",
 	};
 	const actionsCell = (html: string): string =>
-		html.match(/<td class="actions">([\s\S]*?)<\/td>/)?.[1] ?? "";
+		html.match(/<div class="queue-actions">([\s\S]*?)<\/div>/)?.[1] ?? "";
 
 	for (const status of ["pending", "approved", "spam", "deleted"] as const) {
 		it(`offers the same actions by key as by button (${status})`, () => {

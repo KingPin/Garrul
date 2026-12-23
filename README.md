@@ -97,7 +97,7 @@ copy, and 30-day comment volume:
 The moderation queue, where comments are approved, marked spam or deleted
 inline:
 
-![Moderation queue listing pending comments with author, body, metadata and per-row actions](docs/screenshots/admin-queue-pending.png)
+![Moderation queue listing pending comments, each with its author, the post it is on and action buttons](docs/screenshots/admin-queue-pending.png)
 
 More, including dark mode, mobile, and the rest of the admin UI:
 [`docs/screenshots.md`](docs/screenshots.md).
