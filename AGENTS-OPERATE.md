@@ -1412,9 +1412,8 @@ action to take yet.
   deliberately excluded from the export.
 
 **Keyboard shortcuts.** `/admin/queue` is drivable without the mouse.
-`j` / `k` move a row cursor (an outline, not a background tint — every
-even row is already `surface-2`, so a tint marked half the table and
-left the other half looking untouched), `a` approves, `s` marks spam,
+`j` / `k` move a row cursor (an outline, not a background tint — the
+tint already means hover), `a` approves, `s` marks spam,
 `d` deletes, `r` opens the reply modal, `Esc` clears the cursor. `a` and
 `s` fire immediately; `d` asks first, because it is the one that is
 awkward to undo.
@@ -1429,10 +1428,10 @@ decides for the buttons and the keys together.
 Acted-on rows are skipped as the cursor advances, whether they were
 hidden by a bulk action or by a row's own button — both announce the ids
 they retired on the same event, so the cursor cannot land on a row that
-has left the table. The keys are inert while you are typing in an
+has left the list. The keys are inert while you are typing in an
 input, while a modal is open, and whenever a modifier is held, so
 browser and OS shortcuts keep working. The same list appears in the hint
-strip above the table and in the `?` help popover — one table in
+strip above the list and in the `?` help popover — one table in
 `src/admin-ui/pages/queue.ts` feeds all three, so the popover cannot
 promise a key the page stopped handling.
 
