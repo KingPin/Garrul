@@ -58,11 +58,11 @@
     "tail": "wrangler tail"
   },
   "dependencies": {
-    "hono": "^5.0.3",
-    "marked": "^18.4.2"
+    "hono": "^5.0.5",
+    "marked": "^18.4.4"
   },
   "devDependencies": {
-    "@biomejs/biome": "^2.6.11",
+    "@biomejs/biome": "^2.6.12",
     "@cloudflare/workers-types": "^5.20261217.1",
     "@types/node": "^24.19.5",
     "esbuild": "^0.28.2",
@@ -70,10 +70,10 @@
     "tsx": "^4.23.16",
     "typescript": "^7.1.2",
     "vitest": "^5.1.2",
-    "wrangler": "^4.176.0"
+    "wrangler": "^4.177.0"
   },
   "allowScripts": {
     "esbuild@0.28.2": true,
-    "workerd@1.20261216.1": true
+    "workerd@1.20261217.1": true
   }
 }
