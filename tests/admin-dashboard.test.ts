@@ -91,10 +91,10 @@ describe("GET /admin (dashboard)", () => {
 			'<div class="v">3</div><div class="l">total comments</div>',
 		);
 		expect(html).toContain(
-			'<div class="stat warn"><div class="v">1</div><div class="l">pending</div>',
+			'<a class="stat warn" href="/admin/queue?status=pending"><div class="v">1</div><div class="l">pending</div>',
 		);
 		expect(html).toContain(
-			'<div class="stat bad"><div class="v">1</div><div class="l">spam</div>',
+			'<a class="stat bad" href="/admin/queue?status=spam"><div class="v">1</div><div class="l">spam</div>',
 		);
 		expect(html).toContain("Review 1 pending comment(s)");
 	});

@@ -34,6 +34,30 @@ const targetLink = (kind: string, id: string | null): string => {
 	return `<code>${escapeHtml(kind)}:${escapeHtml(id.slice(0, 8))}</code>`;
 };
 
+const formatAuditMeta = (raw: string | null): string => {
+	if (!raw) return "";
+	try {
+		const parsed: unknown = JSON.parse(raw);
+		if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+			const pairs = Object.entries(parsed as Record<string, unknown>).map(
+				([k, v]) => {
+					const val =
+						typeof v === "string"
+							? v
+							: typeof v === "number" || typeof v === "boolean" || v === null
+								? String(v)
+								: JSON.stringify(v);
+					return `<code>${escapeHtml(k)}</code>: ${escapeHtml(val)}`;
+				},
+			);
+			return pairs.join(" · ");
+		}
+	} catch {
+		// fall through to raw escaped text
+	}
+	return escapeHtml(raw);
+};
+
 export const renderAudit = (
 	rows: AuditRowWithAdmin[],
 	filters: AuditFilters,
@@ -57,21 +81,20 @@ export const renderAudit = (
 
 	const trs = rows.length
 		? rows
-				.map(
-					(r) => {
-						const meta = r.meta ? escapeHtml(r.meta) : "";
-						return `
+				.map((r) => {
+					const meta = formatAuditMeta(r.meta);
+					const actorHref = `/admin/audit?admin_id=${encodeURIComponent(r.admin_id)}`;
+					return `
 <tr>
   <td class="muted">${formatTime(r.created_at)}</td>
   <td><span class="pill">${escapeHtml(r.action)}</span></td>
-  <td>${escapeHtml(r.admin_name ?? r.admin_id)}</td>
+  <td><a href="${actorHref}" title="Filter audit log by this actor">${escapeHtml(r.admin_name ?? r.admin_id)}</a></td>
   <td>${escapeHtml(r.target_kind)}</td>
   <td>${targetLink(r.target_kind, r.target_id)}</td>
   <td class="muted">${escapeHtml(r.reason ?? "")}</td>
   <td class="muted" style="font-size:0.75rem">${meta}</td>
 </tr>`;
-					},
-				)
+				})
 				.join("")
 		: `<tr><td colspan="7" class="muted">No audit rows.</td></tr>`;
 

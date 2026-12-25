@@ -27,7 +27,7 @@ const endpointRow = (e: WebhookEndpoint): string => {
 		? '<span class="pill approved">enabled</span>'
 		: '<span class="pill spam">disabled</span>';
 	const autoDisableNote = e.disabled_at
-		? `<div class="muted" style="font-size:0.75rem">auto-paused ${formatTime(e.disabled_at)} after ${e.fail_count} fails</div>`
+		? `<div class="muted" style="font-size:0.75rem" x-show="!enabled">auto-paused ${formatTime(e.disabled_at)} after ${e.fail_count} fails</div>`
 		: "";
 	return `
 <tr x-data="{ busy: false, enabled: ${e.enabled} }">
@@ -41,6 +41,7 @@ const endpointRow = (e: WebhookEndpoint): string => {
       <template x-if="!enabled"><span class="pill spam">disabled</span></template></td>
   <td class="muted">${formatTime(e.created_at)}</td>
   <td class="actions">
+    <button type="button" :disabled="busy" class="btn" @click="busy=true; toggleEnabled(${jsLiteral(e.id)}, !enabled).then(v=>{enabled=v}).finally(()=>busy=false)" x-text="enabled ? 'Disable' : 'Enable'">${e.enabled ? "Disable" : "Enable"}</button>
     <a href="/admin/webhooks/${escapeHtml(e.id)}" class="btn">Edit</a>
     <button type="button" :disabled="busy" class="btn" @click="busy=true; sendTest(${jsLiteral(e.id)}).finally(()=>busy=false)">Send test</button>
     <button :disabled="busy" class="bad" @click="busy=true; del(${jsLiteral(e.id)}).finally(()=>busy=false)">Delete</button>
@@ -105,6 +106,22 @@ export const renderWebhooksList = (
 		: "";
 	return `
 <div x-data="{
+  toggleEnabled(id, next) {
+    return fetch('/admin/api/webhooks/' + id, {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ enabled: next }),
+    }).then(async r => {
+      this.checkAuth(r);
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(j.error || ('toggle failed: ' + r.status));
+      this.$dispatch('toast', { text: next ? 'Endpoint enabled' : 'Endpoint disabled' });
+      return !!j.enabled;
+    }).catch(e => {
+      this.$dispatch('toast', { text: e.message || 'Toggle failed', kind: 'bad' });
+      throw e;
+    });
+  },
   sendTest(id) {
     return fetch('/admin/api/webhooks/' + id + '/test', {
       method: 'POST',
@@ -200,7 +217,23 @@ export const renderWebhookForm = (data: WebhookFormData): string => {
 <div class="card" x-data="${escapeHtml(`{
   busy: false,
   rotate: false,
+  showSecret: false,
+  secretInput: '',
   error: ${data.error == null ? "null" : jsLiteralRaw(data.error)},
+  genSecret() {
+    const bytes = new Uint8Array(24);
+    crypto.getRandomValues(bytes);
+    const hex = Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
+    this.secretInput = 'whsec_' + hex;
+    this.showSecret = true;
+  },
+  copySecret() {
+    if (!this.secretInput || !navigator.clipboard) return;
+    navigator.clipboard.writeText(this.secretInput).then(
+      () => this.$dispatch('toast', { text: 'Secret copied' }),
+      () => this.$dispatch('toast', { text: 'Copy failed', kind: 'bad' }),
+    );
+  },
   async submit(e) {
     e.preventDefault();
     if (this.busy) return;
@@ -265,10 +298,13 @@ export const renderWebhookForm = (data: WebhookFormData): string => {
       <label style="margin-left:0.75rem;font-weight:normal">
         <input type="checkbox" name="clear_secret"> remove signing
       </label>
-      <div x-show="rotate" x-cloak style="margin-top:0.4rem">
-        <input type="password" name="secret" autocomplete="new-password"
+      <div x-show="rotate" x-cloak style="margin-top:0.4rem;display:flex;gap:0.4rem;flex-wrap:wrap;align-items:center">
+        <input :type="showSecret ? 'text' : 'password'" name="secret" x-model="secretInput" autocomplete="new-password"
           placeholder="new secret, 16–256 characters"
-          style="width:100%;max-width:560px">
+          style="flex:1;min-width:240px;max-width:560px">
+        <button type="button" class="btn" @click="genSecret()">Generate</button>
+        <button type="button" class="btn" x-show="secretInput" @click="showSecret = !showSecret" x-text="showSecret ? 'Hide' : 'Show'"></button>
+        <button type="button" class="btn" x-show="secretInput" @click="copySecret()">Copy</button>
       </div>
       <span class="muted" style="display:block;font-size:0.8rem">
         The stored secret is write-only — it is never rendered back to the
@@ -279,9 +315,14 @@ export const renderWebhookForm = (data: WebhookFormData): string => {
     </div>`
 				: `<p>
       <label>HMAC secret (recommended)<br>
-        <input type="password" name="secret" autocomplete="new-password"
-          placeholder="whsec_… (16–256 characters)"
-          style="width:100%;max-width:560px">
+        <span style="display:flex;gap:0.4rem;flex-wrap:wrap;align-items:center">
+          <input :type="showSecret ? 'text' : 'password'" name="secret" x-model="secretInput" autocomplete="new-password"
+            placeholder="whsec_… (16–256 characters)"
+            style="flex:1;min-width:240px;max-width:560px">
+          <button type="button" class="btn" @click="genSecret()">Generate</button>
+          <button type="button" class="btn" x-show="secretInput" @click="showSecret = !showSecret" x-text="showSecret ? 'Hide' : 'Show'"></button>
+          <button type="button" class="btn" x-show="secretInput" @click="copySecret()">Copy</button>
+        </span>
       </label>
       <span class="muted" style="display:block;font-size:0.8rem">
         Leave blank to send unsigned. Once saved the secret is write-only: the

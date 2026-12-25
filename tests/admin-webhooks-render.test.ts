@@ -156,7 +156,8 @@ describe("renderWebhookForm", () => {
 			endpoint: makeEndpoint({ secret: null }),
 			error: null,
 		});
-		expect(html).toContain('type="password" name="secret"');
+		expect(html).toContain(":type=\"showSecret ? 'text' : 'password'\" name=\"secret\"");
+		expect(html).toContain("@click=\"genSecret()\"");
 		expect(html).not.toContain('name="clear_secret"');
 	});
 

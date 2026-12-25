@@ -263,6 +263,23 @@ webhooksRoutes.patch("/api/webhooks/:id", async (c) => {
 	if (!existing) return c.json({ error: "not_found" }, 404);
 	const body = await c.req.json<WebhookBody>().catch(() => null);
 	if (!body) return c.json({ error: "invalid_body" }, 400);
+	if (
+		typeof body.enabled === "boolean" &&
+		body.url === undefined &&
+		body.adapter === undefined &&
+		body.events === undefined &&
+		body.secret === undefined
+	) {
+		await updateWebhookEndpoint(c.env.DB, id, { enabled: body.enabled });
+		await adminInsertAudit(c.env.DB, {
+			admin_id: user.id,
+			action: "webhook.update",
+			target_kind: "webhook",
+			target_id: id,
+			meta: { enabled: body.enabled },
+		});
+		return c.json({ ok: true, id, enabled: body.enabled });
+	}
 	const parsed = await parseWebhookBody(body, c.env);
 	if (!parsed.ok) return c.json({ error: parsed.error }, 400);
 	await updateWebhookEndpoint(c.env.DB, id, parsed.fields);

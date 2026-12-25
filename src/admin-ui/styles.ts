@@ -141,6 +141,9 @@ main { width: 100%; margin: 1.5rem auto; padding: 0 1.25rem; }
 .stat-grid { display: grid; gap: 0.75rem; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
 .stat { background: var(--surface); border: 1px solid var(--border);
         border-radius: var(--radius); padding: 0.85rem 1.1rem; box-shadow: var(--shadow); }
+a.stat { display: block; text-decoration: none; color: inherit;
+         transition: border-color 0.12s, transform 0.12s; }
+a.stat:hover { border-color: var(--border-strong); text-decoration: none; transform: translateY(-1px); }
 .stat .v { font-size: 2rem; font-weight: 700; line-height: 1.1;
            font-variant-numeric: tabular-nums; color: var(--text); }
 .stat .l { color: var(--muted); font-size: 0.8rem; margin-top: 0.15rem; }

@@ -133,7 +133,7 @@ const embedOrigin = (env: Bindings): string => {
 	return publicBaseUrl(env) ?? "https://comments.example.com";
 };
 
-const embedCard = (env: Bindings): string => {
+const embedCard = (env: Bindings, collapsed = false): string => {
 	const origin = escapeHtml(embedOrigin(env));
 	// The snippet is shown verbatim AND copied from $refs.embed.textContent,
 	// so it must be valid host markup with entities the browser decodes back
@@ -141,10 +141,9 @@ const embedCard = (env: Bindings): string => {
 	// swaps per page.
 	const snippet = `&lt;div id="garrul" data-slug="YOUR_PAGE_SLUG" data-api="${origin}"&gt;&lt;/div&gt;
 &lt;script src="${origin}/embed.js" defer&gt;&lt;/script&gt;`;
-	return `
-<div class="card" x-data>
+	const inner = `
   <div class="card-head">
-    <h3>Embed on your site</h3>
+    ${collapsed ? "" : "<h3>Embed on your site</h3>"}
     <button class="btn btn-secondary"
             @click="navigator.clipboard && navigator.clipboard.writeText($refs.embed.textContent).then(
               () => $dispatch('toast', { text: 'Embed code copied' }),
@@ -152,8 +151,15 @@ const embedCard = (env: Bindings): string => {
   </div>
   <p class="muted">Paste this where comments should appear. Set <code>data-slug</code> to a stable per-page id.</p>
   <pre class="embed-snippet" x-ref="embed"><code>${snippet}</code></pre>
-  <p class="muted">Want a different look? The <a href="https://garrul.com/theme" target="_blank" rel="noopener">theme builder</a> previews presets and colors on the real widget and hands you the snippet to paste next to this one.</p>
-</div>`;
+  <p class="muted">Want a different look? The <a href="https://garrul.com/theme" target="_blank" rel="noopener">theme builder</a> previews presets and colors on the real widget and hands you the snippet to paste next to this one.</p>`;
+	if (collapsed) {
+		return `
+<details class="card" x-data>
+  <summary style="cursor:pointer;font-weight:600">Embed on your site</summary>
+  <div style="margin-top:0.75rem">${inner}</div>
+</details>`;
+	}
+	return `<div class="card" x-data>${inner}</div>`;
 };
 
 export const renderDashboard = (
@@ -169,16 +175,23 @@ export const renderDashboard = (
 	const openReported = data.open_reported_comments ?? 0;
 	const openReportedLabel = openReported >= 100 ? "99+" : String(openReported);
 	const settingsHint = isAdmin ? ` See <a href="/admin/settings#moderation">Settings</a> to change.` : "";
+	const usersTile = isAdmin
+		? `<a class="stat" href="/admin/users"><div class="v">${stats.total_users}</div><div class="l">users</div></a>`
+		: `<div class="stat"><div class="v">${stats.total_users}</div><div class="l">users</div></div>`;
+	const bannedTile = isAdmin
+		? `<a class="stat${stats.banned_users > 0 ? " bad" : ""}" href="/admin/users?banned=yes"><div class="v">${stats.banned_users}</div><div class="l">banned</div></a>`
+		: `<div class="stat${stats.banned_users > 0 ? " bad" : ""}"><div class="v">${stats.banned_users}</div><div class="l">banned</div></div>`;
+	const hasComments = stats.total_comments > 0;
 	return `
 <div class="card">
   <h2>Overview</h2>
   <div class="stat-grid">
-    <div class="stat accent"><div class="v">${stats.total_comments}</div><div class="l">total comments</div></div>
-    <div class="stat${stats.pending_comments > 0 ? " warn" : ""}"><div class="v">${stats.pending_comments}</div><div class="l">pending</div></div>
-    <div class="stat${openReported > 0 ? " warn" : ""}"><div class="v">${openReportedLabel}</div><div class="l">open reports</div></div>
-    <div class="stat${stats.spam_comments > 0 ? " bad" : ""}"><div class="v">${stats.spam_comments}</div><div class="l">spam</div></div>
-    <div class="stat"><div class="v">${stats.total_users}</div><div class="l">users</div></div>
-    <div class="stat${stats.banned_users > 0 ? " bad" : ""}"><div class="v">${stats.banned_users}</div><div class="l">banned</div></div>
+    <a class="stat accent" href="/admin/queue?status=all"><div class="v">${stats.total_comments}</div><div class="l">total comments</div></a>
+    <a class="stat${stats.pending_comments > 0 ? " warn" : ""}" href="/admin/queue?status=pending"><div class="v">${stats.pending_comments}</div><div class="l">pending</div></a>
+    <a class="stat${openReported > 0 ? " warn" : ""}" href="/admin/queue?reported=1"><div class="v">${openReportedLabel}</div><div class="l">open reports</div></a>
+    <a class="stat${stats.spam_comments > 0 ? " bad" : ""}" href="/admin/queue?status=spam"><div class="v">${stats.spam_comments}</div><div class="l">spam</div></a>
+    ${usersTile}
+    ${bannedTile}
     <div class="stat">
       <div class="v" style="font-size:1.1rem">${oldestPendingCell(oldest_pending)}</div>
       <div class="l">oldest pending</div>
@@ -191,7 +204,7 @@ export const renderDashboard = (
   <p class="muted">Anti-spam: ${spamSummary(env, flags, numbers, strings, texts)}.${settingsHint}</p>
 </div>
 
-${embedCard(env)}
+${hasComments ? "" : embedCard(env, false)}
 
 <div class="card">
   <h3>Comments per day (last 30 days)</h3>
@@ -220,5 +233,6 @@ ${byHostPanel(by_host)}
     <li><a href="/admin/queue?status=spam">Inspect spam folder</a></li>
     ${isAdmin ? '<li><a href="/admin/audit">Audit log</a></li>\n    <li><a href="/admin/users">Manage users</a></li>' : ""}
   </ul>
-</div>`;
+</div>
+${hasComments ? embedCard(env, true) : ""}`;
 };
