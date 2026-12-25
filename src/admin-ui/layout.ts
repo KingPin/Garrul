@@ -2,7 +2,8 @@ import type { User } from "../db/queries";
 import type { UpdateInfo } from "../lib/version-check";
 import { escapeHtml, jsLiteral } from "./escape";
 import { icon } from "./icons";
-import { ADMIN_CSS, ALPINE_SRI, ALPINE_VERSION } from "./styles";
+import { ALPINE_ASSET_PATH } from "./alpine.bundled";
+import { ADMIN_CSS } from "./styles";
 
 type NavLink = { href: string; label: string; icon: string };
 type NavSection = { heading: string; links: NavLink[] };
@@ -289,10 +290,7 @@ ${body}
   </dl>
   ${pageShortcuts}
 </div>
-<script src="https://cdn.jsdelivr.net/npm/alpinejs@${ALPINE_VERSION}/dist/cdn.min.js"
-        integrity="${ALPINE_SRI}"
-        crossorigin="anonymous"
-        defer></script>
+<script src="${ALPINE_ASSET_PATH}" defer></script>
 </body>
 </html>`;
 };

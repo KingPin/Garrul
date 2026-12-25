@@ -13,6 +13,7 @@ src/widget/embed-upload.bundled.ts
 src/widget/count.bundled.ts
 src/widget/styles.gen.ts
 src/widget/highlight-styles.gen.ts
+src/admin-ui/alpine.bundled.ts
 src/agents.bundled.ts
 src/lib/version.gen.ts
 

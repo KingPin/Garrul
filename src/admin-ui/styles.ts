@@ -1,11 +1,3 @@
-// SRI for the Alpine.js build the admin layout loads from jsdelivr. If
-// the version in the <script> tag changes, regenerate this with:
-//   curl -fsSL https://cdn.jsdelivr.net/npm/alpinejs@<ver>/dist/cdn.min.js \
-//     | openssl dgst -sha384 -binary | openssl base64 -A
-export const ALPINE_VERSION = "3.13.5";
-export const ALPINE_SRI =
-	"sha384-BxpSbjbDhVKwnC1UfcjsNEuMuxg4af5IXOaSi1Iq5rASQ/9a7uslhEXbP9UI/fXo";
-
 export const ADMIN_CSP = [
 	"default-src 'self'",
 	// 'unsafe-eval' is required by Alpine.js's x-data expression evaluator
@@ -16,14 +8,15 @@ export const ADMIN_CSP = [
 	// 'unsafe-inline' is intentionally absent: Alpine attribute directives
 	// (x-data="...", @click="...") are governed by 'unsafe-eval' not
 	// 'unsafe-inline', and the admin layout has no inline <script> tags.
-	// The pinned + SRI-verified Alpine CDN load is the only script source.
+	// Alpine is self-hosted at a versioned path under /admin/assets/ so the
+	// admin panel has no third-party script origin.
 	//
 	// static.cloudflareinsights.com is allowed because Cloudflare zones
 	// with Web Analytics enabled auto-inject the RUM beacon into HTML
 	// responses; without this entry the admin page logs a CSP violation
 	// on every load. The beacon POSTs telemetry back to
 	// cloudflareinsights.com (different host), so connect-src lists it too.
-	"script-src 'self' 'unsafe-eval' https://cdn.jsdelivr.net https://static.cloudflareinsights.com",
+	"script-src 'self' 'unsafe-eval' https://static.cloudflareinsights.com",
 	"style-src 'self' 'unsafe-inline'",
 	"img-src 'self' data: https:",
 	"connect-src 'self' https://cloudflareinsights.com",
