@@ -31,6 +31,16 @@ export type SwitchOpts = {
 	model: string;
 	label: string;
 	help: string;
+	/** Optional settings key to display an "overridden" badge when present in D1. */
+	overrideKey?: string;
+};
+
+const overrideBadge = (key?: string): string => {
+	if (!key) return "";
+	if (!SAFE_TAB_ID.test(key)) {
+		throw new Error(`overrideBadge: unsafe key ${JSON.stringify(key)}`);
+	}
+	return ` <span class="pill override-pill" x-show="overridden['${key}']" x-cloak title="Overridden in database (takes precedence over env/default)">overridden</span>`;
 };
 
 /**
@@ -38,7 +48,7 @@ export type SwitchOpts = {
  * visually hidden but still drives `name`/`x-model`, so form submission and
  * Alpine state work exactly as a bare checkbox would.
  */
-export const renderSwitch = ({ name, model, label, help }: SwitchOpts): string => {
+export const renderSwitch = ({ name, model, label, help, overrideKey }: SwitchOpts): string => {
 	assertSafeExpr("renderSwitch", model);
 	return `
 <label class="switch-row">
@@ -47,7 +57,7 @@ export const renderSwitch = ({ name, model, label, help }: SwitchOpts): string =
     <span class="switch-track"><span class="switch-thumb"></span></span>
   </span>
   <span class="field-text">
-    <strong>${escapeHtml(label)}</strong>
+    <strong>${escapeHtml(label)}${overrideBadge(overrideKey)}</strong>
     <span class="muted">${escapeHtml(help)}</span>
   </span>
 </label>`;
@@ -61,6 +71,7 @@ export type StepperOpts = {
 	max: number;
 	label: string;
 	help: string;
+	overrideKey?: string;
 };
 
 /**
@@ -70,7 +81,7 @@ export type StepperOpts = {
  * raw into the @click expressions, so it is held to the same identifier
  * allowlist as `renderTabs` (`min`/`max` are numbers and need no guard).
  */
-export const renderStepper = ({ name, model, min, max, label, help }: StepperOpts): string => {
+export const renderStepper = ({ name, model, min, max, label, help, overrideKey }: StepperOpts): string => {
 	assertSafeExpr("renderStepper", model);
 	return `
 <div class="field-row">
@@ -83,7 +94,7 @@ export const renderStepper = ({ name, model, min, max, label, help }: StepperOpt
             @click="${model} = Math.min(${max}, (Number(${model}) || 0) + 1)">+</button>
   </span>
   <span class="field-text">
-    <strong>${escapeHtml(label)}</strong>
+    <strong>${escapeHtml(label)}${overrideBadge(overrideKey)}</strong>
     <span class="muted">${escapeHtml(help)}</span>
   </span>
 </div>`;
@@ -98,6 +109,7 @@ export type SelectOpts = {
 	options: SelectOption[];
 	label: string;
 	help: string;
+	overrideKey?: string;
 };
 
 /**
@@ -116,6 +128,7 @@ export const renderSelect = ({
 	options,
 	label,
 	help,
+	overrideKey,
 }: SelectOpts): string => {
 	assertSafeExpr("renderSelect", model);
 	const opts = options
@@ -130,7 +143,7 @@ export const renderSelect = ({
     <select name="${escapeHtml(name)}" x-model="${model}">${opts}</select>
   </span>
   <span class="field-text">
-    <strong>${escapeHtml(label)}</strong>
+    <strong>${escapeHtml(label)}${overrideBadge(overrideKey)}</strong>
     <span class="muted">${escapeHtml(help)}</span>
   </span>
 </div>`;
@@ -146,6 +159,7 @@ export type TextareaOpts = {
 	rows: number;
 	maxlength: number;
 	placeholder?: string;
+	overrideKey?: string;
 };
 
 /**
@@ -169,13 +183,14 @@ export const renderTextarea = ({
 	rows,
 	maxlength,
 	placeholder,
+	overrideKey,
 }: TextareaOpts): string => {
 	assertSafeExpr("renderTextarea", model);
 	const ph = placeholder ? ` placeholder="${escapeHtml(placeholder)}"` : "";
 	return `
 <div class="field-stack">
   <span class="field-text">
-    <strong>${escapeHtml(label)}</strong>
+    <strong>${escapeHtml(label)}${overrideBadge(overrideKey)}</strong>
     <span class="muted">${help}</span>
   </span>
   <textarea name="${escapeHtml(name)}" x-model="${model}" rows="${rows}"
@@ -192,15 +207,28 @@ export type TabDef = { id: string; label: string };
  */
 export const renderTabs = (stateVar: string, tabs: TabDef[]): string => {
 	assertSafeExpr("renderTabs", stateVar);
+	const ids = tabs.map((t) => {
+		if (!SAFE_TAB_ID.test(t.id)) {
+			throw new Error(`renderTabs: unsafe tab id ${JSON.stringify(t.id)}`);
+		}
+		return t.id;
+	});
 	const buttons = tabs
-		.map((t) => {
-			if (!SAFE_TAB_ID.test(t.id)) {
-				throw new Error(`renderTabs: unsafe tab id ${JSON.stringify(t.id)}`);
-			}
+		.map((t, i) => {
+			const nextId = ids[(i + 1) % ids.length] as string;
+			const prevId = ids[(i - 1 + ids.length) % ids.length] as string;
+			const firstId = ids[0] as string;
+			const lastId = ids[ids.length - 1] as string;
 			return `
   <button type="button" class="tab" role="tab"
+          id="tab-${t.id}" aria-controls="panel-${t.id}"
           :class="${stateVar} === '${t.id}' && 'active'"
           :aria-selected="${stateVar} === '${t.id}'"
+          :tabindex="${stateVar} === '${t.id}' ? 0 : -1"
+          @keydown.arrow-right.prevent="${stateVar} = '${nextId}'; document.getElementById('tab-${nextId}')?.focus()"
+          @keydown.arrow-left.prevent="${stateVar} = '${prevId}'; document.getElementById('tab-${prevId}')?.focus()"
+          @keydown.home.prevent="${stateVar} = '${firstId}'; document.getElementById('tab-${firstId}')?.focus()"
+          @keydown.end.prevent="${stateVar} = '${lastId}'; document.getElementById('tab-${lastId}')?.focus()"
           @click="${stateVar} = '${t.id}'">${escapeHtml(t.label)}</button>`;
 		})
 		.join("");

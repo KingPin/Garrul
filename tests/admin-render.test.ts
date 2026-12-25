@@ -928,7 +928,11 @@ describe("renderSettings field-name contract", () => {
 		for (const key of TEXT_KEYS) {
 			expect(seeded).toContain(`&quot;${key}&quot;:&quot;${seedFor(key)}&quot;`);
 		}
-		expect(seeded).toContain("texts: this.texts");
+		expect(seeded).toContain("if (Object.keys(t).length) payload.texts = t;");
+		expect(seeded).toContain("JSON.stringify(payload)");
+		expect(seeded).toContain("syncTabFromHash()");
+		expect(seeded).toContain('role="tabpanel"');
+		expect(seeded).toContain("overridden['comments_enabled']");
 	});
 
 	// `texts` is the first settings group whose value is arbitrary operator

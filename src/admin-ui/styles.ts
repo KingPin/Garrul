@@ -455,7 +455,9 @@ a.tab:focus-visible { outline-offset: -2px; }
 .chart-plot { flex: 1 1 auto; min-width: 0; }
 .chart-x { display: flex; justify-content: space-between; margin-top: 0.3rem;
            font-size: 0.7rem; color: var(--muted); }
-.settings-actions { display: flex; gap: 0.5rem; flex-wrap: wrap; margin-top: 1rem; }
+.settings-actions { display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap; margin-top: 1rem; }
+.override-pill { margin-left: 0.35rem; font-size: 0.62rem; color: var(--accent); background: var(--accent-weak); vertical-align: middle; }
+.danger-card { border-color: var(--bad); margin-top: 1rem; }
 /* Usage page bars (Cloudflare dashboard); the queue drops its audit note when narrow. */
 .usage-row { margin: 0.75rem 0; }
 .usage-row:first-of-type { margin-top: 0.25rem; }

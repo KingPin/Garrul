@@ -165,7 +165,7 @@ export const renderDashboard = (
 	isAdmin = true,
 ): string => {
 	const { stats, timeline, top_posts, top_commenters, oldest_pending, spam_rate, by_host } = data;
-	const settingsHint = isAdmin ? ` See <a href="/admin/settings">Settings</a> to change.` : "";
+	const settingsHint = isAdmin ? ` See <a href="/admin/settings#moderation">Settings</a> to change.` : "";
 	return `
 <div class="card">
   <h2>Overview</h2>
