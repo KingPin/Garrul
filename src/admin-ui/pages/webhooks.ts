@@ -293,13 +293,13 @@ export const renderWebhookForm = (data: WebhookFormData): string => {
 			hasSecret
 				? `<div style="margin:1rem 0">
       HMAC secret: <span class="pill approved">set</span>
-      <button type="button" class="btn" @click="rotate = !rotate"
+      <button type="button" class="btn" @click="rotate = !rotate; if (!rotate) { secretInput = ''; showSecret = false; }"
         x-text="rotate ? 'cancel rotation' : 'rotate…'"></button>
       <label style="margin-left:0.75rem;font-weight:normal">
         <input type="checkbox" name="clear_secret"> remove signing
       </label>
       <div x-show="rotate" x-cloak style="margin-top:0.4rem;display:flex;gap:0.4rem;flex-wrap:wrap;align-items:center">
-        <input :type="showSecret ? 'text' : 'password'" name="secret" x-model="secretInput" autocomplete="new-password"
+        <input :type="showSecret ? 'text' : 'password'" name="secret" x-model="secretInput" :disabled="!rotate" autocomplete="new-password"
           placeholder="new secret, 16–256 characters"
           style="flex:1;min-width:240px;max-width:560px">
         <button type="button" class="btn" @click="genSecret()">Generate</button>

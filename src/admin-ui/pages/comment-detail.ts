@@ -213,7 +213,7 @@ const banAuthorAction = (
     return fetch('/admin/api/users/${escapeHtml(c.user_id)}', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ banned: true, from_comment: ${jsLiteral(c.id)}, reason: (typeof reason === 'string' && reason.trim()) ? reason.trim() : undefined }),
+      body: JSON.stringify({ banned: true, from_comment: ${jsLiteral(c.id)}, reason: (typeof this.reason === 'string' && this.reason.trim()) ? this.reason.trim() : undefined }),
     }).then(async r => {
       this.checkAuth(r);
       const j = await r.json().catch(() => ({}));

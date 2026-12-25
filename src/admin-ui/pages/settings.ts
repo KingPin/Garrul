@@ -48,7 +48,7 @@ const VOCAB_SEED = JSON.stringify(
 const renderKindChips = (key: ReactionKindsKey, label: string, help: string): string => `
 <div class="field-stack">
   <span class="field-text">
-    <strong>${escapeHtml(label)}</strong>
+    <strong>${escapeHtml(label)} <span class="pill override-pill" x-show="overridden['${key}']" x-cloak title="Overridden in database (takes precedence over env/default)">overridden</span></strong>
     <span class="muted">${help}</span>
   </span>
   <input type="hidden" name="${key}" x-model="texts.${key}">
@@ -784,7 +784,7 @@ export const renderSettings = (
                   x-show="nums.auto_close_at">Clear</button>
         </span>
         <span class="field-text">
-          <strong>Close all threads on</strong>
+          <strong>Close all threads on <span class="pill override-pill" x-show="overridden['auto_close_at']" x-cloak title="Overridden in database (takes precedence over env/default)">overridden</span></strong>
           <span class="muted">Instance-wide sunset: once this date passes, no
           thread accepts new comments. Leave empty to disable. Takes effect
           within a few minutes of the date passing.</span>

@@ -1379,6 +1379,16 @@ describe("comment detail reply composer", () => {
 		);
 		expect(html).toContain("post: &quot;hello-world&quot;");
 	});
+
+	it("forwards parent scope this.reason in the ban author handler", () => {
+		const html = renderCommentDetail(
+			detail({ author_is_banned: false, user_id: "01HUSR000000000000000000B" }),
+			true,
+			"01HUSR000000000000000000A",
+		);
+		expect(html).toContain("typeof this.reason === 'string' && this.reason.trim()");
+		expect(html).not.toContain("typeof reason === 'string'");
+	});
 });
 
 describe("global keyboard shortcuts", () => {

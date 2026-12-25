@@ -149,6 +149,8 @@ describe("renderWebhookForm", () => {
 		expect(html).toContain("HMAC secret:");
 		expect(html).toContain('name="clear_secret"');
 		expect(html).toContain('x-show="rotate"');
+		expect(html).toContain(':disabled="!rotate"');
+		expect(html).toContain("if (!rotate) { secretInput = ''; showSecret = false; }");
 	});
 
 	it("offers a plain write-only secret field with no secret stored", () => {
