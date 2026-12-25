@@ -54,9 +54,65 @@ export const stripTagsRepeatedly = (s: string): string => {
 	return out.join("");
 };
 
-const extractHref = (openTag: string): string | null => {
-	const m = /\bhref\s*=\s*"([^"]+)"/i.exec(openTag);
-	return m ? m[1]! : null;
+const encodeMarkdownDestination = (url: string): string =>
+	url.replace(/[\s<>()]/g, (ch) =>
+		ch === "(" ? "%28" : ch === ")" ? "%29" : encodeURIComponent(ch),
+	);
+
+type OpenAnchorScan =
+	| { kind: "eof" }
+	| { kind: "lt"; index: number }
+	| { kind: "end"; index: number; href: string | null };
+
+// Single-pass open-tag attribute scanner for <a> tags. Skips quoted attribute
+// values so a literal `>` inside href="https://x.com/?a>b" does not terminate
+// the tag early, and captures the first `href` attribute directly (avoiding
+// decoy matches like `data-href` or `title='href="..."'`). Quotes inside an
+// unquoted value are NOT treated as quote openers.
+const scanOpenAnchorTag = (
+	html: string,
+	lower: string,
+	from: number,
+): OpenAnchorScan => {
+	let i = from;
+	let href: string | null = null;
+	while (i < html.length) {
+		while (i < html.length && /\s/.test(html[i]!)) i++;
+		if (i >= html.length) return { kind: "eof" };
+		const ch = html[i]!;
+		if (ch === ">") return { kind: "end", index: i, href };
+		if (ch === "<") return { kind: "lt", index: i };
+		if (ch === "/") {
+			i++;
+			continue;
+		}
+		const nameStart = i;
+		while (i < html.length && !/[\s=></"']/.test(html[i]!)) i++;
+		if (i === nameStart) {
+			i++;
+			continue;
+		}
+		const name = lower.slice(nameStart, i);
+		while (i < html.length && /\s/.test(html[i]!)) i++;
+		if (html[i] === "=") {
+			i++;
+			while (i < html.length && /\s/.test(html[i]!)) i++;
+			if (i >= html.length) return { kind: "eof" };
+			const vch = html[i]!;
+			if (vch === '"' || vch === "'") {
+				i++;
+				const closeQ = html.indexOf(vch, i);
+				if (closeQ === -1) return { kind: "eof" };
+				if (name === "href" && href === null) {
+					href = html.slice(i, closeQ);
+				}
+				i = closeQ + 1;
+			} else {
+				while (i < html.length && !/[\s><]/.test(html[i]!)) i++;
+			}
+		}
+	}
+	return { kind: "eof" };
 };
 
 // Linear-time <a> → markdown converter using indexOf scans instead of a
@@ -68,7 +124,6 @@ const replaceLinks = (html: string): string => {
 	const lower = html.replace(/[A-Z]/g, (ch) => ch.toLowerCase());
 	let out = "";
 	let pos = 0;
-	let cachedOpenEnd = -1;
 	while (pos < html.length) {
 		const start = lower.indexOf("<a", pos);
 		if (start === -1) {
@@ -76,41 +131,34 @@ const replaceLinks = (html: string): string => {
 			break;
 		}
 		const after = lower[start + 2];
-		if (!after || !/[\s>]/.test(after)) {
+		if (!after || !/[\s>/]/.test(after)) {
 			out += html.slice(pos, start + 2);
 			pos = start + 2;
 			continue;
 		}
-		const openEnd =
-			cachedOpenEnd > start + 2
-				? cachedOpenEnd
-				: html.indexOf(">", start + 2);
-		if (openEnd === -1) {
+		const scan = scanOpenAnchorTag(html, lower, start + 2);
+		if (scan.kind === "eof") {
 			out += html.slice(pos);
 			break;
 		}
-		cachedOpenEnd = openEnd;
-		const nextLt = html.indexOf("<", start + 2);
-		if (nextLt !== -1 && nextLt < openEnd) {
-			out += html.slice(pos, nextLt);
-			pos = nextLt;
+		if (scan.kind === "lt") {
+			out += html.slice(pos, scan.index);
+			pos = scan.index;
 			continue;
 		}
-		// Check href before scanning for </a> so repeated href-less <a> tags
-		// cannot trigger repeated scans to EOF.
-		const href = extractHref(html.slice(start, openEnd + 1));
-		if (href == null) {
-			out += html.slice(pos, openEnd + 1);
-			pos = openEnd + 1;
+		if (!scan.href) {
+			out += html.slice(pos, scan.index + 1);
+			pos = scan.index + 1;
 			continue;
 		}
-		const close = lower.indexOf("</a>", openEnd + 1);
+		const close = lower.indexOf("</a>", scan.index + 1);
 		if (close === -1) {
 			out += html.slice(pos);
 			break;
 		}
-		const inner = html.slice(openEnd + 1, close);
-		const url = decodeEntities(href);
+		const inner = html.slice(scan.index + 1, close);
+		const url = decodeEntities(scan.href);
+		const safeUrl = encodeMarkdownDestination(url);
 		// The label stays entity-encoded here on purpose. Decoding it now
 		// turns a literal "&lt;x&gt;" into "<x>", and the tag strip below
 		// runs over the whole text — this substitution included — so it
@@ -121,8 +169,8 @@ const replaceLinks = (html: string): string => {
 		const replacement = !/^https?:\/\//i.test(url)
 			? label
 			: label && decodeEntities(label) !== url
-				? `[${label}](${url})`
-				: url;
+				? `[${label}](${safeUrl})`
+				: safeUrl;
 		out += html.slice(pos, start) + replacement;
 		pos = close + 4;
 	}

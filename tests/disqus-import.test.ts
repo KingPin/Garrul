@@ -283,6 +283,38 @@ describe("htmlToMarkdown", () => {
 		expect(out).toContain("[my blog](https://example.com)");
 	});
 
+	it("preserves links with >, <, and parens in quoted href and ignores decoy attributes", () => {
+		const gt = htmlToMarkdown(`<a href="https://x.com/?a>b">label</a>`);
+		expect(gt).toBe("[label](https://x.com/?a%3Eb)");
+		expect(renderMarkdown(gt)).toContain('href="https://x.com/?a%3Eb"');
+
+		expect(htmlToMarkdown(`<a href="https://x.com/?a<b&c>d">label</a>`)).toBe(
+			"[label](https://x.com/?a%3Cb&c%3Ed)",
+		);
+		expect(htmlToMarkdown(`<a href='https://x.com/?a>b'>label</a>`)).toBe(
+			"[label](https://x.com/?a%3Eb)",
+		);
+		expect(htmlToMarkdown(`<a href="https://en.wikipedia.org/wiki/Foo_(bar)">wiki</a>`)).toBe(
+			"[wiki](https://en.wikipedia.org/wiki/Foo_%28bar%29)",
+		);
+		expect(htmlToMarkdown(`<a data-href="https://evil.com" href="https://good.com">ok</a>`)).toBe(
+			"[ok](https://good.com)",
+		);
+		expect(
+			htmlToMarkdown(`<a title='href="https://evil.com"' href="https://good.com">ok</a>`),
+		).toBe("[ok](https://good.com)");
+		expect(htmlToMarkdown(`<a data-x=1"2 href="https://good.com">ok</a>`)).toBe(
+			"[ok](https://good.com)",
+		);
+	});
+
+	it("handles unclosed quote and repeated <a href=...> without </a> in linear time", () => {
+		const t0 = performance.now();
+		expect(htmlToMarkdown(`<a href="https://x.test`)).toBe('\\<a href="https://x.test');
+		htmlToMarkdown('<a href="https://x.test">'.repeat(5_000));
+		expect(performance.now() - t0).toBeLessThan(200);
+	});
+
 	it("drops javascript: anchor URLs", () => {
 		const out = htmlToMarkdown(
 			`<p><a href="javascript:alert(1)">click</a></p>`,
