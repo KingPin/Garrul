@@ -165,6 +165,24 @@ describe("comment write paths (real SQLite)", () => {
 		expect(row!.deleted_by).toBeNull();
 		expect(row!.deleted_at).toBeNull();
 	});
+
+	it("updateCommentStatus honors expectedStatus and tolerates upload-release trigger writes", async () => {
+		const c = await insertComment(db, { ...baseInput, status: "pending" });
+		expect(await updateCommentStatus(db, c.id, "approved", "spam")).toBe(false);
+		expect((await getComment(db, c.id))!.status).toBe("pending");
+
+		await db
+			.prepare(
+				"INSERT INTO uploads (id, user_id, key, content_type, bytes, comment_id, created_at) VALUES ('up1', 'u1', 'k1', 'image/png', 10, ?, 100)",
+			)
+			.bind(c.id)
+			.run();
+		expect(await updateCommentStatus(db, c.id, "deleted", "pending")).toBe(true);
+		const upload = await db
+			.prepare("SELECT comment_id, created_at FROM uploads WHERE id = 'up1'")
+			.first();
+		expect(upload).toEqual({ comment_id: null, created_at: 0 });
+	});
 });
 
 /**

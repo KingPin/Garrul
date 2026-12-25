@@ -436,6 +436,58 @@ export const resolveReportsForComment = async (
 };
 
 /**
+ * Resolve all open reports on a comment only if the comment is currently
+ * approved. Guards against a concurrent delete/spam between the status read
+ * and the report update. Returns rows affected.
+ */
+export const resolveReportsIfApproved = async (
+	db: D1Database,
+	commentId: string,
+): Promise<number> => {
+	const res = await db
+		.prepare(
+			`UPDATE reports SET status = 'resolved'
+			  WHERE comment_id = ? AND status = 'open'
+			    AND EXISTS (SELECT 1 FROM comments WHERE id = ? AND status = 'approved')`,
+		)
+		.bind(commentId, commentId)
+		.run();
+	return res.meta?.changes ?? 0;
+};
+
+/**
+ * Atomically approve a pending comment and resolve its open reports in one D1
+ * batch. The second statement checks `status = 'approved'` so a zero-row CAS
+ * in the first statement leaves open reports untouched when another actor
+ * deleted or spammed the comment concurrently.
+ */
+export const approvePendingAndResolveReports = async (
+	db: D1Database,
+	commentId: string,
+): Promise<{ approved: boolean; resolved: number }> => {
+	const [approveRes, resolveRes] = await db.batch([
+		db
+			.prepare(
+				`UPDATE comments
+				    SET status = 'approved', deleted_at = NULL, deleted_by = NULL
+				  WHERE id = ? AND status = 'pending'`,
+			)
+			.bind(commentId),
+		db
+			.prepare(
+				`UPDATE reports SET status = 'resolved'
+				  WHERE comment_id = ? AND status = 'open'
+				    AND EXISTS (SELECT 1 FROM comments WHERE id = ? AND status = 'approved')`,
+			)
+			.bind(commentId, commentId),
+	]);
+	return {
+		approved: (approveRes?.meta?.changes ?? 0) > 0,
+		resolved: resolveRes?.meta?.changes ?? 0,
+	};
+};
+
+/**
  * The ghost user for this ip_hash if one already exists, else null.
  *
  * The read half of `getOrCreateGhost`, for callers that want to know whether an
@@ -2064,21 +2116,35 @@ export const updateCommentStatus = async (
 	db: D1Database,
 	id: string,
 	status: CommentStatus,
-): Promise<void> => {
+	expectedStatus?: CommentStatus,
+): Promise<boolean> => {
 	const now = Date.now();
 	// deleted_at / deleted_by are set when transitioning to 'deleted',
 	// cleared otherwise. This path is the moderation queue, so attribute the
 	// removal to a moderator.
 	const deletedAt = status === "deleted" ? now : null;
 	const deletedBy = status === "deleted" ? "moderator" : null;
-	await db
-		.prepare(
-			`UPDATE comments
-			    SET status = ?, deleted_at = ?, deleted_by = ?
-			  WHERE id = ?`,
-		)
-		.bind(status, deletedAt, deletedBy, id)
-		.run();
+	// Check `changes > 0` rather than `=== 1`: D1's `meta.changes` can include
+	// trigger writes (migration 0035 detaches upload rows on status = 'deleted').
+	const res =
+		expectedStatus !== undefined
+			? await db
+					.prepare(
+						`UPDATE comments
+						    SET status = ?, deleted_at = ?, deleted_by = ?
+						  WHERE id = ? AND status = ?`,
+					)
+					.bind(status, deletedAt, deletedBy, id, expectedStatus)
+					.run()
+			: await db
+					.prepare(
+						`UPDATE comments
+						    SET status = ?, deleted_at = ?, deleted_by = ?
+						  WHERE id = ?`,
+					)
+					.bind(status, deletedAt, deletedBy, id)
+					.run();
+	return (res.meta?.changes ?? 0) > 0;
 };
 
 export type AdminUsersFilter = {

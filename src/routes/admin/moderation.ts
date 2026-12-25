@@ -678,7 +678,7 @@ moderationRoutes.post("/api/comments/:id", async (c) => {
 	if (user instanceof Response) return user;
 	const id = c.req.param("id");
 	const body = await c.req
-		.json<{ action?: string; reason?: string }>()
+		.json<{ action?: string; reason?: string; expected_status?: unknown }>()
 		.catch(() => null);
 	if (body?.action === "pin" || body?.action === "unpin") {
 		const pinned = await pinComment({
@@ -717,7 +717,10 @@ moderationRoutes.post("/api/comments/:id", async (c) => {
 			commentId: id,
 			reason: typeof body.reason === "string" ? body.reason.trim().slice(0, 300) || null : null,
 		});
-		if (!result.ok) return c.json({ error: result.error }, 404);
+		if (!result.ok) {
+			if (result.error === "not_found") return c.json({ error: result.error }, 404);
+			return c.json({ error: result.error, status: result.currentStatus }, 409);
+		}
 		return c.json({
 			ok: true,
 			id: result.id,
@@ -735,6 +738,18 @@ moderationRoutes.post("/api/comments/:id", async (c) => {
 	) {
 		return c.json({ error: "invalid_action" }, 400);
 	}
+	let expectedStatus: CommentStatus | undefined;
+	if (body?.expected_status !== undefined) {
+		if (
+			body.expected_status !== "pending" &&
+			body.expected_status !== "approved" &&
+			body.expected_status !== "spam" &&
+			body.expected_status !== "deleted"
+		) {
+			return c.json({ error: "invalid_expected_status" }, 400);
+		}
+		expectedStatus = body.expected_status;
+	}
 	const result = await moderateComment({
 		env: c.env,
 		executionCtx: execCtx,
@@ -743,9 +758,20 @@ moderationRoutes.post("/api/comments/:id", async (c) => {
 		commentId: id,
 		action,
 		reason: body?.reason ?? null,
+		...(expectedStatus !== undefined ? { expectedStatus } : {}),
 	});
-	if (!result.ok) return c.json({ error: result.error }, 404);
-	return c.json({ ok: true, id: result.id, status: result.status });
+	if (!result.ok) {
+		if (result.error === "status_conflict") {
+			return c.json({ error: result.error, status: result.currentStatus }, 409);
+		}
+		return c.json({ error: result.error }, 404);
+	}
+	return c.json({
+		ok: true,
+		id: result.id,
+		status: result.status,
+		prev_status: result.prevStatus,
+	});
 });
 
 // Per-post comment freeze/unfreeze. Flips posts.closed; the lazy thread

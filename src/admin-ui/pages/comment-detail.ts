@@ -232,7 +232,7 @@ const banAuthorAction = (
 const actionsFor = (c: AdminComment, hasOpenReports = false): string => {
 	const { status } = c;
 	const parts: string[] = [];
-	if (hasOpenReports) {
+	if (hasOpenReports && (status === "approved" || status === "pending")) {
 		parts.push(
 			`<button :disabled="busy" class="good" @click="busy=true; act('approve_and_dismiss').finally(()=>busy=false)">Keep &amp; dismiss reports</button>`,
 		);

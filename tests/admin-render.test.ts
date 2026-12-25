@@ -1202,6 +1202,50 @@ describe("saved-reply variables in the queue reply modal", () => {
 		expect(html).toContain("undoRow(");
 	});
 
+	it("omits Undo for delete and deleted prev_status and forwards expectedStatus on undo", () => {
+		const html = renderQueue([makeComment()], emptyQueueFilters, null);
+		expect(html).toContain("action !== 'delete' && action !== 'approve_and_dismiss'");
+		expect(html).toContain("res.prev_status !== 'deleted' && res.prev_status !== res.status");
+		expect(html).toContain("expectedStatus: res.status");
+		expect(html).toContain("this.act(d.id, rev, d.expectedStatus)");
+		expect(html).not.toContain("deleted: 'delete'");
+	});
+
+	it("hides Keep & dismiss for deleted and spam comments in reported queue view", () => {
+		const deletedHtml = renderQueue(
+			[makeComment({ status: "deleted" })],
+			{ ...emptyQueueFilters, status: "all", reported: true },
+			null,
+			new Map(),
+			[],
+			null,
+			{ "01HXX000000000000000000001": 1 },
+		);
+		expect(deletedHtml).not.toContain("Keep &amp; dismiss");
+
+		const spamHtml = renderQueue(
+			[makeComment({ status: "spam" })],
+			{ ...emptyQueueFilters, status: "all", reported: true },
+			null,
+			new Map(),
+			[],
+			null,
+			{ "01HXX000000000000000000001": 1 },
+		);
+		expect(spamHtml).not.toContain("Keep &amp; dismiss");
+
+		const pendingHtml = renderQueue(
+			[makeComment({ status: "pending" })],
+			{ ...emptyQueueFilters, status: "all", reported: true },
+			null,
+			new Map(),
+			[],
+			null,
+			{ "01HXX000000000000000000001": 1 },
+		);
+		expect(pendingHtml).toContain("Keep &amp; dismiss");
+	});
+
 	it("renders bounded 99+ badges on pending and reported tabs only", () => {
 		const html = renderQueue([], emptyQueueFilters, null, new Map(), [], null, {}, "", { comment: {}, user: {} }, undefined, true, false, { pending: 5, reported: 100 });
 		expect(html).toContain('pending <span class="tab-count">5</span>');
@@ -1388,6 +1432,29 @@ describe("comment detail reply composer", () => {
 		);
 		expect(html).toContain("typeof this.reason === 'string' && this.reason.trim()");
 		expect(html).not.toContain("typeof reason === 'string'");
+	});
+
+	it("hides Keep & dismiss reports for deleted and spam comments", () => {
+		const openReport = [
+			{
+				id: "r1",
+				comment_id: "01HXX000000000000000000001",
+				reporter_user_id: null,
+				reporter_ip_hash: "ip",
+				reason: "bad",
+				status: "open" as const,
+				created_at: 1,
+			},
+		];
+		expect(
+			renderCommentDetail({ ...detail({ status: "deleted" }), reports: openReport }),
+		).not.toContain("Keep &amp; dismiss reports");
+		expect(
+			renderCommentDetail({ ...detail({ status: "spam" }), reports: openReport }),
+		).not.toContain("Keep &amp; dismiss reports");
+		expect(
+			renderCommentDetail({ ...detail({ status: "pending" }), reports: openReport }),
+		).toContain("Keep &amp; dismiss reports");
 	});
 });
 

@@ -13,6 +13,7 @@
 import {
 	adminInsertAudit,
 	adminSpamThread,
+	approvePendingAndResolveReports,
 	type CommentStatus,
 	countActiveAdmins,
 	eraseUserData,
@@ -21,6 +22,7 @@ import {
 	listPostSlugsForUser,
 	listSubtreeForCascade,
 	resolveReportsForComment,
+	resolveReportsIfApproved,
 	setCommentPin,
 	setUserBanned,
 	updateCommentStatus,
@@ -64,15 +66,38 @@ export const moderateComment = async (args: {
 	commentId: string;
 	action: CommentAction;
 	reason?: string | null;
+	expectedStatus?: CommentStatus;
 }): Promise<
-	| { ok: true; id: string; status: CommentStatus }
+	| { ok: true; id: string; status: CommentStatus; prevStatus: CommentStatus }
 	| { ok: false; error: "not_found" }
+	| { ok: false; error: "status_conflict"; currentStatus: CommentStatus }
 > => {
 	const { env, commentId, action } = args;
 	const newStatus = STATUS_FOR[action];
 	const existing = await getComment(env.DB, commentId);
 	if (!existing) return { ok: false, error: "not_found" };
-	await updateCommentStatus(env.DB, commentId, newStatus);
+	if (args.expectedStatus !== undefined && existing.status !== args.expectedStatus) {
+		return { ok: false, error: "status_conflict", currentStatus: existing.status };
+	}
+	if (existing.status === newStatus) {
+		return {
+			ok: true,
+			id: commentId,
+			status: newStatus,
+			prevStatus: existing.status,
+		};
+	}
+	const changed = await updateCommentStatus(
+		env.DB,
+		commentId,
+		newStatus,
+		args.expectedStatus ?? existing.status,
+	);
+	if (!changed) {
+		const after = await getComment(env.DB, commentId);
+		if (!after) return { ok: false, error: "not_found" };
+		return { ok: false, error: "status_conflict", currentStatus: after.status };
+	}
 	await adminInsertAudit(env.DB, {
 		admin_id: args.adminId,
 		action,
@@ -97,7 +122,7 @@ export const moderateComment = async (args: {
 			ts: Date.now(),
 		});
 	}
-	return { ok: true, id: commentId, status: newStatus };
+	return { ok: true, id: commentId, status: newStatus, prevStatus: existing.status };
 };
 
 /** Largest subtree the spam-thread cascade takes, matching the bulk route. */
@@ -216,8 +241,11 @@ export const resolveReports = async (args: {
 
 /**
  * Approve/keep a comment AND dismiss all of its open reader reports in one
- * action. When the comment is already approved, only the open reports are
- * resolved (no duplicate approve audit or webhook).
+ * action. Restricted to `approved` and `pending` comments so a reported spam or
+ * deleted comment can never be silently republished (or lose deletion
+ * attribution). When the comment is already approved, only the open reports are
+ * resolved (no duplicate approve audit or webhook), guarded in SQL against a
+ * concurrent delete or spam transition.
  */
 export const keepAndResolveReports = async (args: {
 	env: Bindings;
@@ -227,32 +255,79 @@ export const keepAndResolveReports = async (args: {
 	commentId: string;
 	reason?: string | null;
 }): Promise<
-	| { ok: true; id: string; status: CommentStatus; resolved: number }
+	| { ok: true; id: string; status: "approved"; resolved: number }
 	| { ok: false; error: "not_found" }
+	| {
+			ok: false;
+			error: "invalid_status" | "status_conflict";
+			currentStatus: CommentStatus;
+	  }
 > => {
 	const { env, commentId } = args;
 	const existing = await getComment(env.DB, commentId);
 	if (!existing) return { ok: false, error: "not_found" };
-	if (existing.status !== "approved") {
-		await updateCommentStatus(env.DB, commentId, "approved");
-		await adminInsertAudit(env.DB, {
-			admin_id: args.adminId,
-			action: "approve",
-			target_kind: "comment",
-			target_id: commentId,
-			reason: args.reason ?? null,
-			meta: { prev_status: existing.status, new_status: "approved" },
-		});
-		await bustTreeCache(env, args.reqUrl, existing.post_slug);
-		fireWebhook(env, args.executionCtx, {
-			event: "comment.approved",
-			comment_id: commentId,
-			post_slug: existing.post_slug,
-			user_id: existing.user_id,
-			ts: Date.now(),
-		});
+	if (existing.status !== "approved" && existing.status !== "pending") {
+		return { ok: false, error: "invalid_status", currentStatus: existing.status };
 	}
-	const resolved = await resolveReportsForComment(env.DB, commentId);
+	if (existing.status === "pending") {
+		const { approved, resolved } = await approvePendingAndResolveReports(
+			env.DB,
+			commentId,
+		);
+		if (approved) {
+			await adminInsertAudit(env.DB, {
+				admin_id: args.adminId,
+				action: "approve",
+				target_kind: "comment",
+				target_id: commentId,
+				reason: args.reason ?? null,
+				meta: { prev_status: "pending", new_status: "approved" },
+			});
+			await bustTreeCache(env, args.reqUrl, existing.post_slug);
+			fireWebhook(env, args.executionCtx, {
+				event: "comment.approved",
+				comment_id: commentId,
+				post_slug: existing.post_slug,
+				user_id: existing.user_id,
+				ts: Date.now(),
+			});
+			if (resolved > 0) {
+				await adminInsertAudit(env.DB, {
+					admin_id: args.adminId,
+					action: "report.resolve",
+					target_kind: "comment",
+					target_id: commentId,
+					reason: args.reason ?? null,
+					meta: { resolved_count: resolved, post_slug: existing.post_slug },
+				});
+			}
+			return { ok: true, id: commentId, status: "approved", resolved };
+		}
+		const after = await getComment(env.DB, commentId);
+		if (!after) return { ok: false, error: "not_found" };
+		if (after.status === "approved") {
+			if (resolved > 0) {
+				await adminInsertAudit(env.DB, {
+					admin_id: args.adminId,
+					action: "report.resolve",
+					target_kind: "comment",
+					target_id: commentId,
+					reason: args.reason ?? null,
+					meta: { resolved_count: resolved, post_slug: existing.post_slug },
+				});
+			}
+			return { ok: true, id: commentId, status: "approved", resolved };
+		}
+		return { ok: false, error: "status_conflict", currentStatus: after.status };
+	}
+	const resolved = await resolveReportsIfApproved(env.DB, commentId);
+	if (resolved === 0) {
+		const after = await getComment(env.DB, commentId);
+		if (!after) return { ok: false, error: "not_found" };
+		if (after.status !== "approved") {
+			return { ok: false, error: "status_conflict", currentStatus: after.status };
+		}
+	}
 	if (resolved > 0) {
 		await adminInsertAudit(env.DB, {
 			admin_id: args.adminId,

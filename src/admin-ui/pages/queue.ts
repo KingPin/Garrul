@@ -236,7 +236,11 @@ const actionButtons = (
 			`<button :disabled="busy" class="${action === "approve" ? "good" : "bad"}" data-id="${escapeHtml(c.id)}" data-action="${action}" data-toast="${escapeHtml(toast)}" @click="runRowAct($el.dataset, v => { busy = v; })">${label}</button>`,
 	);
 	const parts: string[] = [];
-	if (opts.reportedView && (opts.openReports ?? 0) > 0) {
+	if (
+		opts.reportedView &&
+		(opts.openReports ?? 0) > 0 &&
+		(c.status === "approved" || c.status === "pending")
+	) {
 		parts.push(
 			`<button :disabled="busy" class="good" data-id="${escapeHtml(c.id)}" data-action="approve_and_dismiss" data-toast="Kept &amp; reports dismissed" @click="runRowAct($el.dataset, v => { busy = v; })">Keep &amp; dismiss</button>`,
 		);
@@ -548,6 +552,9 @@ ${lifecycleBar}
     const fwd = this.nextLive(this.cursor + 1, 1);
     this.cursor = fwd >= 0 ? fwd : this.nextLive(this.cursor - 1, -1);
   },
+  canUndo(action, res) {
+    return action !== 'delete' && action !== 'approve_and_dismiss' && res && res.prev_status && res.prev_status !== 'deleted' && res.prev_status !== res.status;
+  },
   keyAct(action) {
     const id = this.allIds[this.cursor];
     if (!id || this.done[id]) return;
@@ -565,11 +572,11 @@ ${lifecycleBar}
     // rolled back if the request fails, which also puts the cursor's path
     // back the way it was.
     this.done[id] = true;
-    this.act(id, action).then(() => {
-      this.$dispatch('toast', {
-        text: label,
-        undo: { label: 'Undo', event: 'undo-row', detail: { id, prevStatus: ctx.status } },
-      });
+    this.act(id, action).then(res => {
+      const undo = this.canUndo(action, res)
+        ? { label: 'Undo', event: 'undo-row', detail: { id, prevStatus: res.prev_status, expectedStatus: res.status } }
+        : undefined;
+      this.$dispatch('toast', undo ? { text: label, undo } : { text: label });
       this.$dispatch('bulk-done', { ids: [id] });
       this.advance();
     }).catch(e => {
@@ -578,10 +585,10 @@ ${lifecycleBar}
     });
   },
   undoRow(d) {
-    const map = { pending: 'requeue', approved: 'restore', spam: 'spam', deleted: 'delete' };
+    const map = { pending: 'requeue', approved: 'restore', spam: 'spam' };
     const rev = map[d && d.prevStatus];
     if (!rev || !d.id) return;
-    this.act(d.id, rev).then(() => {
+    this.act(d.id, rev, d.expectedStatus).then(() => {
       delete this.done[d.id];
       this.$dispatch('restore-row', { id: d.id });
       this.$dispatch('toast', { text: 'Undone' });
@@ -637,15 +644,20 @@ ${lifecycleBar}
   liveIds() {
     return this.allIds.filter(i => !this.done[i]);
   },
-  act(id, action) {
+  act(id, action, expectedStatus) {
+    const payload = expectedStatus ? { action, expected_status: expectedStatus } : { action };
     return fetch('/admin/api/comments/' + id, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ action }),
-    }).then(r => {
+      body: JSON.stringify(payload),
+    }).then(async r => {
       this.checkAuth(r);
-      if (!r.ok) throw new Error('action failed: ' + r.status);
-      return r.json();
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) {
+        if (r.status === 409) throw new Error('Comment changed since page load — refresh');
+        throw new Error(j.error || ('action failed: ' + r.status));
+      }
+      return j;
     });
   },
   // Hiding the row is bulk-done's job, not a local gone=true: the card
@@ -657,11 +669,10 @@ ${lifecycleBar}
     const text = ds.toast;
     if (action === 'delete' && !confirm('Delete this comment?')) return;
     setBusy(true);
-    return this.act(id, action).then(() => {
-      const ctx = this.rowCtx[id] || {};
-      const undo = action === 'approve_and_dismiss'
-        ? undefined
-        : { label: 'Undo', event: 'undo-row', detail: { id, prevStatus: ctx.status } };
+    return this.act(id, action).then(res => {
+      const undo = this.canUndo(action, res)
+        ? { label: 'Undo', event: 'undo-row', detail: { id, prevStatus: res.prev_status, expectedStatus: res.status } }
+        : undefined;
       this.$dispatch('toast', undo ? { text, undo } : { text });
       this.$dispatch('bulk-done',{ids:[id]});
     }).catch(e => {
