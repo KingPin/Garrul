@@ -443,10 +443,14 @@ export const renderSettings = (
 		model: "strs.spam_ai_model",
 		options: [
 			{ value: "clef-flash", label: "Clef-flash — 9B, cheapest (default)" },
-			{ value: "clef", label: "Clef — 27B, about 6× the cost per comment" },
+			{
+				value: "clef-2",
+				label:
+					"Clef 2 — Qwen4 MoE, up to 2.7× faster than legacy Clef (~6× Clef-flash cost)",
+			},
 		],
 		label: "AI classifier model",
-		help: "Only used when SPAM_PROVIDER is workers-ai. Clef-flash costs roughly 1–3 neurons per comment, so the 10,000 free neurons a day cover a few thousand comments. Clef costs roughly 6–20, which covers about 500–1,500. Past the free allowance on the Free plan, checks fail and comments post without an AI check. Clef is also slower; a check that runs past 5 seconds counts as no opinion. Usage shows the measured average per call.",
+		help: "Only used when SPAM_PROVIDER is workers-ai. Clef-flash costs roughly 1–3 neurons per comment, so the 10,000 free neurons a day cover a few thousand comments. Clef 2 ($0.24/M input tokens, no output charge) costs roughly 6–20 neurons per comment, covering about 500–1,500 comments a day. Past the free allowance on the Free plan, checks fail and comments post without an AI check; a check past 5 seconds counts as no opinion. Legacy SPAM_AI_MODEL=\"clef\" is automatically mapped to clef-2. Usage shows the measured average per call.",
 	});
 
 	// The BYOK model is free-form, so it is a text setting, not a select. It

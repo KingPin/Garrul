@@ -25,7 +25,7 @@ import { LOCALES } from "../i18n";
 import { AUTO_LOCALE } from "../i18n/negotiate";
 import { DEFAULT_REACTION_KINDS, REACTION_KIND_SET } from "../widget/reactions";
 import { SNOWFLAKE_RE } from "./opbot/codec";
-import { CLEF_MODELS } from "./spam/workers-ai";
+import { CLEF_MODELS, LEGACY_CLEF_ALIASES } from "./spam/workers-ai";
 import { MAX_DEPTH } from "./tree";
 
 export type FlagKey =
@@ -350,7 +350,12 @@ export const NUMBER_KEYS = Object.keys(NUMBERS) as NumberKey[];
 // registered somewhere other than at the top of the module graph.
 const STRINGS: Record<
 	StringSettingKey,
-	{ env: keyof Bindings; default: string; options: () => string[] }
+	{
+		env: keyof Bindings;
+		default: string;
+		options: () => string[];
+		aliases?: Readonly<Record<string, string>>;
+	}
 > = {
 	// The locale the widget, the feed and notification emails render in when the
 	// embed doesn't ask for one explicitly.
@@ -396,11 +401,13 @@ const STRINGS: Record<
 	//
 	// `clef-flash` stays the default because it is what every install ran before
 	// this setting existed — an upgrade must not multiply the per-comment cost.
-	// Only read when SPAM_PROVIDER=workers-ai.
+	// Legacy v1 `clef` automatically maps to `clef-2` (same input-token price,
+	// faster and more accurate). Only read when SPAM_PROVIDER=workers-ai.
 	spam_ai_model: {
 		env: "SPAM_AI_MODEL",
 		default: "clef-flash",
 		options: () => [...CLEF_MODELS],
+		aliases: LEGACY_CLEF_ALIASES,
 	},
 };
 
@@ -598,15 +605,38 @@ export const parseIntSetting = (
  * It is deliberately not laxer than that: this is a whitelist, and a value
  * that isn't on it must not be repaired into something that is.
  */
+/**
+ * Canonicalize an operator-supplied string setting value against its whitelist
+ * and any declared legacy aliases. Returns null when unrecognized.
+ */
+export const resolveStringInput = (
+	key: StringSettingKey,
+	raw: string,
+): string | null => {
+	const spec = STRINGS[key];
+	const v = raw.trim().toLowerCase();
+	if (v === "") return null;
+	const exact = spec.options().find((opt) => opt.toLowerCase() === v);
+	if (exact) return exact;
+	const aliased = spec.aliases?.[v];
+	if (aliased && spec.options().includes(aliased)) return aliased;
+	return null;
+};
+
 export const parseStringSetting = (
 	raw: string | undefined,
 	fallback: string,
 	options: readonly string[],
+	aliases?: Readonly<Record<string, string>>,
 ): string => {
 	if (raw == null) return fallback;
 	const v = raw.trim().toLowerCase();
 	if (v === "") return fallback;
-	return options.find((opt) => opt.toLowerCase() === v) ?? fallback;
+	const exact = options.find((opt) => opt.toLowerCase() === v);
+	if (exact) return exact;
+	const aliased = aliases?.[v];
+	if (aliased && options.includes(aliased)) return aliased;
+	return fallback;
 };
 
 /**
@@ -659,7 +689,12 @@ const resolveStrings = (
 			key in dbSettings
 				? dbSettings[key]
 				: (env[spec.env] as string | undefined);
-		out[key] = parseStringSetting(raw, spec.default, spec.options());
+		out[key] = parseStringSetting(
+			raw,
+			spec.default,
+			spec.options(),
+			spec.aliases,
+		);
 	}
 	return out;
 };

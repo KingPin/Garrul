@@ -13,8 +13,8 @@ import {
 	loadSettings,
 	NUMBER_KEYS,
 	numberBounds,
+	resolveStringInput,
 	STRING_KEYS,
-	stringOptions,
 	textMax,
 	TEXT_KEYS,
 } from "../../lib/settings";
@@ -133,10 +133,12 @@ settingsRoutes.post("/settings", async (c) => {
 		for (const key of STRING_KEYS) {
 			const raw = stringsObj[key];
 			if (raw === undefined) continue;
-			if (typeof raw !== "string" || !stringOptions(key).includes(raw)) {
+			const canonical =
+				typeof raw === "string" ? resolveStringInput(key, raw) : null;
+			if (!canonical) {
 				return c.json({ error: `invalid_string:${key}` }, 400);
 			}
-			writtenStrings[key] = raw;
+			writtenStrings[key] = canonical;
 		}
 	}
 

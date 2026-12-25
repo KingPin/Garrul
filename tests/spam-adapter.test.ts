@@ -212,14 +212,24 @@ describe("workers-ai provider", () => {
 		);
 	});
 
-	it("calls full Clef when the model setting names it", async () => {
+	it("calls Clef 2 when the model setting names it", async () => {
 		const ai = makeAi(0.1);
-		const v = await checkSpam(envWith(ai), input, 70, "clef");
+		const v = await checkSpam(envWith(ai), input, 70, "clef-2");
 		expect(ai.run).toHaveBeenCalledWith(
-			"@cf/cloudflare/clef",
-			expect.objectContaining({ model: "clef" }),
+			"@cf/cloudflare/clef-2",
+			expect.objectContaining({ model: "clef-2" }),
 		);
-		expect(v?.raw).toMatchObject({ model: "@cf/cloudflare/clef" });
+		expect(v?.raw).toMatchObject({ model: "@cf/cloudflare/clef-2" });
+	});
+
+	it("auto-maps legacy v1 clef to Clef 2", async () => {
+		const ai = makeAi(0.1);
+		const v = await checkSpam(envWith(ai), input, 70, "clef" as never);
+		expect(ai.run).toHaveBeenCalledWith(
+			"@cf/cloudflare/clef-2",
+			expect.objectContaining({ model: "clef-2" }),
+		);
+		expect(v?.raw).toMatchObject({ model: "@cf/cloudflare/clef-2" });
 	});
 
 	it("records the Clef-flash id when no model is passed", async () => {
