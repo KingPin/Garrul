@@ -2467,7 +2467,7 @@ export type UserDataExport = {
 	user: User;
 	comments: Comment[];
 	reports_filed: Report[];
-	subscriptions: Subscription[];
+	subscriptions: Omit<Subscription, "token" | "confirm_token">[];
 	telegram_links: TelegramLink[];
 	discord_links: DiscordLink[];
 	/** Image uploads the subject stored, attached or not. */
@@ -2542,9 +2542,15 @@ export const exportUserData = async (
 			`SELECT * FROM reports WHERE reporter_user_id = ? ORDER BY created_at`,
 			userId,
 		),
+		// Capability tokens are deliberately omitted so an exported file
+		// cannot be used to confirm or unsubscribe rows out of band.
 		subscriptions: email
-			? await rows<Subscription>(
-					`SELECT * FROM subscriptions WHERE email = ? ORDER BY created_at`,
+			? await rows<Omit<Subscription, "token" | "confirm_token">>(
+					`SELECT id, post_slug, email, locale, created_at,
+					        confirmed_at, unsubscribed_at, last_notified_at
+					   FROM subscriptions
+					  WHERE email = ?
+					  ORDER BY created_at`,
 					email,
 				)
 			: [],
@@ -2641,7 +2647,8 @@ export const countAdmins = async (db: D1Database): Promise<number> => {
 export const countActiveAdmins = async (db: D1Database): Promise<number> => {
 	const row = await db
 		.prepare(
-			`SELECT COUNT(*) AS n FROM users WHERE role = 'admin' AND is_banned = 0`,
+			`SELECT COUNT(*) AS n FROM users
+			  WHERE role = 'admin' AND is_banned = 0 AND erased_at IS NULL`,
 		)
 		.first<{ n: number }>();
 	return row?.n ?? 0;

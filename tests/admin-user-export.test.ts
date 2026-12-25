@@ -247,6 +247,12 @@ describe("POST /admin/api/users/:id/export", () => {
 		expect(body.comments).toHaveLength(1);
 		expect(body.reports_filed).toHaveLength(1);
 		expect(body.subscriptions).toHaveLength(1);
+		expect(body.subscriptions[0]).not.toHaveProperty("token");
+		expect(body.subscriptions[0]).not.toHaveProperty("confirm_token");
+		expect(body.subscriptions[0]).toMatchObject({
+			post_slug: "hello",
+			email: "subject@example.com",
+		});
 		expect(body.uploads).toEqual([]);
 		expect(body.votes).toHaveLength(1);
 		expect(body.spam_verdicts).toHaveLength(1);

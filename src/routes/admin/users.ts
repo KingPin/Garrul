@@ -13,7 +13,7 @@ import {
 	adminListSubscriptions,
 	adminListUsers,
 	adminRotateSubscriptionConfirmToken,
-	countAdmins,
+	countActiveAdmins,
 	exportUserData,
 	getPost,
 	getUser,
@@ -26,6 +26,7 @@ import {
 	type UserRole,
 } from "../../db/queries";
 import { FALLBACK_LOCALE, tFor } from "../../i18n";
+import { isActiveUser } from "../../lib/active-user";
 import { renderConfirmEmailHtml } from "../../lib/digest";
 import { sendEmail } from "../../lib/email";
 import { banUser, eraseUser } from "../../lib/moderation";
@@ -441,8 +442,10 @@ usersRoutes.post("/api/users/:id/role", async (c) => {
 	// here would require both requests to read count=2 before either
 	// writes, which is a narrow window and the worst case is a recovery
 	// via the DB CLI, not silent state corruption.
-	if (target.role === "admin" && body.role !== "admin") {
-		const admins = await countAdmins(c.env.DB);
+	// Only guard when demoting an active admin, so demoting an already-banned
+	// admin is still allowed even when only one active admin remains.
+	if (target.role === "admin" && isActiveUser(target) && body.role !== "admin") {
+		const admins = await countActiveAdmins(c.env.DB);
 		if (admins <= 1) {
 			return c.json({ error: "last_admin" }, 400);
 		}

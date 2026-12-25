@@ -77,6 +77,19 @@ describe("POST /admin/api/users/:id/role", () => {
 		const audits = sqlite.prepare("SELECT action FROM audit_log").all() as Array<{ action: string }>;
 		expect(audits.map((a) => a.action)).toEqual(["role.revoke_admin"]);
 	});
+
+	it("allows demoting a banned admin when only one active admin remains", async () => {
+		const { request, sqlite, role } = setup();
+		sqlite
+			.prepare("UPDATE users SET role = 'admin', is_admin = 1, is_banned = 1 WHERE id = ?")
+			.run(MOD_ID);
+		const res = await request(`/admin/api/users/${MOD_ID}/role`, {
+			method: "POST",
+			body: { role: "user" },
+		});
+		expect(res.status).toBe(200);
+		expect(role(MOD_ID)).toBe("user");
+	});
 });
 
 describe("role change — staff marks", () => {
