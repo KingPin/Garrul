@@ -173,6 +173,7 @@ export const layout = (
 			links: [
 				{ href: "/admin", label: "Dashboard", icon: "dashboard" },
 				{ href: "/admin/queue", label: "Queue", icon: "queue" },
+				{ href: "/admin/posts", label: "Posts", icon: "posts" },
 				{ href: "/admin/saved-replies", label: "Replies", icon: "reply" },
 			],
 		},

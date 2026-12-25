@@ -251,6 +251,83 @@ export const setPostClosed = async (
 		.run();
 };
 
+export type AdminPostsFilter = {
+	q?: string;
+	closed?: "" | "yes" | "no";
+};
+
+/**
+ * Paginated post list for `/admin/posts`, newest first (`created_at DESC, slug DESC`).
+ * Uses `posts_created_slug_idx` (migration 0038). No live per-post COUNT(*).
+ */
+export const adminListPosts = async (
+	db: D1Database,
+	filter: AdminPostsFilter,
+	limit: number,
+	cursorTs: number | null,
+	cursorSlug: string | null,
+): Promise<Post[]> => {
+	const where: string[] = [];
+	const binds: (string | number)[] = [];
+	if (filter.q) {
+		const pattern = `%${escapeLike(filter.q)}%`;
+		where.push(`(slug LIKE ? ESCAPE '\\' OR title LIKE ? ESCAPE '\\')`);
+		binds.push(pattern, pattern);
+	}
+	if (filter.closed === "yes") {
+		where.push(`closed = 1`);
+	} else if (filter.closed === "no") {
+		where.push(`closed = 0`);
+	}
+	if (cursorTs != null && cursorSlug != null) {
+		where.push(`(created_at < ? OR (created_at = ? AND slug < ?))`);
+		binds.push(cursorTs, cursorTs, cursorSlug);
+	}
+	const sql = `SELECT ${POST_COLS} FROM posts${
+		where.length ? ` WHERE ${where.join(" AND ")}` : ""
+	} ORDER BY created_at DESC, slug DESC LIMIT ?`;
+	binds.push(limit);
+	const result = await db
+		.prepare(sql)
+		.bind(...binds)
+		.all<PostRow>();
+	return (result.results ?? []).map(toPost);
+};
+
+/** Update admin-editable post metadata (`title`, `url`, `published_at`). */
+export const adminUpdatePost = async (
+	db: D1Database,
+	slug: string,
+	patch: {
+		title?: string | null;
+		url?: string | null;
+		published_at?: number | null;
+	},
+): Promise<Post | null> => {
+	const sets: string[] = [];
+	const binds: (string | number | null)[] = [];
+	if (patch.title !== undefined) {
+		sets.push("title = ?");
+		binds.push(patch.title);
+	}
+	if (patch.url !== undefined) {
+		sets.push("url = ?");
+		binds.push(patch.url);
+	}
+	if (patch.published_at !== undefined) {
+		sets.push("published_at = ?");
+		binds.push(patch.published_at);
+	}
+	if (sets.length > 0) {
+		binds.push(slug);
+		await db
+			.prepare(`UPDATE posts SET ${sets.join(", ")} WHERE slug = ?`)
+			.bind(...binds)
+			.run();
+	}
+	return getPost(db, slug);
+};
+
 // ---------------------------------------------------------------------------
 // Reader reports
 // ---------------------------------------------------------------------------
@@ -3406,6 +3483,7 @@ export const ADMIN_ACTIONS = [
 	"settings.update",
 	"post.close",
 	"post.open",
+	"post.update",
 	"report.resolve",
 	"telegram.link_code",
 	"telegram.unlink",

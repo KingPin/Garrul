@@ -384,8 +384,8 @@ ignores them behaves exactly as before.
   the post row, and never changes** — `data-published` arrives on an
   unauthenticated comment POST, and an old enough value closes the thread
   permanently, so a later request is not allowed to supply or move it. The only
-  repair path today is direct D1 SQL on `posts.published_at`; an admin edit
-  surface for the anchor is a separate backlog item. The practical consequence: if a reaction, a
+  repair path is `/admin/posts` (admin-only metadata edit for `title`, `url`,
+  and `published_at`). The practical consequence: if a reaction, a
   page vote or an admin pre-close created the row before the first comment, that
   slug keeps the first-engagement anchor even once `data-published` starts
   arriving. It closes later than you asked, never earlier. A closed thread hides

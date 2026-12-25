@@ -53,6 +53,7 @@ const seeded = () => {
 
 // [path, seeded data or the page's own heading]
 const PAGES: Array<[string, string]> = [
+	["/admin/posts", "Hello Post"],
 	["/admin/comments/c1", "first comment body"],
 	["/admin/users", "Reader Rae"],
 	[`/admin/users/${USER_ID}`, "Reader Rae"],
