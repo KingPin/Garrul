@@ -29,27 +29,25 @@ export const decodeEntities = (s: string): string =>
 
 const MAX_HTML_INPUT_CHARS = 100_000;
 
+const TAG_START_RE = /[A-Za-z/!?]/;
+
 // Linear-time stack-based HTML tag stripper. Replaces the fixed-point regex
-// loop (which was O(N^2) on runs of '<' with no closing '>'). Each character
-// is appended once and popped at most once when a matching '>' closes the
-// tag; nested tags like `<scr<script>ipt>` are stripped completely in one pass.
-// Empty `<>` is preserved to match the previous `/<[^>]+>/g` behavior.
+// loop (which was O(N^2) on runs of '<' with no closing '>'). A '<' only
+// opens a tag when followed in the surviving output by a tag-start char
+// ([A-Za-z/!?]), so stray '<3' prose never pairs with a later '->' while
+// nested tags like `<scr<script>ipt>` and `<<script>script>` still strip
+// completely in one pass.
 export const stripTagsRepeatedly = (s: string): string => {
 	const out: string[] = [];
 	const opens: number[] = [];
 	for (let i = 0; i < s.length; i++) {
 		const ch = s[i]!;
-		if (ch === "<") {
-			opens.push(out.length);
-			out.push(ch);
-		} else if (ch === ">" && opens.length > 0) {
-			const pos = opens.pop()!;
-			if (pos + 1 === out.length) {
-				out.push(ch);
-			} else {
-				out.length = pos;
-			}
+		if (ch === ">" && opens.length > 0) {
+			out.length = opens.pop()!;
 		} else {
+			if (out.length > 0 && out[out.length - 1] === "<" && TAG_START_RE.test(ch)) {
+				opens.push(out.length - 1);
+			}
 			out.push(ch);
 		}
 	}

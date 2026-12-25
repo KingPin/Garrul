@@ -23,7 +23,7 @@
 import { describe, it, expect } from "vitest";
 import { safePostUrl, slugFromLink } from "../src/lib/import/core";
 import { parseDisqusXml, runDisqusImport } from "../src/lib/import/disqus";
-import { htmlToMarkdown } from "../src/lib/import/html-to-markdown";
+import { htmlToMarkdown, stripTagsRepeatedly } from "../src/lib/import/html-to-markdown";
 import { renderMarkdown } from "../src/lib/markdown";
 import { MAX_POST_TITLE } from "../src/lib/post-title";
 import { MAX_REPLY_DEPTH } from "../src/lib/tree";
@@ -235,6 +235,24 @@ describe("parseDisqusXml", () => {
 
 	it("strips nested tags completely", () => {
 		expect(htmlToMarkdown("<scr<script>ipt>alert(1)</scr</script>ipt>")).toBe("alert(1)");
+		expect(htmlToMarkdown("<<script>script>alert(1)<</script>/script>")).toBe("alert(1)");
+		expect(htmlToMarkdown("<<b>script>alert(1)")).toBe("alert(1)");
+	});
+
+	it("preserves prose after stray < and empty <>", () => {
+		expect(
+			htmlToMarkdown("<p>I <3 this.</p><p>Second paragraph.</p><p>quote -> end</p>"),
+		).toBe("I \\<3 this.\n\nSecond paragraph.\n\nquote -\\> end");
+		expect(htmlToMarkdown("<>")).toBe("\\<\\>");
+	});
+
+	it("stripTagsRepeatedly is idempotent and linear on repeated <a runs", () => {
+		const sample = "<scr<script>ipt>I <3 <<script>script>x<</script>/script> -> end";
+		const once = stripTagsRepeatedly(sample);
+		expect(stripTagsRepeatedly(once)).toBe(once);
+		const t0 = performance.now();
+		stripTagsRepeatedly("<a".repeat(50_000));
+		expect(performance.now() - t0).toBeLessThan(200);
 	});
 });
 
