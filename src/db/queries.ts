@@ -1602,6 +1602,26 @@ export const editGuardStmt = (db: D1Database, id: string): D1PreparedStatement =
 		.bind(id);
 
 /**
+ * Run first in a reply insert's batch. Raises "malformed JSON" (the same
+ * json('') trick as attachGuardStmt) unless the parent comment is still live
+ * for this author (approved, or the author's own pending comment). Closes the
+ * TOCTOU race where a parent is deleted or spammed between the read and insert.
+ */
+export const parentLiveGuardStmt = (
+	db: D1Database,
+	parentId: string,
+	authorId: string,
+): D1PreparedStatement =>
+	db
+		.prepare(
+			`SELECT CASE WHEN NOT EXISTS (
+			   SELECT 1 FROM comments
+			    WHERE id = ? AND (status = 'approved' OR (status = 'pending' AND user_id = ?))
+			 ) THEN json('') END`,
+		)
+		.bind(parentId, authorId);
+
+/**
  * Toggle a (comment_id, user_id, kind) reaction. Returns the new state:
  *   { added: true }  — the row was inserted (user just reacted)
  *   { added: false } — the row existed and was deleted (user un-reacted)
@@ -2689,19 +2709,21 @@ export const adminBoundedQueueCounts = async (
 export const softDeleteComment = async (
 	db: D1Database,
 	id: string,
-): Promise<void> => {
+	deletedBy: "author" | "moderator" = "author",
+): Promise<boolean> => {
 	const now = Date.now();
-	// The public delete route: the author removing their own comment (or an
-	// admin acting on the author's behalf via the same endpoint). Attributed
-	// to 'author' to distinguish from a moderation-queue removal.
-	await db
+	// Only live rows ('approved' / 'pending') may be soft-deleted here, so an
+	// author cannot overwrite moderator spam quarantine or a 'moderator'
+	// deletion tombstone, and repeat deletes are no-ops.
+	const res = await db
 		.prepare(
 			`UPDATE comments
-			    SET status = 'deleted', deleted_at = ?, deleted_by = 'author'
-			  WHERE id = ?`,
+			    SET status = 'deleted', deleted_at = ?, deleted_by = ?
+			  WHERE id = ? AND status IN ('approved', 'pending')`,
 		)
-		.bind(now, id)
+		.bind(now, deletedBy, id)
 		.run();
+	return (res.meta?.changes ?? 0) > 0;
 };
 
 export type Subscription = {

@@ -215,3 +215,94 @@ for (const placeholders of [true, false]) {
 		});
 	});
 }
+
+describe("DELETE status & attribution guards and deleted-parent reply refusal", () => {
+	beforeEach(() => setup(false));
+
+	it("refuses author DELETE on spam comment and keeps status='spam'", async () => {
+		const id = add("01HC0000000000000000SPAM01", null, { status: "spam" });
+		const res = await app().request(
+			`http://localhost/api/v1/comments/${id}`,
+			{ method: "DELETE", headers: { cookie: `garrul_sess=${SID}` } },
+			env as unknown as Record<string, unknown>,
+			execCtx,
+		);
+		expect(res.status).toBe(404);
+		const row = sqlite.prepare("SELECT status FROM comments WHERE id = ?").get(id) as { status: string };
+		expect(row.status).toBe("spam");
+	});
+
+	it("refuses author DELETE on moderator-deleted comment without overwriting deleted_by", async () => {
+		const id = add("01HC0000000000000000MODD01", null, { status: "deleted" });
+		sqlite.prepare("UPDATE comments SET deleted_by = 'moderator', deleted_at = 1 WHERE id = ?").run(id);
+		const res = await app().request(
+			`http://localhost/api/v1/comments/${id}`,
+			{ method: "DELETE", headers: { cookie: `garrul_sess=${SID}` } },
+			env as unknown as Record<string, unknown>,
+			execCtx,
+		);
+		expect(res.status).toBe(404);
+		const row = sqlite.prepare("SELECT deleted_by FROM comments WHERE id = ?").get(id) as { deleted_by: string };
+		expect(row.deleted_by).toBe("moderator");
+	});
+
+	it("returns 403 (not 404) when non-author attempts DELETE on spam/deleted comment", async () => {
+		const id = add("01HC0000000000000000NOOR01", null, { user: OTHER, status: "spam" });
+		const res = await app().request(
+			`http://localhost/api/v1/comments/${id}`,
+			{ method: "DELETE", headers: { cookie: `garrul_sess=${SID}` } },
+			env as unknown as Record<string, unknown>,
+			execCtx,
+		);
+		expect(res.status).toBe(403);
+	});
+
+	it("attributes admin DELETE on another user's comment to 'moderator' and rejects repeat DELETE", async () => {
+		sqlite.prepare("UPDATE users SET role = 'admin', is_admin = 1 WHERE id = ?").run(USER);
+		const id = add("01HC0000000000000000ADMD01", null, { user: OTHER });
+		const first = await app().request(
+			`http://localhost/api/v1/comments/${id}`,
+			{ method: "DELETE", headers: { cookie: `garrul_sess=${SID}` } },
+			env as unknown as Record<string, unknown>,
+			execCtx,
+		);
+		expect(first.status).toBe(200);
+		const row = sqlite.prepare("SELECT status, deleted_by FROM comments WHERE id = ?").get(id) as {
+			status: string;
+			deleted_by: string;
+		};
+		expect(row).toEqual({ status: "deleted", deleted_by: "moderator" });
+
+		const second = await app().request(
+			`http://localhost/api/v1/comments/${id}`,
+			{ method: "DELETE", headers: { cookie: `garrul_sess=${SID}` } },
+			env as unknown as Record<string, unknown>,
+			execCtx,
+		);
+		expect(second.status).toBe(404);
+	});
+
+	it("rejects POST replying to a deleted parent with 400 parent not found", async () => {
+		const parentId = add("01HC0000000000000000DPAR01", null, { status: "deleted" });
+		const res = await app().request(
+			"http://localhost/api/v1/comments",
+			{
+				method: "POST",
+				headers: {
+					cookie: `garrul_sess=${SID}`,
+					"content-type": "application/json",
+				},
+				body: JSON.stringify({
+					slug: SLUG,
+					parent_id: parentId,
+					body: "trying to resurrect",
+				}),
+			},
+			env as unknown as Record<string, unknown>,
+			execCtx,
+		);
+		expect(res.status).toBe(400);
+		const body = (await res.json()) as { error: string };
+		expect(body.error).toBeTruthy();
+	});
+});

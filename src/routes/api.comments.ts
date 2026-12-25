@@ -43,6 +43,7 @@ import {
 	listReactionsForComments,
 	listThreadRefsForPost,
 	listUserReactionsOnComments,
+	parentLiveGuardStmt,
 	softDeleteComment,
 	TREE_ROW_LIMIT,
 	TREE_SCAN_LIMIT,
@@ -728,12 +729,14 @@ comments.post("/", async (c) => {
 	if (body.parent_id) {
 		const parent = await getComment(c.env.DB, body.parent_id);
 		if (!parent) return c.json({ error: t("err.parent.not_found") }, 400);
-		// A hidden parent answers exactly like a missing one, so the response is
-		// no oracle for moderation state. Without this a stale page could reply
-		// under spam, and the live reply would then keep the spam visible as a
-		// placeholder. The author of a pending parent can see it, so they may.
+		// A hidden or deleted parent answers exactly like a missing one, so the
+		// response is no oracle for moderation state. Without this a stale page
+		// could reply under spam or a deleted comment, and the live reply would
+		// keep the hidden/pruned row visible as a placeholder. The author of a
+		// pending parent can see it, so they may.
 		if (
 			parent.status === "spam" ||
+			parent.status === "deleted" ||
 			(parent.status === "pending" && parent.user_id !== author.id)
 		) {
 			return c.json({ error: t("err.parent.not_found") }, 400);
@@ -811,20 +814,35 @@ comments.post("/", async (c) => {
 		as_staff: asStaff,
 	});
 	const inserted = insert.comment;
-	// The insert, the attach and the guard are one transaction: a lost race for
-	// a key rolls the comment back with it. Null guard means no images.
+	// The insert, the parent-live guard, the attach and the image guard are one
+	// transaction: a deleted parent or lost race for a key rolls the comment back.
 	const guard = attachGuardStmt(c.env.DB, inserted.id, keys);
-	if (!guard) {
+	const parentGuard = parent_id
+		? parentLiveGuardStmt(c.env.DB, parent_id, author.id)
+		: null;
+	if (!guard && !parentGuard) {
 		await insert.stmt.run();
 	} else {
 		try {
 			await c.env.DB.batch([
+				...(parentGuard ? [parentGuard] : []),
 				insert.stmt,
 				...attachStmts(c.env.DB, author.id, inserted.id, keys, now),
-				guard,
+				...(guard ? [guard] : []),
 			]);
 		} catch (err) {
 			if (!isGuardError(err)) throw err;
+			if (parent_id) {
+				const latestParent = await getComment(c.env.DB, parent_id);
+				if (
+					!latestParent ||
+					latestParent.status === "spam" ||
+					latestParent.status === "deleted" ||
+					(latestParent.status === "pending" && latestParent.user_id !== author.id)
+				) {
+					return c.json({ error: t("err.parent.not_found") }, 400);
+				}
+			}
 			log.info("comment.images.conflict", { post_slug: slug, images: keys.length });
 			return c.json({ error: t("err.images.conflict") }, 409);
 		}
@@ -1658,6 +1676,8 @@ comments.delete("/:id", async (c) => {
 	const existing = await getComment(c.env.DB, id);
 	if (!existing) return c.json({ error: t("err.not_found") }, 404);
 
+	// Authorization BEFORE status: returning 404 before 403 would let
+	// non-authors distinguish live vs moderated/deleted comment IDs.
 	if (sessionUserId !== existing.user_id) {
 		// Admin override: allow admins to delete any comment via the public
 		// API, mirroring the moderation queue's delete action. Editing
@@ -1669,7 +1689,15 @@ comments.delete("/:id", async (c) => {
 		}
 	}
 
-	await softDeleteComment(c.env.DB, id);
+	if (existing.status !== "approved" && existing.status !== "pending") {
+		return c.json({ error: t("err.not_found") }, 404);
+	}
+
+	const deletedBy = sessionUserId === existing.user_id ? "author" : "moderator";
+	const changed = await softDeleteComment(c.env.DB, id, deletedBy);
+	if (!changed) {
+		return c.json({ error: t("err.not_found") }, 404);
+	}
 	await bustTreeCache(c.env, c.req.url, existing.post_slug);
 	const release = releaseDeletedImages(c.env);
 	if (c.executionCtx) c.executionCtx.waitUntil(release);
