@@ -5,6 +5,7 @@ import {
 } from "../../admin-ui/pages/usage";
 import { adminCommentsByHost } from "../../db/queries";
 import {
+	CACHE_WRITE_FAILED,
 	fetchUsageSnapshot,
 	isUsageConfigured,
 	peekUsageSnapshot,
@@ -79,9 +80,18 @@ usageRoutes.post("/api/usage/refresh", async (c) => {
 			const errMsg = tokenOk.ok ? `status:${tokenOk.status}` : tokenOk.error;
 			return c.json({ error: errMsg }, 502);
 		}
-		await fetchUsageSnapshot(c.env, { skipCache: true });
+		await fetchUsageSnapshot(c.env, { skipCache: true, requireCacheWrite: true });
 		return c.json({ ok: true });
 	} catch (err) {
+		if (err instanceof Error && err.message === CACHE_WRITE_FAILED) {
+			return c.json(
+				{
+					error: CACHE_WRITE_FAILED,
+					message: "Couldn't save the refreshed data. This page may be up to 5 minutes old.",
+				},
+				503,
+			);
+		}
 		return c.json({ error: String(err) }, 502);
 	}
 });

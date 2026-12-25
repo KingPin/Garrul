@@ -194,7 +194,7 @@ export const renderUsageDashboard = (
         this.checkAuth(r);
         if (!r.ok) {
           const j = await r.json().catch(() => ({}));
-          throw new Error(j.error || ('Refresh failed: ' + r.status));
+          throw new Error(j.message || j.error || ('Refresh failed: ' + r.status));
         }
         location.reload();
       } catch (e) {

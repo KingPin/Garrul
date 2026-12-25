@@ -550,6 +550,23 @@ describe("#15 Operator workflows", () => {
 		expect(refreshRes.status).toBe(200);
 		expect(await refreshRes.json()).toEqual({ ok: true });
 		expect(fetchSpy).toHaveBeenCalled();
+
+		// When KV put fails (e.g. daily write quota exhausted), return 503 instead
+		// of claiming success and reloading a stale snapshot.
+		const origPut = h.env.TREE_CACHE.put.bind(h.env.TREE_CACHE);
+		h.env.TREE_CACHE.put = async () => {
+			throw new Error("KV write limit exceeded");
+		};
+		const failRes = await h.request("/admin/api/usage/refresh", {
+			method: "POST",
+			body: {},
+		});
+		h.env.TREE_CACHE.put = origPut;
+		expect(failRes.status).toBe(503);
+		expect(await failRes.json()).toMatchObject({
+			error: "cache_write_failed",
+			message: expect.stringContaining("5 minutes"),
+		});
 	});
 
 	it("renders webhook deliveries table and enforces admin gate, rate limit, stored URL, and audit on POST /api/webhooks/:id/test", async () => {
