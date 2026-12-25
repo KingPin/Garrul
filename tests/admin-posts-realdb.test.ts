@@ -7,7 +7,7 @@ import { ADMIN_ID, MOD_SID, adminHarness } from "./helpers/admin-sqlite";
 import { adminListPosts } from "../src/db/queries";
 
 const seeded = () => {
-	const h = adminHarness();
+	const h = adminHarness({ ALLOWED_ORIGINS: "https://example.com" });
 	const run = (sql: string, ...args: unknown[]) =>
 		h.sqlite.prepare(sql).run(...(args as never[]));
 	run(
@@ -89,18 +89,88 @@ describe("/admin/posts", () => {
 		});
 	});
 
-	it("rejects non-http(s) URLs", async () => {
+	it("rejects non-http(s) URLs, rejects unlisted origins, and allows clearing", async () => {
 		const h = seeded();
-		const res = await h.request("/admin/api/posts", {
+		const badScheme = await h.request("/admin/api/posts", {
 			method: "PATCH",
 			body: { slug: "blog/first", url: "javascript:alert(1)" },
 		});
-		expect(res.status).toBe(400);
-		expect(await res.json()).toEqual({ error: "invalid_url" });
+		expect(badScheme.status).toBe(400);
+		expect(await badScheme.json()).toEqual({ error: "invalid_url" });
+
+		const unlistedOrigin = await h.request("/admin/api/posts", {
+			method: "PATCH",
+			body: { slug: "blog/first", url: "https://evil.example/post" },
+		});
+		expect(unlistedOrigin.status).toBe(400);
+		expect(await unlistedOrigin.json()).toEqual({
+			error: "url_origin_not_allowed",
+		});
+
+		const cleared = await h.request("/admin/api/posts", {
+			method: "PATCH",
+			body: { slug: "blog/first", url: "" },
+		});
+		expect(cleared.status).toBe(200);
+		const clearedJson = (await cleared.json()) as {
+			post: { url: string | null };
+		};
+		expect(clearedJson.post.url).toBeNull();
 	});
 
-	it("filters and pages posts via posts_created_slug_idx", async () => {
+	it("preserves exact published_at on title-only PATCH and emits diff-only saveEdit", async () => {
 		const h = seeded();
+		const exactTs = Date.parse("2026-05-01T19:42:31.123Z");
+		h.sqlite
+			.prepare("UPDATE posts SET published_at = ? WHERE slug = 'blog/first'")
+			.run(exactTs);
+
+		const res = await h.request("/admin/api/posts", {
+			method: "PATCH",
+			body: { slug: "blog/first", title: "Renamed Only" },
+		});
+		expect(res.status).toBe(200);
+		const json = (await res.json()) as {
+			post: { title: string; published_at: number };
+		};
+		expect(json.post.title).toBe("Renamed Only");
+		expect(json.post.published_at).toBe(exactTs);
+
+		const html = await (await h.request("/admin/posts")).text();
+		expect(html).toContain("this.initialEdit = { title, url, published_at };");
+		expect(html).toContain("if (this.edit.published_at !== this.initialEdit.published_at)");
+		expect(html).toContain("if (Object.keys(body).length === 1)");
+	});
+
+	it("rejects out-of-range published_at and safely renders pre-existing invalid timestamps", async () => {
+		const h = seeded();
+		for (const bad of [9e15, 0, -1000, "2200-01-01", "1969-12-31"]) {
+			const res = await h.request("/admin/api/posts", {
+				method: "PATCH",
+				body: { slug: "blog/first", published_at: bad },
+			});
+			expect(res.status, String(bad)).toBe(400);
+			expect(await res.json()).toEqual({ error: "invalid_published_at" });
+		}
+
+		// Pre-existing out-of-range value must not throw RangeError on GET /admin/posts.
+		h.sqlite
+			.prepare("UPDATE posts SET published_at = 9000000000000000 WHERE slug = 'blog/first'")
+			.run();
+		const page = await h.request("/admin/posts");
+		expect(page.status).toBe(200);
+		expect(await page.text()).toContain("blog/first");
+	});
+
+	it("filters and pages posts via posts_created_slug_idx with row-value seek", async () => {
+		const h = seeded();
+		h.sqlite
+			.prepare(
+				`INSERT INTO posts (slug, title, url, created_at, closed, published_at)
+				 VALUES ('blog/tie-a', 'Tie A', NULL, 2000, 0, NULL),
+				        ('blog/tie-b', 'Tie B', NULL, 2000, 0, NULL)`,
+			)
+			.run();
 		const closedOnly = await adminListPosts(
 			h.env.DB,
 			{ closed: "yes" },
@@ -118,15 +188,38 @@ describe("/admin/posts", () => {
 		);
 		expect(searched.map((p) => p.slug)).toEqual(["blog/first"]);
 
+		const page1 = await adminListPosts(h.env.DB, {}, 2, null, null);
+		expect(page1.map((p) => p.slug)).toEqual(["blog/tie-b", "blog/tie-a"]);
+		const last1 = page1[page1.length - 1]!;
+		const page2 = await adminListPosts(
+			h.env.DB,
+			{},
+			2,
+			last1.created_at,
+			last1.slug,
+		);
+		expect(page2.map((p) => p.slug)).toEqual(["blog/second", "blog/first"]);
+		const last2 = page2[page2.length - 1]!;
+		const page3 = await adminListPosts(
+			h.env.DB,
+			{},
+			2,
+			last2.created_at,
+			last2.slug,
+		);
+		expect(page3).toEqual([]);
+
 		const plan = (
 			h.sqlite
 				.prepare(
-					"EXPLAIN QUERY PLAN SELECT slug, title, url, created_at, closed, published_at FROM posts ORDER BY created_at DESC, slug DESC LIMIT 51",
+					"EXPLAIN QUERY PLAN SELECT slug, title, url, created_at, closed, published_at FROM posts WHERE (created_at, slug) < (?, ?) ORDER BY created_at DESC, slug DESC LIMIT 51",
 				)
-				.all() as { detail: string }[]
+				.all(2000, "blog/tie-a") as { detail: string }[]
 		)
 			.map((r) => r.detail)
 			.join("\n");
+		expect(plan).toContain("SEARCH");
 		expect(plan).toContain("posts_created_slug_idx");
+		expect(plan).not.toContain("SCAN");
 	});
 });

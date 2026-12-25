@@ -25,8 +25,11 @@ const postsQueryString = (f: PostsFilters): string => {
 const isHttpUrl = (u: string | null | undefined): u is string =>
 	typeof u === "string" && /^https?:\/\//i.test(u);
 
-const isoDate = (ts: number | null): string =>
-	ts == null ? "" : new Date(ts).toISOString().slice(0, 10);
+const isoDate = (ts: number | null): string => {
+	if (ts == null) return "";
+	const d = new Date(ts);
+	return Number.isNaN(d.getTime()) ? "" : d.toISOString().slice(0, 10);
+};
 
 export const renderPosts = (
 	rows: Post[],
@@ -124,7 +127,7 @@ export const renderPosts = (
         </label>
       </p>
       <p>
-        <label>Canonical URL (http/https)<br>
+        <label>Canonical URL (http/https on an <code>ALLOWED_ORIGINS</code> origin)<br>
           <input type="url" x-model="edit.url" maxlength="2048" placeholder="https://example.com/post" style="width:100%;padding:0.4rem 0.6rem">
         </label>
       </p>
@@ -161,12 +164,14 @@ export const renderPosts = (
 
 <div class="card" x-data="{
   edit: { slug: '', title: '', url: '', published_at: '' },
+  initialEdit: { title: '', url: '', published_at: '' },
   saving: false,
   editError: '',
   lastTrigger: null,
   openEdit(slug, title, url, published_at) {
     this.lastTrigger = document.activeElement;
     this.edit = { slug, title, url, published_at };
+    this.initialEdit = { title, url, published_at };
     this.editError = '';
     const dlg = this.$refs.editDialog;
     if (dlg && !dlg.open && typeof dlg.showModal === 'function') dlg.showModal();
@@ -180,22 +185,32 @@ export const renderPosts = (
   },
   async saveEdit() {
     if (this.saving) return;
+    const body = { slug: this.edit.slug };
+    if (this.edit.title !== this.initialEdit.title) body.title = this.edit.title;
+    if (this.edit.url !== this.initialEdit.url) body.url = this.edit.url;
+    if (this.edit.published_at !== this.initialEdit.published_at) {
+      body.published_at = this.edit.published_at || null;
+    }
+    if (Object.keys(body).length === 1) {
+      this.closeEdit();
+      return;
+    }
     this.saving = true;
     this.editError = '';
     try {
       const r = await fetch('/admin/api/posts', {
         method: 'PATCH',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({
-          slug: this.edit.slug,
-          title: this.edit.title,
-          url: this.edit.url,
-          published_at: this.edit.published_at || null,
-        }),
+        body: JSON.stringify(body),
       });
       this.checkAuth(r);
       const j = await r.json().catch(() => ({}));
-      if (!r.ok) throw new Error(j.error || ('Save failed: ' + r.status));
+      if (!r.ok) {
+        const msg = j.error === 'url_origin_not_allowed'
+          ? 'URL origin must be in ALLOWED_ORIGINS'
+          : (j.error || ('Save failed: ' + r.status));
+        throw new Error(msg);
+      }
       this.$dispatch('toast', { text: 'Post updated' });
       this.closeEdit();
       setTimeout(() => location.reload(), 300);

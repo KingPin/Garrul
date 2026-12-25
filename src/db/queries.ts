@@ -280,8 +280,8 @@ export const adminListPosts = async (
 		where.push(`closed = 0`);
 	}
 	if (cursorTs != null && cursorSlug != null) {
-		where.push(`(created_at < ? OR (created_at = ? AND slug < ?))`);
-		binds.push(cursorTs, cursorTs, cursorSlug);
+		where.push(`(created_at, slug) < (?, ?)`);
+		binds.push(cursorTs, cursorSlug);
 	}
 	const sql = `SELECT ${POST_COLS} FROM posts${
 		where.length ? ` WHERE ${where.join(" AND ")}` : ""
