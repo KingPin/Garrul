@@ -185,7 +185,7 @@ const commentRow = (c: AdminComment, imageOrigin: string | undefined): string =>
   <td><span class="pill ${c.status}">${c.status}</span></td>
   <td class="muted">${formatTime(c.created_at)}</td>
   <td><code>${escapeHtml(c.post_slug)}</code></td>
-  <td class="row-body"><div class="md">${resanitizeBodyHtml(c.body_html, imageOrigin)}</div></td>
+  <td class="row-body"><div class="md" x-ignore>${resanitizeBodyHtml(c.body_html, imageOrigin)}</div></td>
   <td><a href="/admin/comments/${escapeHtml(c.id)}">open →</a></td>
 </tr>`;
 

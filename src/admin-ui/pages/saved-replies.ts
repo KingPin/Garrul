@@ -124,9 +124,13 @@ ${errorBanner}
 <div class="card" x-data="{
   busy: false,
   previewing: false,
-  previewHtml: '',
+  clearPreview() {
+    this.previewing = false;
+    const host = this.$refs.preview && this.$refs.preview.firstElementChild;
+    if (host) host.innerHTML = '';
+  },
   async togglePreview() {
-    if (this.previewing) { this.previewing = false; return; }
+    if (this.previewing) { this.clearPreview(); return; }
     const md = this.$refs.bodyField ? this.$refs.bodyField.value : '';
     if (!md.trim()) return;
     this.busy = true;
@@ -139,7 +143,8 @@ ${errorBanner}
       this.checkAuth(r);
       const j = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(j.error || ('Preview failed: ' + r.status));
-      this.previewHtml = j.html || '';
+      const host = this.$refs.preview && this.$refs.preview.firstElementChild;
+      if (host) host.innerHTML = j.html || '';
       this.previewing = true;
     } catch (err) {
       this.$dispatch('toast', { text: err.message || 'Preview failed', kind: 'bad' });
@@ -201,14 +206,14 @@ ${errorBanner}
     </p>
     <p>
       <label>Body (markdown)<br>
-        <textarea name="body_md" x-ref="bodyField" @input="previewing = false" required rows="10"
+        <textarea name="body_md" x-ref="bodyField" @input="clearPreview()" required rows="10"
                   maxlength="8000" style="width:100%;min-height:160px;font-family:ui-monospace,monospace">${escapeHtml(body)}</textarea>
       </label>
       <span class="muted" style="font-size:0.75rem">${escapeHtml(REPLY_VARS_HINT)}</span>
     </p>
     <div x-show="previewing" x-cloak class="reply-preview" style="margin:0.5rem 0">
       <p class="muted" style="margin:0 0 0.25rem">Preview</p>
-      <div x-html="previewHtml"></div>
+      <div x-ref="preview"><div x-ignore></div></div>
     </div>
     <p>
       <label>Scope<br>

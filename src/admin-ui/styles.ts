@@ -20,6 +20,8 @@ export const ADMIN_CSP = [
 	"style-src 'self' 'unsafe-inline'",
 	"img-src 'self' data: https:",
 	"connect-src 'self' https://cloudflareinsights.com",
+	"base-uri 'none'",
+	"form-action 'self'",
 	"frame-ancestors 'none'",
 ].join("; ");
 

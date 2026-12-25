@@ -2,6 +2,9 @@ import { describe, expect, it } from "vitest";
 import { ALPINE_ASSET_PATH, ALPINE_VERSION } from "../src/admin-ui/alpine.bundled";
 import { layout } from "../src/admin-ui/layout";
 import { ADMIN_CSP } from "../src/admin-ui/styles";
+import { renderAbout } from "../src/admin-ui/pages/about";
+import { renderSavedReplyForm } from "../src/admin-ui/pages/saved-replies";
+import { replyComposer } from "../src/admin-ui/components/reply-composer";
 import { embed } from "../src/routes/embed";
 import type { User } from "../src/db/queries";
 
@@ -34,8 +37,36 @@ describe("self-hosted Alpine.js", () => {
 	it("loads Alpine from the self-hosted path and drops jsDelivr from ADMIN_CSP", () => {
 		expect(ADMIN_CSP).not.toContain("cdn.jsdelivr.net");
 		expect(ADMIN_CSP).toContain("script-src 'self' 'unsafe-eval'");
+		expect(ADMIN_CSP).toContain("base-uri 'none'");
+		expect(ADMIN_CSP).toContain("form-action 'self'");
 		const html = layout("Dashboard", "<p>ok</p>", adminUser, null);
 		expect(html).toContain(`<script src="${ALPINE_ASSET_PATH}" defer></script>`);
 		expect(html).not.toContain("cdn.jsdelivr.net");
+	});
+
+	it("wraps rendered release notes in x-ignore and strips unexpected attributes on read", () => {
+		const html = renderAbout([
+			{
+				tag: "v1.0.0",
+				name: "Release 1",
+				url: "https://github.com/KingPin/Garrul/releases/tag/v1.0.0",
+				publishedAt: "2026-12-01T00:00:00Z",
+				bodyHtml: '<p x-init="alert(1)" onclick="alert(2)">Notes <code>ok</code></p><ul><li>item</li></ul>',
+			},
+		]);
+		expect(html).toContain('<div class="md release-body" x-ignore>');
+		expect(html).not.toContain("x-init");
+		expect(html).not.toContain("onclick");
+		expect(html).toContain("<p>Notes <code>ok</code></p><ul><li>item</li></ul>");
+	});
+
+	it("avoids x-html in preview surfaces and nests x-ignore inside x-ref", () => {
+		const composer = replyComposer({ commentIdExpr: "'c1'", modName: "Mod" });
+		expect(composer).not.toContain("x-html");
+		expect(composer).toContain('<div x-ref="preview"><div x-ignore></div></div>');
+
+		const saved = renderSavedReplyForm({ existing: null, error: null });
+		expect(saved).not.toContain("x-html");
+		expect(saved).toContain('<div x-ref="preview"><div x-ignore></div></div>');
 	});
 });

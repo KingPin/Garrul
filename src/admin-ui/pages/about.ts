@@ -1,4 +1,5 @@
 import type { ReleaseSummary } from "../../lib/version-check";
+import { sanitizeForEmail as resanitizeBodyHtml } from "../../lib/markdown";
 import {
 	CURRENT_VERSION,
 	REPO_NAME,
@@ -18,10 +19,12 @@ const formatDate = (iso: string): string => {
 const renderRelease = (r: ReleaseSummary): string => {
 	const date = formatDate(r.publishedAt);
 	const dateHtml = date ? `<span class="muted"> · ${escapeHtml(date)}</span>` : "";
-	// r.bodyHtml is sanitized at cache-write time via renderMarkdown — do not re-escape.
-	const body =
-		r.bodyHtml ||
-		`<p class="muted">No release notes.</p>`;
+	// Re-sanitize on read as well as cache-write so any stale/unexpected KV
+	// content cannot inject attributes into the admin DOM, and wrap with
+	// x-ignore so Alpine never walks release-note HTML.
+	const body = r.bodyHtml
+		? resanitizeBodyHtml(r.bodyHtml)
+		: `<p class="muted">No release notes.</p>`;
 	return `
 <article class="release-card">
   <h3 class="release-head">
@@ -29,7 +32,7 @@ const renderRelease = (r: ReleaseSummary): string => {
     ${r.name && r.name !== r.tag ? `<span class="release-name">${escapeHtml(r.name)}</span>` : ""}
     ${dateHtml}
   </h3>
-  <div class="md release-body">${body}</div>
+  <div class="md release-body" x-ignore>${body}</div>
 </article>`;
 };
 
