@@ -10,7 +10,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { comments } from "../src/routes/api.comments";
-import { insertUpload } from "../src/db/uploads";
+import { insertUpload } from "./helpers/uploads";
 import { bustSettingsCache } from "../src/lib/settings";
 import { ATTACH_WINDOW_MS } from "../src/lib/uploads";
 import { t } from "../src/i18n";

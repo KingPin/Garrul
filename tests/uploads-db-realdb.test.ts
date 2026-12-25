@@ -8,12 +8,14 @@ import {
 	attachStmts,
 	deleteUploadRows,
 	detachStmt,
+	expireFailedUpload,
 	findOwnedAttachable,
-	insertUpload,
+	insertUploadIfUnderCap,
 	listCommentUploads,
 	listSweepable,
 	listUploadsForComments,
 } from "../src/db/uploads";
+import { insertUpload } from "./helpers/uploads";
 import { ATTACH_WINDOW_MS, ORPHAN_TTL_MS } from "../src/lib/uploads";
 import { makeD1 } from "./helpers/admin-sqlite";
 
@@ -228,5 +230,48 @@ describe("lists and deletes", () => {
 		const left = sqlite.prepare("SELECT id FROM uploads").all() as { id: string }[];
 		expect(left.map((r) => r.id)).toEqual(["id2"]);
 		await deleteUploadRows(db, []);
+	});
+});
+
+describe("pending cap and failed upload expiration", () => {
+	it("counts only unattached rows inside ATTACH_WINDOW_MS toward the cap", async () => {
+		// 19 live rows + 1 row just outside ATTACH_WINDOW_MS (not yet swept)
+		for (let i = 0; i < 19; i++) await upload(i + 1, "A", NOW);
+		await upload(20, "A", NOW - ATTACH_WINDOW_MS - 1);
+		const inserted = await insertUploadIfUnderCap(
+			db,
+			{
+				id: "id21",
+				key: K(21),
+				user_id: "A",
+				content_type: "image/png",
+				bytes: 10,
+				created_at: NOW,
+			},
+			20,
+		);
+		expect(inserted).toBe(true);
+		const blocked = await insertUploadIfUnderCap(
+			db,
+			{
+				id: "id22",
+				key: K(22),
+				user_id: "A",
+				content_type: "image/png",
+				bytes: 10,
+				created_at: NOW,
+			},
+			20,
+		);
+		expect(blocked).toBe(false);
+	});
+
+	it("expireFailedUpload releases cap and attachability while delaying sweep by ~1 hour", async () => {
+		await upload(1, "A", NOW);
+		await expireFailedUpload(db, K(1), NOW);
+		expect(await findOwnedAttachable(db, "A", [K(1)], null, NOW)).toEqual([]);
+		expect(await listSweepable(db, NOW, 100)).toEqual([]);
+		const sweepWindow = ORPHAN_TTL_MS - ATTACH_WINDOW_MS;
+		expect((await listSweepable(db, NOW + sweepWindow, 100)).map((r) => r.key)).toEqual([K(1)]);
 	});
 });

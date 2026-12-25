@@ -11,7 +11,7 @@ import { DatabaseSync } from "node:sqlite";
 import worker from "../src/index";
 import { uploads } from "../src/routes/api.uploads";
 import { bustSettingsCache } from "../src/lib/settings";
-import { MAX_IMAGE_BYTES } from "../src/lib/uploads";
+import { ATTACH_WINDOW_MS, MAX_IMAGE_BYTES, ORPHAN_TTL_MS } from "../src/lib/uploads";
 import { makeMockDoNamespace } from "./helpers/do";
 import { installMockCaches, uninstallMockCaches } from "./helpers/mock-caches";
 import { makeR2 } from "./helpers/r2";
@@ -260,9 +260,11 @@ describe("POST /api/v1/uploads", () => {
 		for (let i = 0; i < 19; i++) {
 			ins.run(`p-${i}`, `i/pending${String(i).padStart(15, "0")}.png`, USER, null, now);
 		}
-		// Attached row and deleted-comment row (created_at = 0) must not count.
+		// Attached row, deleted-comment row (created_at = 0), and stale unattached row
+		// past ATTACH_WINDOW_MS must not count.
 		ins.run("att-1", "i/attached00000000000001.png", USER, "c-1", now);
 		ins.run("del-1", "i/deleted000000000000001.png", USER, null, 0);
+		ins.run("old-1", "i/expired000000000000001.png", USER, null, now - ATTACH_WINDOW_MS - 1);
 
 		const putSpy = vi.spyOn(r2.bucket, "put");
 		// 20th live unattached upload succeeds.
@@ -279,11 +281,31 @@ describe("POST /api/v1/uploads", () => {
 	it("a failed put keeps the unattached row and returns 500", async () => {
 		vi.spyOn(console, "error").mockImplementation(() => {});
 		vi.spyOn(r2.bucket, "put").mockRejectedValue(new Error("boom"));
+		const before = Date.now();
 		const res = await upload(png());
+		const after = Date.now();
 		expect(res.status).toBe(500);
 		expect(rows()).toHaveLength(1);
 		expect(rows()[0]?.comment_id).toBeNull();
+		expect(Number(rows()[0]?.created_at)).toBeLessThanOrEqual(after - ATTACH_WINDOW_MS - 1);
+		expect(Number(rows()[0]?.created_at)).toBeGreaterThan(before - ORPHAN_TTL_MS);
 		expect(r2.objects.size).toBe(0);
+	});
+
+	it("a failed put does not consume the pending upload cap", async () => {
+		vi.spyOn(console, "error").mockImplementation(() => {});
+		const ins = sqlite.prepare(
+			"INSERT INTO uploads (id, key, user_id, comment_id, content_type, bytes, created_at) VALUES (?, ?, ?, NULL, 'image/png', 64, ?)",
+		);
+		const now = Date.now();
+		for (let i = 0; i < 19; i++) {
+			ins.run(`p-${i}`, `i/pending${String(i).padStart(15, "0")}.png`, USER, now);
+		}
+		const putSpy = vi.spyOn(r2.bucket, "put").mockRejectedValueOnce(new Error("transient"));
+		expect((await upload(png())).status).toBe(500);
+		// Retry succeeds because the failed put row expired past ATTACH_WINDOW_MS.
+		expect((await upload(png())).status).toBe(201);
+		expect(putSpy).toHaveBeenCalledTimes(2);
 	});
 
 	it("a put that stores the bytes then throws leaves an object the row tracks", async () => {

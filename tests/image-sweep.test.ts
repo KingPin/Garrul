@@ -1,7 +1,8 @@
 /** Image release on delete, the bulk path, and the orphan sweep, against real SQLite and the R2 stub. */
 import { Hono } from "hono";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { findOwnedAttachable, insertUpload } from "../src/db/uploads";
+import { findOwnedAttachable } from "../src/db/uploads";
+import { insertUpload } from "./helpers/uploads";
 import { eraseUserData } from "../src/db/queries";
 import { releaseDeletedImages, runImageSweep } from "../src/lib/image-sweep";
 import { moderateComment, moderateThread } from "../src/lib/moderation";

@@ -10,7 +10,7 @@ import {
 	getDiscordLinkByUser,
 	upsertDiscordLink,
 } from "../src/db/queries";
-import { insertUpload } from "../src/db/uploads";
+import { insertUpload } from "./helpers/uploads";
 import { makeD1 } from "./helpers/admin-sqlite";
 
 const MIGRATIONS_DIR = join(__dirname, "../src/db/migrations");
