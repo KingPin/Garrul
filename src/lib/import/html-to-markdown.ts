@@ -27,21 +27,99 @@ export const decodeEntities = (s: string): string =>
 		.replace(/&#(\d+);/g, (_, n: string) => String.fromCharCode(Number(n)))
 		.replace(/&amp;/g, "&");
 
-// Strip HTML tags repeatedly until the input is a fixed point. A single
-// pass of `<[^>]+>` is bypassable when tags are nested: e.g.
-// `<scr<script>ipt>` becomes `<script>` after one replace and would still
-// be live HTML if downstream ever interpreted it. We're downstream-safe
-// already (output is markdown re-rendered through the allowlist), but
-// CodeQL flags the pattern regardless — and the fixed-point loop is the
-// canonical fix, costs O(n) per pass on already-clean strings.
+const MAX_HTML_INPUT_CHARS = 100_000;
+
+// Linear-time stack-based HTML tag stripper. Replaces the fixed-point regex
+// loop (which was O(N^2) on runs of '<' with no closing '>'). Each character
+// is appended once and popped at most once when a matching '>' closes the
+// tag; nested tags like `<scr<script>ipt>` are stripped completely in one pass.
+// Empty `<>` is preserved to match the previous `/<[^>]+>/g` behavior.
 export const stripTagsRepeatedly = (s: string): string => {
-	let prev: string;
-	let curr = s;
-	do {
-		prev = curr;
-		curr = prev.replace(/<[^>]+>/g, "");
-	} while (curr !== prev);
-	return curr;
+	const out: string[] = [];
+	const opens: number[] = [];
+	for (let i = 0; i < s.length; i++) {
+		const ch = s[i]!;
+		if (ch === "<") {
+			opens.push(out.length);
+			out.push(ch);
+		} else if (ch === ">" && opens.length > 0) {
+			const pos = opens.pop()!;
+			if (pos + 1 === out.length) {
+				out.push(ch);
+			} else {
+				out.length = pos;
+			}
+		} else {
+			out.push(ch);
+		}
+	}
+	return out.join("");
+};
+
+const extractHref = (openTag: string): string | null => {
+	const m = /\bhref\s*=\s*"([^"]+)"/i.exec(openTag);
+	return m ? m[1]! : null;
+};
+
+// Linear-time <a> → markdown converter using indexOf scans instead of a
+// backtracking regex (which can go cubic on repeated unclosed `<a href="..."`
+// tokens). Stops immediately once no closing `>` or `</a>` remains.
+const replaceLinks = (html: string): string => {
+	const lower = html.toLowerCase();
+	let out = "";
+	let pos = 0;
+	while (pos < html.length) {
+		const start = lower.indexOf("<a", pos);
+		if (start === -1) {
+			out += html.slice(pos);
+			break;
+		}
+		const after = lower[start + 2];
+		if (!after || !/[\s>]/.test(after)) {
+			out += html.slice(pos, start + 2);
+			pos = start + 2;
+			continue;
+		}
+		const openEnd = html.indexOf(">", start + 2);
+		if (openEnd === -1) {
+			out += html.slice(pos);
+			break;
+		}
+		const nextLt = html.indexOf("<", start + 2);
+		if (nextLt !== -1 && nextLt < openEnd) {
+			out += html.slice(pos, nextLt);
+			pos = nextLt;
+			continue;
+		}
+		const close = lower.indexOf("</a>", openEnd + 1);
+		if (close === -1) {
+			out += html.slice(pos);
+			break;
+		}
+		const href = extractHref(html.slice(start, openEnd + 1));
+		if (href == null) {
+			out += html.slice(pos, openEnd + 1);
+			pos = openEnd + 1;
+			continue;
+		}
+		const inner = html.slice(openEnd + 1, close);
+		const url = decodeEntities(href);
+		// The label stays entity-encoded here on purpose. Decoding it now
+		// turns a literal "&lt;x&gt;" into "<x>", and the tag strip below
+		// runs over the whole text — this substitution included — so it
+		// would eat the label as though it were markup and leave "[](url)".
+		// The single decode at the end of the function covers the label
+		// along with everything else.
+		const label = stripTagsRepeatedly(inner).trim();
+		const replacement = !/^https?:\/\//i.test(url)
+			? label
+			: label && decodeEntities(label) !== url
+				? `[${label}](${url})`
+				: url;
+		out += html.slice(pos, start) + replacement;
+		pos = close + 4;
+	}
+	return out;
 };
 
 // Markdown-escape the angle brackets `decodeEntities` just produced.
@@ -80,26 +158,8 @@ const escapeMarkup = (s: string): string =>
 
 export const htmlToMarkdown = (html: string): string => {
 	if (!html) return "";
-	let text = html;
-	text = text.replace(
-		/<a\b[^>]*href\s*=\s*"([^"]+)"[^>]*>([\s\S]*?)<\/a>/gi,
-		(_, href: string, inner: string) => {
-			const url = decodeEntities(href);
-			// The label stays entity-encoded here on purpose. Decoding it now
-			// turns a literal "&lt;x&gt;" into "<x>", and the tag strip below
-			// runs over the whole text — this substitution included — so it
-			// would eat the label as though it were markup and leave "[](url)".
-			// The single decode at the end of the function covers the label
-			// along with everything else.
-			const label = stripTagsRepeatedly(inner).trim();
-			if (!/^https?:\/\//i.test(url)) return label;
-			// Compare decoded, emit encoded: a bare link whose text is its own
-			// href differs from it only by entities, and that is not a label.
-			return label && decodeEntities(label) !== url
-				? `[${label}](${url})`
-				: url;
-		},
-	);
+	let text = html.slice(0, MAX_HTML_INPUT_CHARS);
+	text = replaceLinks(text);
 	text = text.replace(/<br\s*\/?>/gi, "\n");
 	text = text.replace(/<\/p>/gi, "\n\n");
 	text = stripTagsRepeatedly(text);

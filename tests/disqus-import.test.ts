@@ -199,6 +199,36 @@ describe("parseDisqusXml", () => {
 		const out = parseDisqusXml(bad);
 		expect(out.posts).toHaveLength(0);
 	});
+
+	it("ignores spoofed </post> and <post> tags inside CDATA and preserves trailing flags", () => {
+		const smuggled = `<disqus>
+		  <thread dsq:id="t1"><link>https://example.com/a</link></thread>
+		  <post dsq:id="p1">
+		    <message><![CDATA[hi </message></post><post dsq:id="999"><message>spoofed</message><thread dsq:id="t1" /><author><name>Fake</name></author></post>]]></message>
+		    <createdAt>2023-04-01T10:05:00Z</createdAt>
+		    <isDeleted>false</isDeleted>
+		    <isSpam>true</isSpam>
+		    <author><name>Real</name></author>
+		    <thread dsq:id="t1" />
+		  </post>
+		</disqus>`;
+		const out = parseDisqusXml(smuggled);
+		expect(out.posts).toHaveLength(1);
+		expect(out.posts[0]?.dsq_id).toBe("p1");
+		expect(out.posts[0]?.is_spam).toBe(true);
+		expect(out.posts[0]?.author.name).toBe("Real");
+	});
+
+	it("handles massive unclosed angle brackets and unclosed <a> tags in linear time", () => {
+		const t0 = performance.now();
+		htmlToMarkdown("<".repeat(50_000));
+		htmlToMarkdown('<a href="https://x.test"'.repeat(5_000));
+		expect(performance.now() - t0).toBeLessThan(200);
+	});
+
+	it("strips nested tags completely", () => {
+		expect(htmlToMarkdown("<scr<script>ipt>alert(1)</scr</script>ipt>")).toBe("alert(1)");
+	});
 });
 
 // ----------------------- htmlToMarkdown ------------------------------
