@@ -50,6 +50,7 @@ describe("frameShellCsp", () => {
 		expect(directive(csp, "frame-src")).toBe(
 			"frame-src 'self' https://challenges.cloudflare.com",
 		);
+		expect(directive(csp, "base-uri")).toBe("base-uri 'none'");
 		expect(csp).toContain("default-src 'none'");
 	});
 
