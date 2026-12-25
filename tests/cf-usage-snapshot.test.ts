@@ -113,6 +113,10 @@ describe("fetchUsageSnapshot", () => {
 		expect(snap.d1).toEqual({ ok: false, error: "bad scope; x" });
 		expect(snap.kv).toEqual({ ok: false, error: "invalid_json" });
 		expect(snap.ai).toEqual({ ok: false, error: "Error: offline" });
+
+		await expect(
+			fetchUsageSnapshot(env, { skipCache: true, requireCacheWrite: true }),
+		).rejects.toThrow("cache_write_failed");
 	});
 
 	it("keeps a healthy panel's data next to two broken ones", async () => {

@@ -59,7 +59,7 @@ Two consequences worth writing down:
 
 ### Art. 15 — Access
 
-`GET /admin/api/users/:id/export`, or the **Export personal data** panel on the user's
+`POST /admin/api/users/:id/export`, or the **Export personal data** panel on the user's
 page in the admin UI (`/admin/users/:id`). Returns one JSON file covering every
 store that holds their data: the account row, comments, reports they filed,
 subscriptions matching their address, votes, reactions, page engagement,

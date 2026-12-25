@@ -180,9 +180,34 @@ export const renderUsageDashboard = (
 	const ai = snapshot.ai ? aiPanel(snapshot.ai) : "";
 	return `
 <div class="card">
-  <div class="card-head">
+  <div class="card-head" x-data="{
+    busy: false,
+    async refresh() {
+      if (this.busy) return;
+      this.busy = true;
+      try {
+        const r = await fetch('/admin/api/usage/refresh', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: '{}',
+        });
+        this.checkAuth(r);
+        if (!r.ok) {
+          const j = await r.json().catch(() => ({}));
+          throw new Error(j.message || j.error || ('Refresh failed: ' + r.status));
+        }
+        location.reload();
+      } catch (e) {
+        this.$dispatch('toast', { text: e.message || 'Refresh failed', kind: 'bad' });
+        this.busy = false;
+      }
+    }
+  }">
     <h2 style="margin-top:0">Cloudflare usage</h2>
-    <a href="/admin/usage?refresh=1" class="btn">Refresh</a>
+    <button type="button" class="btn" :disabled="busy" @click="refresh()">
+      <span x-show="!busy">Refresh</span>
+      <span x-show="busy">Refreshing…</span>
+    </button>
   </div>
   <p class="muted">
     Live counters from Cloudflare's GraphQL Analytics API.

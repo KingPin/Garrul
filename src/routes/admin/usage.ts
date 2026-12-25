@@ -5,6 +5,7 @@ import {
 } from "../../admin-ui/pages/usage";
 import { adminCommentsByHost } from "../../db/queries";
 import {
+	CACHE_WRITE_FAILED,
 	fetchUsageSnapshot,
 	isUsageConfigured,
 	peekUsageSnapshot,
@@ -34,18 +35,15 @@ usageRoutes.get("/usage", async (c) => {
 			renderPage(c, "Usage", renderUsageSetup(byHost), user, updateInfo),
 		);
 	}
-	const skipCache = c.req.query("refresh") === "1";
 	try {
-		if (!skipCache) {
-			const cached = await peekUsageSnapshot(c.env);
-			if (cached) {
-				return c.html(
-					renderPage(c, "Usage", renderUsageDashboard(cached, byHost), user, updateInfo),
-				);
-			}
+		const cached = await peekUsageSnapshot(c.env);
+		if (cached) {
+			return c.html(
+				renderPage(c, "Usage", renderUsageDashboard(cached, byHost), user, updateInfo),
+			);
 		}
-		// Cache miss or explicit Refresh: verify the token before hitting GraphQL
-		// — surfaces revoked / wrong-scope tokens instead of cryptic GraphQL failures.
+		// Cache miss: verify the token before hitting GraphQL — surfaces
+		// revoked / wrong-scope tokens instead of cryptic GraphQL failures.
 		const tokenOk = await verifyToken(
 			c.env.CF_API_TOKEN as string,
 			c.env.CF_ACCOUNT_ID as string,
@@ -64,5 +62,36 @@ usageRoutes.get("/usage", async (c) => {
 		return c.html(
 			renderPage(c, "Usage", renderUsageTokenError(String(err), byHost), user, updateInfo),
 		);
+	}
+});
+
+usageRoutes.post("/api/usage/refresh", async (c) => {
+	const user = await requireAdmin(c);
+	if (user instanceof Response) return user;
+	if (!isUsageConfigured(c.env)) {
+		return c.json({ error: "not_configured" }, 400);
+	}
+	try {
+		const tokenOk = await verifyToken(
+			c.env.CF_API_TOKEN as string,
+			c.env.CF_ACCOUNT_ID as string,
+		);
+		if (!tokenOk.ok || tokenOk.status !== "active") {
+			const errMsg = tokenOk.ok ? `status:${tokenOk.status}` : tokenOk.error;
+			return c.json({ error: errMsg }, 502);
+		}
+		await fetchUsageSnapshot(c.env, { skipCache: true, requireCacheWrite: true });
+		return c.json({ ok: true });
+	} catch (err) {
+		if (err instanceof Error && err.message === CACHE_WRITE_FAILED) {
+			return c.json(
+				{
+					error: CACHE_WRITE_FAILED,
+					message: "Couldn't save the refreshed data. This page may be up to 5 minutes old.",
+				},
+				503,
+			);
+		}
+		return c.json({ error: String(err) }, 502);
 	}
 });

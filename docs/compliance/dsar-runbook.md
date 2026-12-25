@@ -65,7 +65,7 @@ mean, or handle each and say what you did.
 ### Access (GDPR Art. 15) and portability (Art. 20) — "send me my data"
 
 **Admin → Users → their page → *Export personal data…* → Download JSON.**
-Or `GET /admin/api/users/:id/export` directly. Admin-only; the file downloads as
+Or `POST /admin/api/users/:id/export` directly. Admin-only; the file downloads as
 `garrul-export-<id>.json`.
 
 You get one JSON object: `export_version`, `exported_at`, then `user`,

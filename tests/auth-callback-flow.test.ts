@@ -71,8 +71,17 @@ const PROFILE = { sub: "g-1", email: "boss@example.com", email_verified: true, n
 
 // Run the finish page's inline script against a fake window; report what it did.
 const runPage = (html: string) => {
-	const open = html.indexOf("<script>");
-	const script = open < 0 ? "" : html.slice(open + 8, html.indexOf("</script>", open));
+	const openStart = html.indexOf("<script");
+	if (openStart === -1) return { posted: [], closes: 0 };
+	const openEnd = html.indexOf(">", openStart);
+	if (openEnd === -1) throw new Error("unterminated <script> open tag");
+	const openTag = html.slice(openStart, openEnd + 1);
+	if (!/^<script(?:\s+nonce="[^"]+")?>$/.test(openTag)) {
+		throw new Error(`unexpected script open tag: ${openTag}`);
+	}
+	const closeStart = html.indexOf("</script>", openEnd + 1);
+	if (closeStart === -1) throw new Error("missing </script> tag");
+	const script = html.slice(openEnd + 1, closeStart);
 	const posted: unknown[] = [];
 	let closes = 0;
 	const win = {
@@ -96,7 +105,16 @@ describe("GET /:provider/callback — full round trip", () => {
 	it("creates the user, issues a session and posts a handoff to the opener", async () => {
 		const fetchMock = provider([200, { access_token: "at" }], [200, PROFILE]);
 		const { signIn, users, sessionKeys, oauthState } = setup();
-		const html = await (await signIn()).text();
+		const res = await signIn();
+		expect(res.headers.get("cache-control")).toBe("no-store");
+		const csp = res.headers.get("content-security-policy") ?? "";
+		expect(csp).toContain("default-src 'none'");
+		expect(csp).toContain("base-uri 'none'");
+		expect(csp).toContain("frame-ancestors 'none'");
+		const nonce = /script-src 'nonce-([^']+)'/.exec(csp)?.[1];
+		expect(nonce).toBeTruthy();
+		const html = await res.text();
+		expect(html).toContain(`<script nonce="${nonce}">`);
 
 		expect(users()).toEqual([{ provider_id: "g-1", name: "Boss", role: "admin" }]);
 		expect(sessionKeys()).toHaveLength(1);
@@ -145,7 +163,16 @@ describe("GET /:provider/callback — full round trip", () => {
 	] as const)("fails with %s and writes nothing", async (message, token, profile) => {
 		provider(token as [number, unknown], profile as [number, unknown]);
 		const { signIn, users, sessionKeys } = setup();
-		const html = await (await signIn()).text();
+		const res = await signIn();
+		expect(res.headers.get("cache-control")).toBe("no-store");
+		const csp = res.headers.get("content-security-policy") ?? "";
+		expect(csp).toContain("default-src 'none'");
+		expect(csp).toContain("base-uri 'none'");
+		expect(csp).toContain("frame-ancestors 'none'");
+		const nonce = /script-src 'nonce-([^']+)'/.exec(csp)?.[1];
+		expect(nonce).toBeTruthy();
+		const html = await res.text();
+		expect(html).toContain(`<script nonce="${nonce}">`);
 		expect(html).toContain(`"ok":false,"message":"${message}"`);
 		expect(html).toContain("<p>Sign-in failed.</p>");
 		expect(users()).toEqual([]);

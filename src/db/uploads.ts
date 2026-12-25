@@ -35,16 +35,58 @@ const chunks = <T>(items: T[]): T[][] => {
 const CLAIMABLE = `user_id = ? AND key IN (%KEYS%)
 	AND (comment_id = ? OR (comment_id IS NULL AND created_at > ?))`;
 
-export const insertUpload = async (
+/**
+ * Atomically insert an unattached upload row only while the user holds fewer
+ * than `maxPending` live unattached uploads inside the attach window.
+ * Rows past ATTACH_WINDOW_MS (including deleted-comment rows at created_at = 0
+ * and failed-put rows expired past the attach window) do not count.
+ */
+export const insertUploadIfUnderCap = async (
 	db: D1Database,
 	row: Omit<UploadRow, "comment_id">,
-): Promise<void> => {
-	await db
+	maxPending: number,
+): Promise<boolean> => {
+	const cutoff = row.created_at - ATTACH_WINDOW_MS;
+	const res = await db
 		.prepare(
 			`INSERT INTO uploads (id, key, user_id, comment_id, content_type, bytes, created_at)
-			 VALUES (?, ?, ?, NULL, ?, ?, ?)`,
+			 SELECT ?, ?, ?, NULL, ?, ?, ?
+			  WHERE (SELECT COUNT(*) FROM uploads
+			          WHERE user_id = ? AND comment_id IS NULL AND created_at > ?) < ?`,
 		)
-		.bind(row.id, row.key, row.user_id, row.content_type, row.bytes, row.created_at)
+		.bind(
+			row.id,
+			row.key,
+			row.user_id,
+			row.content_type,
+			row.bytes,
+			row.created_at,
+			row.user_id,
+			cutoff,
+			maxPending,
+		)
+		.run();
+	return (res.meta?.changes ?? 0) > 0;
+};
+
+/**
+ * Move a failed-put row just past ATTACH_WINDOW_MS so it immediately stops
+ * counting toward the user's pending cap and cannot be attached, while
+ * staying tracked for ~1 hour (ORPHAN_TTL_MS - ATTACH_WINDOW_MS) before the
+ * cron sweep deletes any timed-out R2 object and removes the row.
+ */
+export const expireFailedUpload = async (
+	db: D1Database,
+	key: string,
+	now: number,
+): Promise<void> => {
+	const expiredAt = Math.max(1, now - ATTACH_WINDOW_MS - 1);
+	await db
+		.prepare(
+			`UPDATE uploads SET created_at = ?
+			  WHERE key = ? AND comment_id IS NULL`,
+		)
+		.bind(expiredAt, key)
 		.run();
 };
 

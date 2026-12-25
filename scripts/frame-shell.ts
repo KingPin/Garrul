@@ -57,6 +57,7 @@ export const frameShellCsp = ({ allowed }: FrameBuildEnv): string => {
 		"style-src 'unsafe-inline'",
 		"img-src data: https:",
 		"font-src data:",
+		"base-uri 'none'",
 		`frame-ancestors ${origins}`,
 	].join("; ");
 };

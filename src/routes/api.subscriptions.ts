@@ -333,6 +333,22 @@ subscriptions.post("/", async (c) => {
  * double-opt-in exists to rule out. The token stays the capability; the POST
  * exists to make sure a human pressed the button.
  */
+const SUB_PAGE_CSP =
+	"default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
+
+const subHtml = (
+	c: {
+		header(name: string, value: string): void;
+		html(html: string, status?: 200 | 404): Response | Promise<Response>;
+	},
+	html: string,
+	status: 200 | 404 = 200,
+): Response | Promise<Response> => {
+	c.header("cache-control", "no-store");
+	c.header("content-security-policy", SUB_PAGE_CSP);
+	return c.html(html, status);
+};
+
 subscriptions.get("/confirm/:token", async (c) => {
 	const token = c.req.param("token");
 	if (!token) return c.text("missing token", 400);
@@ -340,7 +356,8 @@ subscriptions.get("/confirm/:token", async (c) => {
 	const sub = await getSubscriptionByConfirmToken(c.env.DB, token);
 	if (!sub) {
 		const locale = landingLocale(null, c.get("locale"));
-		return c.html(
+		return subHtml(
+			c,
 			pageHtml(escapeHtml(tFor(locale)("ui.subscribe.link_expired")), locale),
 		);
 	}
@@ -353,12 +370,14 @@ subscriptions.get("/confirm/:token", async (c) => {
 	// Already confirmed (an earlier click, or auto_confirm): land on the success
 	// page rather than offering to confirm again.
 	if (sub.confirmed_at != null) {
-		return c.html(
+		return subHtml(
+			c,
 			pageHtml(fillTitleHtml(t("ui.subscribe.confirmed_page"), postLabel), locale),
 		);
 	}
 
-	return c.html(
+	return subHtml(
+		c,
 		actionPageHtml(
 			{
 				prompt: "ui.subscribe.confirm_prompt",
@@ -379,7 +398,8 @@ subscriptions.post("/confirm/:token", async (c) => {
 	const sub = await getSubscriptionByConfirmToken(c.env.DB, token);
 	if (!sub) {
 		const locale = landingLocale(null, c.get("locale"));
-		return c.html(
+		return subHtml(
+			c,
 			pageHtml(escapeHtml(tFor(locale)("ui.subscribe.link_expired")), locale),
 		);
 	}
@@ -390,7 +410,8 @@ subscriptions.post("/confirm/:token", async (c) => {
 	const post = await getPost(c.env.DB, sub.post_slug);
 	const postLabel = post?.title ?? sub.post_slug;
 	const locale = landingLocale(sub.locale, c.get("locale"));
-	return c.html(
+	return subHtml(
+		c,
 		pageHtml(
 			fillTitleHtml(tFor(locale)("ui.subscribe.confirmed_page"), postLabel),
 			locale,
@@ -416,7 +437,8 @@ subscriptions.get("/unsubscribe/:token", async (c) => {
 	const sub = await getSubscriptionByToken(c.env.DB, token);
 	if (!sub) {
 		const locale = landingLocale(null, c.get("locale"));
-		return c.html(
+		return subHtml(
+			c,
 			pageHtml(escapeHtml(tFor(locale)("ui.subscribe.link_expired")), locale),
 		);
 	}
@@ -437,7 +459,8 @@ subscriptions.get("/unsubscribe/:token", async (c) => {
 	);
 
 	if (sub.unsubscribed_at != null) {
-		return c.html(
+		return subHtml(
+			c,
 			pageHtml(
 				fillTitleHtml(t("ui.subscribe.already_unsubscribed"), postLabel),
 				locale,
@@ -446,7 +469,7 @@ subscriptions.get("/unsubscribe/:token", async (c) => {
 		);
 	}
 
-	return c.html(unsubscribeConfirmPageHtml(postLabel, locale, t, manage));
+	return subHtml(c, unsubscribeConfirmPageHtml(postLabel, locale, t, manage));
 });
 
 subscriptions.post("/unsubscribe/:token", async (c) => {
@@ -456,7 +479,8 @@ subscriptions.post("/unsubscribe/:token", async (c) => {
 	const sub = await getSubscriptionByToken(c.env.DB, token);
 	if (!sub) {
 		const locale = landingLocale(null, c.get("locale"));
-		return c.html(
+		return subHtml(
+			c,
 			pageHtml(escapeHtml(tFor(locale)("ui.subscribe.link_expired")), locale),
 		);
 	}
@@ -469,7 +493,8 @@ subscriptions.post("/unsubscribe/:token", async (c) => {
 	const postLabel = post?.title ?? sub.post_slug;
 	const locale = landingLocale(sub.locale, c.get("locale"));
 	const t = tFor(locale);
-	return c.html(
+	return subHtml(
+		c,
 		pageHtml(
 			fillTitleHtml(t("ui.subscribe.unsubscribed"), postLabel),
 			locale,
@@ -506,7 +531,8 @@ subscriptions.post("/unsubscribe/:token/all", async (c) => {
 	const sub = await getSubscriptionByToken(c.env.DB, token);
 	if (!sub) {
 		const locale = landingLocale(null, c.get("locale"));
-		return c.html(
+		return subHtml(
+			c,
 			pageHtml(escapeHtml(tFor(locale)("ui.subscribe.link_expired")), locale),
 		);
 	}
@@ -514,7 +540,8 @@ subscriptions.post("/unsubscribe/:token/all", async (c) => {
 	await markAllSubscriptionsUnsubscribedForEmail(c.env.DB, sub.email);
 
 	const locale = landingLocale(sub.locale, c.get("locale"));
-	return c.html(
+	return subHtml(
+		c,
 		pageHtml(
 			escapeHtml(tFor(locale)("ui.subscribe.unsubscribed_all")),
 			locale,
@@ -542,7 +569,8 @@ subscriptions.post("/unsubscribe/:token/row/:id", async (c) => {
 	const sub = await getSubscriptionByToken(c.env.DB, token);
 	if (!sub) {
 		const locale = landingLocale(null, c.get("locale"));
-		return c.html(
+		return subHtml(
+			c,
 			pageHtml(escapeHtml(tFor(locale)("ui.subscribe.link_expired")), locale),
 		);
 	}
@@ -553,7 +581,8 @@ subscriptions.post("/unsubscribe/:token/row/:id", async (c) => {
 	const id = c.req.param("id");
 	const row = id ? await adminGetSubscription(c.env.DB, id) : null;
 	if (!row || row.email.toLowerCase() !== sub.email.toLowerCase()) {
-		return c.html(
+		return subHtml(
+			c,
 			pageHtml(escapeHtml(t("ui.subscribe.link_expired")), locale),
 			404,
 		);
@@ -564,7 +593,8 @@ subscriptions.post("/unsubscribe/:token/row/:id", async (c) => {
 	}
 
 	const post = await getPost(c.env.DB, row.post_slug);
-	return c.html(
+	return subHtml(
+		c,
 		pageHtml(
 			fillTitleHtml(t("ui.subscribe.unsubscribed"), post?.title ?? row.post_slug),
 			locale,

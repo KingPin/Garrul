@@ -6,12 +6,14 @@
  * (it is exempt from the JSON body limit), so a lying or missing
  * Content-Length cannot get past MAX_IMAGE_BYTES.
  *
- * The ledger row is written before the R2 put. A failed put keeps the row:
- * the bytes may have landed, and the sweep removes object and row after 24 h.
+ * The ledger row is written before the R2 put. A failed put expires the row
+ * just past ATTACH_WINDOW_MS so it stops counting toward the pending cap and
+ * cannot be attached, while remaining tracked for ~1 hour before the sweep
+ * removes any timed-out object and the row.
  */
 import { Hono } from "hono";
 import type { Bindings } from "../index";
-import { insertUpload } from "../db/uploads";
+import { expireFailedUpload, insertUploadIfUnderCap } from "../db/uploads";
 import { requireActiveUser } from "../lib/active-user";
 import { log } from "../lib/log";
 import { checkRateLimit } from "../lib/ratelimit";
@@ -21,6 +23,7 @@ import { ulid } from "../lib/ulid";
 import {
 	IMAGE_CACHE_CONTROL,
 	MAX_IMAGE_BYTES,
+	MAX_PENDING_UPLOADS_PER_USER,
 	imageOriginFor,
 	newImageKey,
 	sniffImage,
@@ -84,19 +87,32 @@ uploads.post("/", async (c) => {
 	if (!sniffed) return c.json({ error: "bad_type" }, 415);
 
 	const key = newImageKey(sniffed.ext);
-	await insertUpload(c.env.DB, {
-		id: ulid(),
-		key,
-		user_id: user.id,
-		content_type: sniffed.type,
-		bytes: bytes.byteLength,
-		created_at: Date.now(),
-	});
+	const now = Date.now();
+	const reserved = await insertUploadIfUnderCap(
+		c.env.DB,
+		{
+			id: ulid(),
+			key,
+			user_id: user.id,
+			content_type: sniffed.type,
+			bytes: bytes.byteLength,
+			created_at: now,
+		},
+		MAX_PENDING_UPLOADS_PER_USER,
+	);
+	if (!reserved) return c.json({ error: "rate_limited" }, 429);
 	try {
 		await bucket.put(key, bytes, {
 			httpMetadata: { contentType: sniffed.type, cacheControl: IMAGE_CACHE_CONTROL },
 		});
 	} catch {
+		await expireFailedUpload(c.env.DB, key, now).catch((err) => {
+			log.warn("upload.expire_failed", {
+				user_id: user.id,
+				key,
+				error: err instanceof Error ? err.name : "unknown",
+			});
+		});
 		log.error("upload.put_failed", { user_id: user.id, bytes: bytes.byteLength });
 		return c.json({ error: "storage_failed" }, 500);
 	}

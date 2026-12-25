@@ -70,7 +70,7 @@ const commentCard = (
     ${formatTime(c.created_at)} · <a href="${postHref}" title="Filter queue by this post"><code>${escapeHtml(c.post_slug)}</code></a>
     · ${idHtml}${liveLinks}
   </div>
-  <div class="md">${resanitizeBodyHtml(c.body_html, imageOrigin)}</div>
+  <div class="md" x-ignore>${resanitizeBodyHtml(c.body_html, imageOrigin)}</div>
 </div>`;
 };
 

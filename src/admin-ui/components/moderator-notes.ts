@@ -99,8 +99,9 @@ export const moderatorNotes = (o: ModeratorNotesOptions): string => {
 }">
   <h3>Moderator notes (${o.notes.length})</h3>
   <p class="muted" style="margin:0 0 0.5rem">
-    Internal to the moderation team — never shown to the commenter, and plain
-    text, not markdown.
+    Internal to the moderation team — never shown in the widget, and plain
+    text, not markdown. Notes attached to a user account are included (without
+    author attribution) in personal-data exports.
   </p>
   ${list}
   <label style="display:block;margin-top:0.5rem">Add a note<br>

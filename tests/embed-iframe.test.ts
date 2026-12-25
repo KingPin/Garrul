@@ -61,14 +61,24 @@ describe("GET /embed/:slug", () => {
 		expect(body).toContain('<base target="_top">');
 	});
 
-	it("reports the permalink scroll to the parent", async () => {
-		const body = await (
-			await fetchPage("/embed/hello?parent_origin=https://blog.example.com", {
-				ALLOWED_ORIGINS: "https://blog.example.com",
-			})
-		).text();
-		expect(body).toContain("garrul:scroll");
-		expect(body).not.toContain('"*"');
+	it("reports the permalink scroll via external resize.js", async () => {
+		const res = await fetchPage("/embed/hello?parent_origin=https://blog.example.com", {
+			ALLOWED_ORIGINS: "https://blog.example.com",
+		});
+		const body = await res.text();
+		expect(body).toContain('/embed/resize.js');
+		expect(body).toContain('data-parent-origin="https://blog.example.com"');
+		expect(body.indexOf("/embed/resize.js")).toBeLessThan(body.indexOf("/embed.js"));
+		expect(directive(res, "script-src")).not.toContain("'unsafe-inline'");
+		expect(directive(res, "base-uri")).toBe("base-uri 'none'");
+
+		const jsRes = await fetchPage("/embed/resize.js");
+		expect(jsRes.status).toBe(200);
+		expect(jsRes.headers.get("content-type")).toBe("application/javascript; charset=utf-8");
+		expect(jsRes.headers.get("x-content-type-options")).toBe("nosniff");
+		const jsBody = await jsRes.text();
+		expect(jsBody).toContain("garrul:scroll");
+		expect(jsBody).not.toContain('"*"');
 	});
 
 	it("rejects an over-long slug", async () => {
@@ -81,7 +91,7 @@ describe("GET /embed/:slug", () => {
 			const res = await fetchPage(
 				"/embed/hello?parent_origin=https%3A%2F%2Fblog.example.com",
 			);
-			expect(await res.text()).toContain('"https://blog.example.com"');
+			expect(await res.text()).toContain('data-parent-origin="https://blog.example.com"');
 		});
 
 		it("drops an origin that isn't allowlisted", async () => {
@@ -93,21 +103,21 @@ describe("GET /embed/:slug", () => {
 			);
 			const body = await res.text();
 			expect(body).not.toContain("evil.example");
-			expect(body).toContain('var parentOrigin = "";');
+			expect(body).not.toContain("data-parent-origin=");
 		});
 
 		it("drops a value that isn't a bare origin", async () => {
 			const res = await fetchPage(
 				"/embed/hello?parent_origin=https%3A%2F%2Fblog.example.com%2Fpath",
 			);
-			expect(await res.text()).toContain('var parentOrigin = "";');
+			expect(await res.text()).not.toContain("data-parent-origin=");
 		});
 
 		it("accepts the Worker's own origin", async () => {
 			const res = await fetchPage(
 				`/embed/hello?parent_origin=${encodeURIComponent(SELF)}`,
 			);
-			expect(await res.text()).toContain(`"${SELF}"`);
+			expect(await res.text()).toContain(`data-parent-origin="${SELF}"`);
 		});
 
 		it("does not fall back to document.referrer", async () => {
@@ -318,8 +328,8 @@ describe("GET /embed/:slug", () => {
 			expect(body).toContain(`data-api="${SELF}"`);
 			expect(body).toContain(`<script src="${SELF}/embed.js"></script>`);
 			if (path.includes("parent_origin=")) {
-				expect(body).toContain('var parentOrigin = "https://blog.example.com";');
-				expect(body).toContain("garrul:height");
+				expect(body).toContain('data-parent-origin="https://blog.example.com"');
+				expect(body).toContain("/embed/resize.js");
 			}
 		}
 	});
@@ -362,11 +372,7 @@ describe("GET /embed (no slash)", () => {
 	});
 
 	it("measures document.body.scrollHeight for shrink-back and omits dead MutationObserver (#8)", async () => {
-		const body = await (
-			await fetchPage("/embed/hello?parent_origin=https://blog.example.com", {
-				ALLOWED_ORIGINS: "https://blog.example.com",
-			})
-		).text();
+		const body = await (await fetchPage("/embed/resize.js")).text();
 		expect(body).toContain("document.body.scrollHeight");
 		expect(body).not.toContain("documentElement.scrollHeight");
 		expect(body).toContain("new ResizeObserver(post)");

@@ -61,7 +61,6 @@ export const replyComposer = (o: ReplyComposerOptions): string => {
   asStaff: true,
   busy: false,
   previewing: false,
-  previewHtml: '',
   savedReplyId: null,
   pickedBody: '',
   pickerOpen: false,
@@ -77,7 +76,7 @@ export const replyComposer = (o: ReplyComposerOptions): string => {
     // Editing away from the preset drops the provenance claim, so the audit row
     // never credits a saved reply for text the mod actually wrote.
     if (this.savedReplyId && v !== this.pickedBody) this.savedReplyId = null;
-    if (this.previewing) this.previewing = false;
+    if (this.previewing) this.clearPreview();
   },
   async loadReplies() {
     if (this.loadedReplies) return;
@@ -104,10 +103,15 @@ export const replyComposer = (o: ReplyComposerOptions): string => {
     this.pickedBody = filled;
     this.savedReplyId = r.id;
     this.pickerOpen = false;
+    this.clearPreview();
+  },
+  clearPreview() {
     this.previewing = false;
+    const host = this.$refs.preview && this.$refs.preview.firstElementChild;
+    if (host) host.innerHTML = '';
   },
   async togglePreview() {
-    if (this.previewing) { this.previewing = false; return; }
+    if (this.previewing) { this.clearPreview(); return; }
     if (!this.body.trim()) return;
     this.busy = true;
     try {
@@ -122,7 +126,8 @@ export const replyComposer = (o: ReplyComposerOptions): string => {
         throw new Error(j.error || ('Preview failed: ' + r.status));
       }
       const j = await r.json();
-      this.previewHtml = j.html || '';
+      const host = this.$refs.preview && this.$refs.preview.firstElementChild;
+      if (host) host.innerHTML = j.html || '';
       this.previewing = true;
     } catch (e) {
       this.$dispatch('toast', { text: e.message || 'Preview failed', kind: 'bad' });
@@ -143,7 +148,7 @@ export const replyComposer = (o: ReplyComposerOptions): string => {
         throw new Error(j.error || ('Post failed: ' + r.status));
       }
       this.$dispatch('toast', { text: this.notify ? 'Reply posted — subscribers notified' : 'Reply posted' });
-      this.body = ''; this.savedReplyId = null; this.previewing = false;
+      this.body = ''; this.savedReplyId = null; this.clearPreview();
       ${onPosted}
     } catch (e) {
       this.$dispatch('toast', { text: e.message || 'Post failed', kind: 'bad' });
@@ -205,7 +210,7 @@ ${
   </label>
   <div x-show="previewing" x-cloak class="reply-preview" style="margin:0.5rem 0">
     <p class="muted" style="margin:0 0 0.25rem">Preview</p>
-    <div x-html="previewHtml"></div>
+    <div x-ref="preview"><div x-ignore></div></div>
   </div>
   <p style="margin:0.5rem 0">
     <label><input type="checkbox" x-model="notify"> Notify thread subscribers by email</label>

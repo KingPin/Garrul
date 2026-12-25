@@ -93,7 +93,7 @@ No **financial incentive** is offered for personal information
 
 ### Right to know / access (§ 1798.100, § 1798.110, § 1798.115)
 
-`GET /admin/api/users/:id/export`, or the **Export personal data** panel on the
+`POST /admin/api/users/:id/export`, or the **Export personal data** panel on the
 user's page in the admin UI. Returns one JSON file: profile, comments, reports
 filed, subscriptions matching their address, votes, reactions, page engagement,
 Telegram link, spam classifications, and moderation actions taken against them.

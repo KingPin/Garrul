@@ -410,7 +410,7 @@ export const renderQueue = (
       ${authorLine(c, noteCounts.user[c.user_id] ?? 0, isAdmin)}
       <span><span class="pill ${c.status}">${c.status}</span>${reportBadge(reportCounts[c.id] ?? 0)}${replyHint(c)}${noteBadge(noteCounts.comment[c.id] ?? 0, "this comment")}</span>
     </div>
-    <div class="md queue-body">${resanitizeBodyHtml(c.body_html, imageOrigin)}</div>
+    <div class="md queue-body" x-ignore>${resanitizeBodyHtml(c.body_html, imageOrigin)}</div>
     <div class="muted queue-foot">${rowFoot(c, latestAudit.get(c.id))}</div>
   </div>
   <div class="queue-actions">${actionButtons(c, { reportedView: filters.reported, openReports: reportCounts[c.id] ?? 0 })}</div>

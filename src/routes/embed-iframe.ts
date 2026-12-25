@@ -353,63 +353,10 @@ iframe.get("/turnstile-frame", (c) => {
 	return c.body(html);
 });
 
-const renderShell = (c: Context<{ Bindings: Bindings }>, slug: string) => {
-	const url = new URL(c.req.url);
-	const selfOrigin = `${url.protocol}//${url.host}`;
-	const cfg = frameConfig(slug, url.searchParams, selfOrigin, {
-		allowed: [...allowedOriginSet(c.env)],
-		locales: Object.keys(LOCALES),
-		dev: c.env.ENV === "dev",
-	});
-	if (!cfg) return c.text("invalid slug", 400);
-	const { apiBase, theme, docLang, parentOrigin } = cfg;
-
-	// CSP: scripts, API calls, and the Turnstile indirection frame all stay
-	// pinned to `'self'` (plus Turnstile's origin). `frame-ancestors` and
-	// `parentOrigin` stay gated on `ALLOWED_ORIGINS`.
-	const csp = [
-		"default-src 'none'",
-		`script-src 'self' ${TURNSTILE_ORIGIN} 'unsafe-inline'`,
-		`connect-src 'self' ${TURNSTILE_ORIGIN}`,
-		// `'self'` as well as Turnstile's own: the widget does not frame
-		// challenges.cloudflare.com directly, it frames `/embed/turnstile-frame`
-		// on this Worker and *that* page hosts CF's script (see the route above
-		// — the indirection is what keeps the parent origin out of CF's referrer
-		// and lets the frame carry its own CSP). Listing only Turnstile here
-		// blocked the gate on this route, which anonymous posting cannot survive:
-		// the API requires a Turnstile token from an anonymous author whether or
-		// not the operator configured Turnstile, so the post came back 400 with
-		// nothing on screen explaining why.
-		`frame-src 'self' ${TURNSTILE_ORIGIN}`,
-		"style-src 'unsafe-inline'",
-		"img-src data: https:",
-		"font-src data:",
-		frameAncestors(c.env, selfOrigin),
-	].join("; ");
-
-	const html = `<!doctype html>
-<html lang="${escapeAttr(docLang)}">
-<head>
-<meta charset="utf-8">
-<base target="_top">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Comments</title>
-<style>
-  html, body { margin: 0; padding: 0; background: transparent; color-scheme: ${theme === "auto" ? "light dark" : theme}; }
-  body { font-family: system-ui, -apple-system, Segoe UI, sans-serif; }
-</style>
-</head>
-<body>
-<div
-  id="garrul"${cfg.data.map(([k, v]) => `\n  data-${k}="${escapeAttr(v)}"`).join("")}
-></div>
-<script src="${escapeAttr(apiBase)}/embed.js"></script>
-<script>
-(function () {
+const RESIZE_JS = `(function () {
   if (window.parent === window) return;
-  // No referrer fallback and no wildcard: an origin the operator hasn't
-  // allowlisted gets no message at all.
-  var parentOrigin = ${JSON.stringify(parentOrigin)};
+  var script = document.currentScript;
+  var parentOrigin = (script && script.getAttribute("data-parent-origin")) || "";
   if (!parentOrigin) return;
   var lastHeight = 0;
   var post = function () {
@@ -437,7 +384,72 @@ const renderShell = (c: Context<{ Bindings: Bindings }>, slug: string) => {
     );
   };
 })();
-</script>
+`;
+
+iframe.get("/resize.js", (c) => {
+	c.header("content-type", "application/javascript; charset=utf-8");
+	c.header("cache-control", "public, max-age=3600, s-maxage=86400");
+	c.header("x-content-type-options", "nosniff");
+	return c.body(RESIZE_JS);
+});
+
+const renderShell = (c: Context<{ Bindings: Bindings }>, slug: string) => {
+	const url = new URL(c.req.url);
+	const selfOrigin = `${url.protocol}//${url.host}`;
+	const cfg = frameConfig(slug, url.searchParams, selfOrigin, {
+		allowed: [...allowedOriginSet(c.env)],
+		locales: Object.keys(LOCALES),
+		dev: c.env.ENV === "dev",
+	});
+	if (!cfg) return c.text("invalid slug", 400);
+	const { apiBase, theme, docLang, parentOrigin } = cfg;
+
+	// CSP: scripts, API calls, and the Turnstile indirection frame all stay
+	// pinned to `'self'` (plus Turnstile's origin). `frame-ancestors` and
+	// `parentOrigin` stay gated on `ALLOWED_ORIGINS`. No `'unsafe-inline'` for
+	// scripts — height reporting loads externally from `/embed/resize.js`.
+	const csp = [
+		"default-src 'none'",
+		`script-src 'self' ${TURNSTILE_ORIGIN}`,
+		`connect-src 'self' ${TURNSTILE_ORIGIN}`,
+		// `'self'` as well as Turnstile's own: the widget does not frame
+		// challenges.cloudflare.com directly, it frames `/embed/turnstile-frame`
+		// on this Worker and *that* page hosts CF's script (see the route above
+		// — the indirection is what keeps the parent origin out of CF's referrer
+		// and lets the frame carry its own CSP). Listing only Turnstile here
+		// blocked the gate on this route, which anonymous posting cannot survive:
+		// the API requires a Turnstile token from an anonymous author whether or
+		// not the operator configured Turnstile, so the post came back 400 with
+		// nothing on screen explaining why.
+		`frame-src 'self' ${TURNSTILE_ORIGIN}`,
+		"style-src 'unsafe-inline'",
+		"img-src data: https:",
+		"font-src data:",
+		"base-uri 'none'",
+		frameAncestors(c.env, selfOrigin),
+	].join("; ");
+
+	const resizeScript = parentOrigin
+		? `<script src="${escapeAttr(apiBase)}/embed/resize.js" data-parent-origin="${escapeAttr(parentOrigin)}"></script>\n`
+		: "";
+
+	const html = `<!doctype html>
+<html lang="${escapeAttr(docLang)}">
+<head>
+<meta charset="utf-8">
+<base target="_top">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Comments</title>
+<style>
+  html, body { margin: 0; padding: 0; background: transparent; color-scheme: ${theme === "auto" ? "light dark" : theme}; }
+  body { font-family: system-ui, -apple-system, Segoe UI, sans-serif; }
+</style>
+</head>
+<body>
+<div
+  id="garrul"${cfg.data.map(([k, v]) => `\n  data-${k}="${escapeAttr(v)}"`).join("")}
+></div>
+${resizeScript}<script src="${escapeAttr(apiBase)}/embed.js"></script>
 </body>
 </html>`;
 

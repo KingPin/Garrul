@@ -63,11 +63,104 @@ const stripCdata = (s: string): string => {
 	return m ? m[1]! : s;
 };
 
+const isTagBoundary = (ch: string | undefined): boolean =>
+	ch === undefined || ch === ">" || ch === "/" || ch === " " || ch === "\t" || ch === "\n" || ch === "\r";
+
+// Linear-time, CDATA-aware XML tag scanner. Skips `<![CDATA[...]]>` blocks
+// completely so literal `</post>`, `</message>`, or spoofed `<post dsq:id=…>`
+// text inside a comment body cannot truncate or split structural elements.
+const scanXmlTags = (
+	xml: string,
+	tag: string,
+	limit = Number.POSITIVE_INFINITY,
+): { open: string; inner: string }[] => {
+	const out: { open: string; inner: string }[] = [];
+	const openToken = `<${tag}`;
+	const closeToken = `</${tag}>`;
+	let i = 0;
+	while (i < xml.length && out.length < limit) {
+		if (xml.startsWith("<![CDATA[", i)) {
+			const cdataEnd = xml.indexOf("]]>", i + 9);
+			if (cdataEnd === -1) break;
+			i = cdataEnd + 3;
+			continue;
+		}
+		const lt = xml.indexOf("<", i);
+		if (lt === -1) break;
+		if (xml.startsWith("<![CDATA[", lt)) {
+			const cdataEnd = xml.indexOf("]]>", lt + 9);
+			if (cdataEnd === -1) break;
+			i = cdataEnd + 3;
+			continue;
+		}
+		if (
+			!xml.startsWith(openToken, lt) ||
+			!isTagBoundary(xml[lt + openToken.length])
+		) {
+			i = lt + 1;
+			continue;
+		}
+		const openEnd = xml.indexOf(">", lt + openToken.length);
+		if (openEnd === -1) break;
+		const open = xml.slice(lt, openEnd + 1);
+		if (open.endsWith("/>")) {
+			i = openEnd + 1;
+			continue;
+		}
+		// Scan forward for matching </tag>, skipping CDATA sections.
+		let j = openEnd + 1;
+		let closeAt = -1;
+		while (j < xml.length) {
+			const nextLt = xml.indexOf("<", j);
+			if (nextLt === -1) break;
+			if (xml.startsWith("<![CDATA[", nextLt)) {
+				const cdataEnd = xml.indexOf("]]>", nextLt + 9);
+				if (cdataEnd === -1) break;
+				j = cdataEnd + 3;
+				continue;
+			}
+			if (xml.startsWith(closeToken, nextLt)) {
+				closeAt = nextLt;
+				break;
+			}
+			j = nextLt + 1;
+		}
+		if (closeAt === -1) break;
+		out.push({ open, inner: xml.slice(openEnd + 1, closeAt) });
+		i = closeAt + closeToken.length;
+	}
+	return out;
+};
+
+const findSelfClosingTag = (xml: string, tag: string): string | null => {
+	const openToken = `<${tag}`;
+	let i = 0;
+	while (i < xml.length) {
+		const lt = xml.indexOf("<", i);
+		if (lt === -1) return null;
+		if (xml.startsWith("<![CDATA[", lt)) {
+			const cdataEnd = xml.indexOf("]]>", lt + 9);
+			if (cdataEnd === -1) return null;
+			i = cdataEnd + 3;
+			continue;
+		}
+		if (
+			xml.startsWith(openToken, lt) &&
+			isTagBoundary(xml[lt + openToken.length])
+		) {
+			const openEnd = xml.indexOf(">", lt + openToken.length);
+			if (openEnd === -1) return null;
+			return xml.slice(lt, openEnd + 1);
+		}
+		i = lt + 1;
+	}
+	return null;
+};
+
 const innerText = (xml: string, tag: string): string | null => {
-	const re = new RegExp(`<${tag}\\b[^>]*>([\\s\\S]*?)<\\/${tag}>`);
-	const m = xml.match(re);
-	if (!m) return null;
-	return decodeEntities(stripCdata(m[1]!.trim()));
+	const found = scanXmlTags(xml, tag, 1)[0];
+	if (!found) return null;
+	return decodeEntities(stripCdata(found.inner.trim()));
 };
 
 const attr = (xml: string, key: string): string | null => {
@@ -84,19 +177,8 @@ const parseIso = (s: string | null): number => {
 	return Number.isFinite(t) ? t : Date.now();
 };
 
-const findAll = (xml: string, tag: string): { open: string; inner: string }[] => {
-	// Match <tag ...>...</tag>. Disqus tags always close with the same name.
-	const re = new RegExp(`<${tag}\\b[^>]*>([\\s\\S]*?)<\\/${tag}>`, "g");
-	const out: { open: string; inner: string }[] = [];
-	const matches = xml.matchAll(re);
-	for (const m of matches) {
-		const fullStart = m.index ?? 0;
-		const openEnd = xml.indexOf(">", fullStart);
-		const open = xml.slice(fullStart, openEnd + 1);
-		out.push({ open, inner: m[1]! });
-	}
-	return out;
-};
+const findAll = (xml: string, tag: string): { open: string; inner: string }[] =>
+	scanXmlTags(xml, tag);
 
 export const parseDisqusXml = (xml: string): DisqusExport => {
 	if (xml.length > MAX_IMPORT_BYTES) {
@@ -122,24 +204,24 @@ export const parseDisqusXml = (xml: string): DisqusExport => {
 	for (const { open, inner } of findAll(xml, "post")) {
 		const id = dsqId(open);
 		if (!id) continue;
-		const threadMatch = inner.match(/<thread\b[^/>]*\/?>/);
-		const parentMatch = inner.match(/<parent\b[^/>]*\/?>/);
-		const thread_dsq_id = threadMatch ? dsqId(threadMatch[0]) : null;
+		const threadOpen = findSelfClosingTag(inner, "thread");
+		const parentOpen = findSelfClosingTag(inner, "parent");
+		const thread_dsq_id = threadOpen ? dsqId(threadOpen) : null;
 		if (!thread_dsq_id) continue;
-		const parent_dsq_id = parentMatch ? dsqId(parentMatch[0]) : null;
+		const parent_dsq_id = parentOpen ? dsqId(parentOpen) : null;
 
 		const message_html = innerText(inner, "message") ?? "";
 		const created_at = parseIso(innerText(inner, "createdAt"));
 		const isDeleted = innerText(inner, "isDeleted") === "true";
 		const isSpam = innerText(inner, "isSpam") === "true";
 
-		const authorBlock = inner.match(/<author\b[^>]*>([\s\S]*?)<\/author>/);
-		const author: DisqusAuthor = authorBlock
+		const authorTag = scanXmlTags(inner, "author", 1)[0];
+		const author: DisqusAuthor = authorTag
 			? {
-					name: innerText(authorBlock[1]!, "name") ?? "anonymous",
-					email: innerText(authorBlock[1]!, "email"),
+					name: innerText(authorTag.inner, "name") ?? "anonymous",
+					email: innerText(authorTag.inner, "email"),
 					is_anonymous:
-						innerText(authorBlock[1]!, "isAnonymous") === "true",
+						innerText(authorTag.inner, "isAnonymous") === "true",
 				}
 			: { name: "anonymous", email: null, is_anonymous: true };
 

@@ -230,6 +230,7 @@ auth.get("/:provider/start", async (c) => {
 		code_challenge,
 	);
 	writeEvent(c.env.ANALYTICS, "oauth.start", { provider });
+	c.header("cache-control", "no-store");
 	return c.redirect(url, 302);
 });
 
@@ -238,13 +239,23 @@ auth.get("/:provider/start", async (c) => {
 const statusText = (ok: boolean): string =>
 	ok ? "Signed in. You can close this window." : "Sign-in failed.";
 
+const randomNonce = (): string => {
+	const bytes = new Uint8Array(16);
+	crypto.getRandomValues(bytes);
+	let bin = "";
+	for (const b of bytes) bin += String.fromCharCode(b);
+	return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+};
+
 const finishHtml = (
 	return_origin: string,
 	ok: boolean,
 	msg = "",
 	handoff: string | null = null,
 	text = statusText(ok),
+	nonce = "",
 ): string => {
+	const nonceAttr = nonce ? ` nonce="${nonce}"` : "";
 	// When return_origin wasn't validated against ALLOWED_ORIGINS (e.g. the
 	// caller didn't pass `?return=` or passed an unrecognized origin), we
 	// have no safe target to postMessage to. Previously we fell back to
@@ -260,7 +271,7 @@ const finishHtml = (
 <html><head><meta charset="utf-8"><title>Garrul</title></head>
 <body>
 <p>${text}</p>
-${ok ? "<script>setTimeout(function(){ window.close(); }, 250);</script>\n" : ""}</body></html>`;
+${ok ? `<script${nonceAttr}>setTimeout(function(){ window.close(); }, 250);</script>\n` : ""}</body></html>`;
 	}
 	// return_origin is a validated, allow-listed string here; JSON.stringify
 	// emits it as a safe JS string literal. `handoff` is a 48-hex-char token
@@ -279,7 +290,7 @@ ${ok ? "<script>setTimeout(function(){ window.close(); }, 250);</script>\n" : ""
 <html><head><meta charset="utf-8"><title>Garrul</title></head>
 <body>
 <p>${text}</p>
-<script>
+<script${nonceAttr}>
 (function() {
 	try {
 		if (window.opener && !window.opener.closed) {
@@ -289,6 +300,27 @@ ${ok ? "<script>setTimeout(function(){ window.close(); }, 250);</script>\n" : ""
 })();
 </script>
 </body></html>`;
+};
+
+const finishResponse = (
+	c: {
+		header(name: string, value: string): void;
+		html(html: string, status?: 200 | 503): Response | Promise<Response>;
+	},
+	status: 200 | 503,
+	return_origin: string,
+	ok: boolean,
+	msg = "",
+	handoff: string | null = null,
+	text = statusText(ok),
+): Response | Promise<Response> => {
+	const nonce = randomNonce();
+	c.header("cache-control", "no-store");
+	c.header(
+		"content-security-policy",
+		`default-src 'none'; script-src 'nonce-${nonce}'; base-uri 'none'; frame-ancestors 'none'`,
+	);
+	return c.html(finishHtml(return_origin, ok, msg, handoff, text, nonce), status);
 };
 
 auth.get("/:provider/callback", async (c) => {
@@ -365,10 +397,10 @@ auth.get("/:provider/callback", async (c) => {
 			const text = github
 				? "Sign-in failed: GitHub refused this server's request (HTTP 429). Sign in again; a new attempt may get through."
 				: "Sign-in failed: the sign-in provider is rate-limiting this server (HTTP 429). Wait a few minutes, then sign in again.";
-			return c.html(finishHtml(payload.return_origin, false, "token_exchange_rate_limited", null, text), 503);
+			return finishResponse(c, 503, payload.return_origin, false, "token_exchange_rate_limited", null, text);
 		}
 		writeEvent(c.env.ANALYTICS, "oauth.failed", { provider, outcome: "token_exchange" });
-		return c.html(finishHtml(payload.return_origin, false, "token_exchange_failed"));
+		return finishResponse(c, 200, payload.return_origin, false, "token_exchange_failed");
 	}
 
 	let profile: Awaited<ReturnType<typeof cfg.fetch_profile>>;
@@ -377,7 +409,7 @@ auth.get("/:provider/callback", async (c) => {
 	} catch (err) {
 		log.error("oauth.profile", { provider, error: String(err) });
 		writeEvent(c.env.ANALYTICS, "oauth.failed", { provider, outcome: "profile_fetch" });
-		return c.html(finishHtml(payload.return_origin, false, "profile_fetch_failed"));
+		return finishResponse(c, 200, payload.return_origin, false, "profile_fetch_failed");
 	}
 
 	const adminEmails = parseAdminEmails(env.ADMIN_EMAILS);
@@ -392,7 +424,7 @@ auth.get("/:provider/callback", async (c) => {
 	);
 
 	if (user.is_banned) {
-		return c.html(finishHtml(payload.return_origin, false, "banned"));
+		return finishResponse(c, 200, payload.return_origin, false, "banned");
 	}
 
 	// Capture one authorization timestamp for both the popup session and the
@@ -411,14 +443,14 @@ auth.get("/:provider/callback", async (c) => {
 	const handoff = await issueHandoff(c.env.OAUTH_STATE, user.id, authAt);
 	writeEvent(c.env.ANALYTICS, "oauth.complete", { provider });
 
-	c.header("content-type", "text/html; charset=utf-8");
-	return c.body(finishHtml(payload.return_origin, true, "", handoff));
+	return finishResponse(c, 200, payload.return_origin, true, "", handoff);
 });
 
 auth.post("/signout", async (c) => {
 	const limited = await enforceAuthLimit(c, "auth-signout");
 	if (limited) return limited;
 	await destroySession(c);
+	c.header("cache-control", "no-store");
 	return c.json({ ok: true });
 });
 
@@ -427,6 +459,7 @@ auth.post("/signout", async (c) => {
 // Set-Cookie lands in that context's CHIPS partition — see the handoff
 // helpers in src/lib/oauth.ts for the rationale.
 auth.post("/session/exchange", async (c) => {
+	c.header("cache-control", "no-store");
 	const limited = await enforceAuthLimit(c, "auth-exchange");
 	if (limited) return limited;
 	let parsed: unknown;

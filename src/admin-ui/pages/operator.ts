@@ -184,11 +184,41 @@ const auditRetentionCard = (r: AuditRetentionStats): string => {
 </div>`;
 };
 
-// Plain links, not fetch: the browser saves the stream straight to disk, the
-// payload never sits in a JS variable, and a same-origin <a> is exactly what
-// the route's Sec-Fetch-Site gate expects.
+// POST via fetch() (not a native <form method="post">): under Referrer-Policy:
+// no-referrer browsers send Origin: null on form POSTs, which the admin CSRF
+// middleware rejects. Blob + temporary <a download> saves the file cleanly.
 const exportCard = `
-<div class="card">
+<div class="card" x-data="{
+  busy: false,
+  error: null,
+  async download(fmt) {
+    if (this.busy) return;
+    this.busy = true; this.error = null;
+    try {
+      const r = await fetch('/admin/api/export?format=' + encodeURIComponent(fmt), {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: '{}',
+      });
+      this.checkAuth(r);
+      if (!r.ok) {
+        const j = await r.json().catch(() => ({}));
+        throw new Error(j.error || ('Export failed: ' + r.status));
+      }
+      const cd = r.headers.get('content-disposition') || '';
+      const m = /filename=&quot;([^&quot;]+)&quot;/.exec(cd);
+      const filename = m && m[1] ? m[1] : ('garrul-export.' + fmt);
+      const blob = await r.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url; a.download = filename;
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (e) {
+      this.error = e.message || 'Export failed';
+    } finally { this.busy = false; }
+  }
+}">
   <h3>Export site data</h3>
   <p class="muted">Every post, comment (all statuses), user, vote, reaction,
     page vote/reaction and confirmed subscription. JSON is the full backup;
@@ -199,8 +229,11 @@ const exportCard = `
     free-tier daily read quota. Each download is recorded in the audit log.
     A site past roughly 20,000 rows is refused — one Worker request can't
     page that far — so use <code>npm run db:export</code> instead.</p>
-  <p><a href="/admin/api/export?format=json">Download JSON</a> ·
-    <a href="/admin/api/export?format=csv">Download CSV</a></p>
+  <p style="display:flex;gap:0.5rem;flex-wrap:wrap">
+    <button type="button" class="btn" :disabled="busy" @click="download('json')">Download JSON</button>
+    <button type="button" class="btn" :disabled="busy" @click="download('csv')">Download CSV</button>
+  </p>
+  <p style="color:var(--bad)" x-show="error" x-text="error"></p>
 </div>`;
 
 export const renderOperator = (data: OperatorData): string => {

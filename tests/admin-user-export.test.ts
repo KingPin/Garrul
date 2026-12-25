@@ -202,17 +202,18 @@ beforeEach(() => {
 afterEach(() => uninstallMockCaches());
 
 const fetchExport = (
-	opts: { sid?: string; id?: string; fetchSite?: string } = {},
+	opts: { sid?: string; id?: string; method?: string; origin?: string | null } = {},
 ) => {
-	const { sid = ADMIN_SID, id = SUBJECT_ID, fetchSite } = opts;
+	const { sid = ADMIN_SID, id = SUBJECT_ID, method = "POST", origin = "http://localhost" } = opts;
 	return new Hono<{ Bindings: Bindings }>()
 		.route("/admin", admin)
 		.request(
 			`/admin/api/users/${id}/export`,
 			{
+				method,
 				headers: {
 					cookie: `__Host-garrul_sess=${sid}`,
-					...(fetchSite ? { "sec-fetch-site": fetchSite } : {}),
+					...(origin === null ? {} : { origin }),
 				},
 			},
 			env as unknown as Record<string, unknown>,
@@ -233,7 +234,7 @@ const lastAudit = () =>
 		)
 		.get() as { action: string; meta: string | null } | undefined;
 
-describe("GET /admin/api/users/:id/export", () => {
+describe("POST /admin/api/users/:id/export", () => {
 	it("returns every surface holding the subject's data", async () => {
 		const res = await fetchExport();
 
@@ -246,6 +247,12 @@ describe("GET /admin/api/users/:id/export", () => {
 		expect(body.comments).toHaveLength(1);
 		expect(body.reports_filed).toHaveLength(1);
 		expect(body.subscriptions).toHaveLength(1);
+		expect(body.subscriptions[0]).not.toHaveProperty("token");
+		expect(body.subscriptions[0]).not.toHaveProperty("confirm_token");
+		expect(body.subscriptions[0]).toMatchObject({
+			post_slug: "hello",
+			email: "subject@example.com",
+		});
 		expect(body.uploads).toEqual([]);
 		expect(body.votes).toHaveLength(1);
 		expect(body.spam_verdicts).toHaveLength(1);
@@ -354,20 +361,27 @@ describe("GET /admin/api/users/:id/export", () => {
 		expect(body.subscriptions).toHaveLength(1);
 	});
 
-	// This GET writes an audit row, and admin GETs carry no Origin gate, so a
-	// cross-site page holding the operator's SameSite=None cookie could spend
-	// D1 writes and forge audit rows even though it can't read the response.
-	it("rejects a cross-site caller before touching the database", async () => {
-		const res = await fetchExport({ fetchSite: "cross-site" });
+	// POST requires a matching Origin header, blocking cross-site, same-site
+	// sibling subdomain, and commenter-link CSRF triggers.
+	it("rejects GET requests", async () => {
+		const res = await fetchExport({ method: "GET" });
+
+		expect(res.status).toBe(404);
+		expect(lastAudit()?.action).not.toBe("user.export");
+	});
+
+	it("rejects a cross-origin POST before touching the database", async () => {
+		const res = await fetchExport({ origin: "https://evil.example" });
 
 		expect(res.status).toBe(403);
 		expect(lastAudit()?.action).not.toBe("user.export");
 	});
 
-	it.each(["same-origin", "none"])("allows a %s caller", async (fetchSite) => {
-		const res = await fetchExport({ fetchSite });
+	it("rejects a POST without Origin before touching the database", async () => {
+		const res = await fetchExport({ origin: null });
 
-		expect(res.status).toBe(200);
+		expect(res.status).toBe(403);
+		expect(lastAudit()?.action).not.toBe("user.export");
 	});
 
 	it("rejects a mod", async () => {

@@ -140,11 +140,26 @@ describe("comment write paths (real SQLite)", () => {
 
 	it("softDeleteComment attributes the removal to the author", async () => {
 		const c = await insertComment(db, baseInput);
-		await softDeleteComment(db, c.id);
+		expect(await softDeleteComment(db, c.id)).toBe(true);
 		const row = await getComment(db, c.id);
 		expect(row!.status).toBe("deleted");
 		expect(row!.deleted_by).toBe("author");
 		expect(typeof row!.deleted_at).toBe("number");
+		// Repeat delete is a no-op and returns false.
+		expect(await softDeleteComment(db, c.id)).toBe(false);
+	});
+
+	it("softDeleteComment supports moderator attribution and refuses spam/deleted rows", async () => {
+		const c1 = await insertComment(db, baseInput);
+		expect(await softDeleteComment(db, c1.id, "moderator")).toBe(true);
+		expect((await getComment(db, c1.id))!.deleted_by).toBe("moderator");
+		// Author retry must not overwrite deleted_by='moderator'.
+		expect(await softDeleteComment(db, c1.id, "author")).toBe(false);
+		expect((await getComment(db, c1.id))!.deleted_by).toBe("moderator");
+
+		const c2 = await insertComment(db, { ...baseInput, status: "spam" });
+		expect(await softDeleteComment(db, c2.id, "author")).toBe(false);
+		expect((await getComment(db, c2.id))!.status).toBe("spam");
 	});
 
 	it("updateCommentStatus to 'deleted' attributes the removal to a moderator", async () => {

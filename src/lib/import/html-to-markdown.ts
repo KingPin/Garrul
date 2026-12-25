@@ -27,21 +27,154 @@ export const decodeEntities = (s: string): string =>
 		.replace(/&#(\d+);/g, (_, n: string) => String.fromCharCode(Number(n)))
 		.replace(/&amp;/g, "&");
 
-// Strip HTML tags repeatedly until the input is a fixed point. A single
-// pass of `<[^>]+>` is bypassable when tags are nested: e.g.
-// `<scr<script>ipt>` becomes `<script>` after one replace and would still
-// be live HTML if downstream ever interpreted it. We're downstream-safe
-// already (output is markdown re-rendered through the allowlist), but
-// CodeQL flags the pattern regardless — and the fixed-point loop is the
-// canonical fix, costs O(n) per pass on already-clean strings.
+const MAX_HTML_INPUT_CHARS = 100_000;
+
+const TAG_START_RE = /[A-Za-z/!?]/;
+
+// Linear-time stack-based HTML tag stripper. Replaces the fixed-point regex
+// loop (which was O(N^2) on runs of '<' with no closing '>'). A '<' only
+// opens a tag when followed in the surviving output by a tag-start char
+// ([A-Za-z/!?]), so stray '<3' prose never pairs with a later '->' while
+// nested tags like `<scr<script>ipt>` and `<<script>script>` still strip
+// completely in one pass.
 export const stripTagsRepeatedly = (s: string): string => {
-	let prev: string;
-	let curr = s;
-	do {
-		prev = curr;
-		curr = prev.replace(/<[^>]+>/g, "");
-	} while (curr !== prev);
-	return curr;
+	const out: string[] = [];
+	const opens: number[] = [];
+	for (let i = 0; i < s.length; i++) {
+		const ch = s[i]!;
+		if (ch === ">" && opens.length > 0) {
+			out.length = opens.pop()!;
+		} else {
+			if (out.length > 0 && out[out.length - 1] === "<" && TAG_START_RE.test(ch)) {
+				opens.push(out.length - 1);
+			}
+			out.push(ch);
+		}
+	}
+	return out.join("");
+};
+
+const encodeMarkdownDestination = (url: string): string =>
+	url.replace(/[\s<>()]/g, (ch) =>
+		ch === "(" ? "%28" : ch === ")" ? "%29" : encodeURIComponent(ch),
+	);
+
+type OpenAnchorScan =
+	| { kind: "eof" }
+	| { kind: "lt"; index: number }
+	| { kind: "end"; index: number; href: string | null };
+
+// Single-pass open-tag attribute scanner for <a> tags. Skips quoted attribute
+// values so a literal `>` inside href="https://x.com/?a>b" does not terminate
+// the tag early, and captures the first `href` attribute directly (avoiding
+// decoy matches like `data-href` or `title='href="..."'`). Quotes inside an
+// unquoted value are NOT treated as quote openers.
+const scanOpenAnchorTag = (
+	html: string,
+	lower: string,
+	from: number,
+): OpenAnchorScan => {
+	let i = from;
+	let href: string | null = null;
+	while (i < html.length) {
+		while (i < html.length && /\s/.test(html[i]!)) i++;
+		if (i >= html.length) return { kind: "eof" };
+		const ch = html[i]!;
+		if (ch === ">") return { kind: "end", index: i, href };
+		if (ch === "<") return { kind: "lt", index: i };
+		if (ch === "/") {
+			i++;
+			continue;
+		}
+		const nameStart = i;
+		while (i < html.length && !/[\s=></"']/.test(html[i]!)) i++;
+		if (i === nameStart) {
+			i++;
+			continue;
+		}
+		const name = lower.slice(nameStart, i);
+		while (i < html.length && /\s/.test(html[i]!)) i++;
+		if (html[i] === "=") {
+			i++;
+			while (i < html.length && /\s/.test(html[i]!)) i++;
+			if (i >= html.length) return { kind: "eof" };
+			const vch = html[i]!;
+			if (vch === '"' || vch === "'") {
+				i++;
+				const closeQ = html.indexOf(vch, i);
+				if (closeQ === -1) return { kind: "eof" };
+				if (name === "href" && href === null) {
+					href = html.slice(i, closeQ);
+				}
+				i = closeQ + 1;
+			} else {
+				while (i < html.length && !/[\s><]/.test(html[i]!)) i++;
+			}
+		}
+	}
+	return { kind: "eof" };
+};
+
+// Linear-time <a> → markdown converter using indexOf scans instead of a
+// backtracking regex (which can go cubic on repeated unclosed `<a href="..."`
+// tokens). Stops immediately once no closing `>` or `</a>` remains.
+// ASCII-only lowercasing preserves string length (full `toLowerCase()` expands
+// chars like U+0130 `İ` to two code units and drifts slice offsets).
+const replaceLinks = (html: string): string => {
+	const lower = html.replace(/[A-Z]/g, (ch) => ch.toLowerCase());
+	let out = "";
+	let pos = 0;
+	while (pos < html.length) {
+		const start = lower.indexOf("<a", pos);
+		if (start === -1) {
+			out += html.slice(pos);
+			break;
+		}
+		const after = lower[start + 2];
+		if (!after || !/[\s>/]/.test(after)) {
+			out += html.slice(pos, start + 2);
+			pos = start + 2;
+			continue;
+		}
+		const scan = scanOpenAnchorTag(html, lower, start + 2);
+		if (scan.kind === "eof") {
+			out += html.slice(pos);
+			break;
+		}
+		if (scan.kind === "lt") {
+			out += html.slice(pos, scan.index);
+			pos = scan.index;
+			continue;
+		}
+		if (!scan.href) {
+			out += html.slice(pos, scan.index + 1);
+			pos = scan.index + 1;
+			continue;
+		}
+		const close = lower.indexOf("</a>", scan.index + 1);
+		if (close === -1) {
+			out += html.slice(pos);
+			break;
+		}
+		const inner = html.slice(scan.index + 1, close);
+		const url = decodeEntities(scan.href);
+		const safeUrl = encodeMarkdownDestination(url);
+		// The label stays entity-encoded here on purpose. Decoding it now
+		// turns a literal "&lt;x&gt;" into "<x>", and the tag strip below
+		// runs over the whole text — this substitution included — so it
+		// would eat the label as though it were markup and leave "[](url)".
+		// The single decode at the end of the function covers the label
+		// along with everything else.
+		const label = stripTagsRepeatedly(inner).trim();
+		const replacement = !/^https?:\/\//i.test(url)
+			? label
+			: label && decodeEntities(label) !== url
+				? `[${label}](${safeUrl})`
+				: safeUrl;
+		out += html.slice(pos, start) + replacement;
+		pos = close + 4;
+	}
+	return out;
 };
 
 // Markdown-escape the angle brackets `decodeEntities` just produced.
@@ -80,26 +213,8 @@ const escapeMarkup = (s: string): string =>
 
 export const htmlToMarkdown = (html: string): string => {
 	if (!html) return "";
-	let text = html;
-	text = text.replace(
-		/<a\b[^>]*href\s*=\s*"([^"]+)"[^>]*>([\s\S]*?)<\/a>/gi,
-		(_, href: string, inner: string) => {
-			const url = decodeEntities(href);
-			// The label stays entity-encoded here on purpose. Decoding it now
-			// turns a literal "&lt;x&gt;" into "<x>", and the tag strip below
-			// runs over the whole text — this substitution included — so it
-			// would eat the label as though it were markup and leave "[](url)".
-			// The single decode at the end of the function covers the label
-			// along with everything else.
-			const label = stripTagsRepeatedly(inner).trim();
-			if (!/^https?:\/\//i.test(url)) return label;
-			// Compare decoded, emit encoded: a bare link whose text is its own
-			// href differs from it only by entities, and that is not a label.
-			return label && decodeEntities(label) !== url
-				? `[${label}](${url})`
-				: url;
-		},
-	);
+	let text = html.slice(0, MAX_HTML_INPUT_CHARS);
+	text = replaceLinks(text);
 	text = text.replace(/<br\s*\/?>/gi, "\n");
 	text = text.replace(/<\/p>/gi, "\n\n");
 	text = stripTagsRepeatedly(text);

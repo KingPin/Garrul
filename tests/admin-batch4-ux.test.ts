@@ -494,7 +494,8 @@ describe("#15 Operator workflows", () => {
 						viewer: {
 							accounts: [
 								{
-									workersInvocationsAdaptive: [],
+									today: [],
+									last30d: [],
 									d1AnalyticsAdaptiveGroups: [],
 									kvOperationsAdaptiveGroups: [],
 									aiInferenceAdaptiveGroups: [],
@@ -525,12 +526,47 @@ describe("#15 Operator workflows", () => {
 		const cachedRes = await h.request("/admin/usage");
 		expect(cachedRes.status).toBe(200);
 		const cachedHtml = await cachedRes.text();
-		expect(cachedHtml).toContain('href="/admin/usage?refresh=1"');
+		expect(cachedHtml).toContain("/admin/api/usage/refresh");
+		expect(cachedHtml).not.toContain('href="/admin/usage?refresh=1"');
 		expect(fetchSpy).not.toHaveBeenCalled();
 
-		const refreshRes = await h.request("/admin/usage?refresh=1");
+		// GET ?refresh=1 must NOT bypass the cached snapshot.
+		const getRefreshRes = await h.request("/admin/usage?refresh=1");
+		expect(getRefreshRes.status).toBe(200);
+		expect(fetchSpy).not.toHaveBeenCalled();
+
+		// Cross-origin POST must be rejected before hitting Cloudflare.
+		const badOriginRes = await h.request("/admin/api/usage/refresh", {
+			method: "POST",
+			headers: { origin: "https://evil.example" },
+		});
+		expect(badOriginRes.status).toBe(403);
+		expect(fetchSpy).not.toHaveBeenCalled();
+
+		const refreshRes = await h.request("/admin/api/usage/refresh", {
+			method: "POST",
+			body: {},
+		});
 		expect(refreshRes.status).toBe(200);
+		expect(await refreshRes.json()).toEqual({ ok: true });
 		expect(fetchSpy).toHaveBeenCalled();
+
+		// When KV put fails (e.g. daily write quota exhausted), return 503 instead
+		// of claiming success and reloading a stale snapshot.
+		const origPut = h.env.TREE_CACHE.put.bind(h.env.TREE_CACHE);
+		h.env.TREE_CACHE.put = async () => {
+			throw new Error("KV write limit exceeded");
+		};
+		const failRes = await h.request("/admin/api/usage/refresh", {
+			method: "POST",
+			body: {},
+		});
+		h.env.TREE_CACHE.put = origPut;
+		expect(failRes.status).toBe(503);
+		expect(await failRes.json()).toMatchObject({
+			error: "cache_write_failed",
+			message: expect.stringContaining("5 minutes"),
+		});
 	});
 
 	it("renders webhook deliveries table and enforces admin gate, rate limit, stored URL, and audit on POST /api/webhooks/:id/test", async () => {

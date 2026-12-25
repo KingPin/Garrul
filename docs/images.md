@@ -37,6 +37,7 @@ The binding and `IMAGE_PUBLIC_URL` together decide whether Garrul renders and ow
 - 4 images per comment.
 - JPEG, PNG, WebP and GIF. The Worker checks the file's magic bytes, not the name or the declared type.
 - Upload rate limit: 3 per 10 seconds and 20 per hour, per user.
+- Pending (unattached) uploads: at most 20 per user inside the 23-hour attach window.
 - The widget compresses stills in the browser to a 1600 px long edge (WebP at 0.85, JPEG at 0.85 as a fallback). GIFs upload as they are. The compression code is a separate lazy bundle, `embed-upload.js`.
 - Upload errors: `413 too_large`, `415 bad_type`, `429 rate_limited`, `500 storage_failed`, and `404 disabled` when uploads are off.
 

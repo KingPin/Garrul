@@ -405,9 +405,11 @@ export const peekUsageSnapshot = async (
 	return (cached as UsageSnapshot | null) ?? null;
 };
 
+export const CACHE_WRITE_FAILED = "cache_write_failed";
+
 export const fetchUsageSnapshot = async (
 	env: UsageEnv,
-	opts: { skipCache?: boolean } = {},
+	opts: { skipCache?: boolean; requireCacheWrite?: boolean } = {},
 ): Promise<UsageSnapshot> => {
 	if (!env.CF_API_TOKEN || !env.CF_ACCOUNT_ID) {
 		throw new Error("usage_not_configured");
@@ -431,11 +433,18 @@ export const fetchUsageSnapshot = async (
 		kv,
 		ai,
 	};
-	// Best-effort cache write — never let a KV failure block the page.
-	await env.TREE_CACHE.put(CACHE_KEY, JSON.stringify(snapshot), {
-		expirationTtl: CACHE_TTL_SEC,
-	}).catch((err) => {
+	// Best-effort cache write by default — never let a KV failure block GET.
+	// Explicit refresh passes requireCacheWrite so the caller surfaces the failure
+	// instead of claiming success and reloading a stale cached snapshot.
+	try {
+		await env.TREE_CACHE.put(CACHE_KEY, JSON.stringify(snapshot), {
+			expirationTtl: CACHE_TTL_SEC,
+		});
+	} catch (err) {
 		log.warn("usage.cache_put_failed", { error: String(err) });
-	});
+		if (opts.requireCacheWrite) {
+			throw new Error(CACHE_WRITE_FAILED);
+		}
+	}
 	return snapshot;
 };

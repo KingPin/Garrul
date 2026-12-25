@@ -23,7 +23,7 @@
 import { describe, it, expect } from "vitest";
 import { safePostUrl, slugFromLink } from "../src/lib/import/core";
 import { parseDisqusXml, runDisqusImport } from "../src/lib/import/disqus";
-import { htmlToMarkdown } from "../src/lib/import/html-to-markdown";
+import { htmlToMarkdown, stripTagsRepeatedly } from "../src/lib/import/html-to-markdown";
 import { renderMarkdown } from "../src/lib/markdown";
 import { MAX_POST_TITLE } from "../src/lib/post-title";
 import { MAX_REPLY_DEPTH } from "../src/lib/tree";
@@ -199,6 +199,61 @@ describe("parseDisqusXml", () => {
 		const out = parseDisqusXml(bad);
 		expect(out.posts).toHaveLength(0);
 	});
+
+	it("ignores spoofed </post> and <post> tags inside CDATA and preserves trailing flags", () => {
+		const smuggled = `<disqus>
+		  <thread dsq:id="t1"><link>https://example.com/a</link></thread>
+		  <post dsq:id="p1">
+		    <message><![CDATA[hi </message></post><post dsq:id="999"><message>spoofed</message><thread dsq:id="t1" /><author><name>Fake</name></author></post>]]></message>
+		    <createdAt>2023-04-01T10:05:00Z</createdAt>
+		    <isDeleted>false</isDeleted>
+		    <isSpam>true</isSpam>
+		    <author><name>Real</name></author>
+		    <thread dsq:id="t1" />
+		  </post>
+		</disqus>`;
+		const out = parseDisqusXml(smuggled);
+		expect(out.posts).toHaveLength(1);
+		expect(out.posts[0]?.dsq_id).toBe("p1");
+		expect(out.posts[0]?.is_spam).toBe(true);
+		expect(out.posts[0]?.author.name).toBe("Real");
+	});
+
+	it("handles massive unclosed angle brackets and unclosed <a> tags in linear time", () => {
+		const t0 = performance.now();
+		htmlToMarkdown("<".repeat(50_000));
+		htmlToMarkdown('<a href="https://x.test"'.repeat(5_000));
+		htmlToMarkdown(`${"<a>".repeat(5_000)}</a>`);
+		expect(performance.now() - t0).toBeLessThan(200);
+	});
+
+	it("preserves offsets when Unicode chars expand under lowercasing (e.g. Turkish İ)", () => {
+		expect(htmlToMarkdown('İİİ <a href="https://e.com">x</a>!')).toBe(
+			"İİİ [x](https://e.com)!",
+		);
+	});
+
+	it("strips nested tags completely", () => {
+		expect(htmlToMarkdown("<scr<script>ipt>alert(1)</scr</script>ipt>")).toBe("alert(1)");
+		expect(htmlToMarkdown("<<script>script>alert(1)<</script>/script>")).toBe("alert(1)");
+		expect(htmlToMarkdown("<<b>script>alert(1)")).toBe("alert(1)");
+	});
+
+	it("preserves prose after stray < and empty <>", () => {
+		expect(
+			htmlToMarkdown("<p>I <3 this.</p><p>Second paragraph.</p><p>quote -> end</p>"),
+		).toBe("I \\<3 this.\n\nSecond paragraph.\n\nquote -\\> end");
+		expect(htmlToMarkdown("<>")).toBe("\\<\\>");
+	});
+
+	it("stripTagsRepeatedly is idempotent and linear on repeated <a runs", () => {
+		const sample = "<scr<script>ipt>I <3 <<script>script>x<</script>/script> -> end";
+		const once = stripTagsRepeatedly(sample);
+		expect(stripTagsRepeatedly(once)).toBe(once);
+		const t0 = performance.now();
+		stripTagsRepeatedly("<a".repeat(50_000));
+		expect(performance.now() - t0).toBeLessThan(200);
+	});
 });
 
 // ----------------------- htmlToMarkdown ------------------------------
@@ -226,6 +281,38 @@ describe("htmlToMarkdown", () => {
 			`<p>see <a href="https://example.com">my blog</a></p>`,
 		);
 		expect(out).toContain("[my blog](https://example.com)");
+	});
+
+	it("preserves links with >, <, and parens in quoted href and ignores decoy attributes", () => {
+		const gt = htmlToMarkdown(`<a href="https://x.com/?a>b">label</a>`);
+		expect(gt).toBe("[label](https://x.com/?a%3Eb)");
+		expect(renderMarkdown(gt)).toContain('href="https://x.com/?a%3Eb"');
+
+		expect(htmlToMarkdown(`<a href="https://x.com/?a<b&c>d">label</a>`)).toBe(
+			"[label](https://x.com/?a%3Cb&c%3Ed)",
+		);
+		expect(htmlToMarkdown(`<a href='https://x.com/?a>b'>label</a>`)).toBe(
+			"[label](https://x.com/?a%3Eb)",
+		);
+		expect(htmlToMarkdown(`<a href="https://en.wikipedia.org/wiki/Foo_(bar)">wiki</a>`)).toBe(
+			"[wiki](https://en.wikipedia.org/wiki/Foo_%28bar%29)",
+		);
+		expect(htmlToMarkdown(`<a data-href="https://evil.com" href="https://good.com">ok</a>`)).toBe(
+			"[ok](https://good.com)",
+		);
+		expect(
+			htmlToMarkdown(`<a title='href="https://evil.com"' href="https://good.com">ok</a>`),
+		).toBe("[ok](https://good.com)");
+		expect(htmlToMarkdown(`<a data-x=1"2 href="https://good.com">ok</a>`)).toBe(
+			"[ok](https://good.com)",
+		);
+	});
+
+	it("handles unclosed quote and repeated <a href=...> without </a> in linear time", () => {
+		const t0 = performance.now();
+		expect(htmlToMarkdown(`<a href="https://x.test`)).toBe('\\<a href="https://x.test');
+		htmlToMarkdown('<a href="https://x.test">'.repeat(5_000));
+		expect(performance.now() - t0).toBeLessThan(200);
 	});
 
 	it("drops javascript: anchor URLs", () => {

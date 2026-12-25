@@ -13,7 +13,7 @@ import {
 	adminListSubscriptions,
 	adminListUsers,
 	adminRotateSubscriptionConfirmToken,
-	countAdmins,
+	countActiveAdmins,
 	exportUserData,
 	getPost,
 	getUser,
@@ -26,6 +26,7 @@ import {
 	type UserRole,
 } from "../../db/queries";
 import { FALLBACK_LOCALE, tFor } from "../../i18n";
+import { isActiveUser } from "../../lib/active-user";
 import { renderConfirmEmailHtml } from "../../lib/digest";
 import { sendEmail } from "../../lib/email";
 import { banUser, eraseUser } from "../../lib/moderation";
@@ -257,27 +258,15 @@ usersRoutes.post("/api/users/:id/revoke-sessions", async (c) => {
  * mechanism behind a GDPR Art. 15 (access) / Art. 20 (portability) request.
  * See `docs/compliance/dsar-runbook.md` for the process around it.
  *
- * A GET, like every other admin read, so it carries no `Origin` CSRF gate and
- * an operator can save it straight from the browser. That is safe *because* it
- * is a read: `requireAdmin` is the only thing standing between a caller and the
- * file, and a cross-site GET can't exfiltrate the body to another origin.
+ * A POST (protected by the admin middleware's strict `Origin` gate) so
+ * cross-site, same-site sibling subdomain, and commenter-link clicks cannot
+ * trigger D1 reads or audit-log writes.
  *
  * The file contains the subject's `ip_hash` and comment bodies in the clear.
  * It is a personal-data export by construction — handle the download itself as
  * carefully as a D1 dump.
  */
-usersRoutes.get("/api/users/:id/export", async (c) => {
-	// Unlike every other admin GET this one *writes* (the audit row below), and
-	// admin GETs carry no `Origin` gate. Session cookies are `SameSite=None`, so
-	// a page on another origin can fire this with the operator's credentials —
-	// it can't read the response, but it can spend D1 writes and forge audit
-	// rows. `Sec-Fetch-Site` is the cheap gate: the admin UI reaches this by a
-	// same-origin `<a>`, and a saved bookmark sends `none`. Absent header means
-	// a browser too old to send it (or a CLI), which the `Origin` gate elsewhere
-	// can't see either — fail open there rather than lock out curl.
-	if (c.req.header("sec-fetch-site") === "cross-site") {
-		return c.json({ error: "cross_site_forbidden" }, 403);
-	}
+usersRoutes.post("/api/users/:id/export", async (c) => {
 	const user = await requireAdmin(c);
 	if (user instanceof Response) return user;
 	const id = c.req.param("id");
@@ -319,17 +308,19 @@ usersRoutes.get("/api/users/:id/export", async (c) => {
  * CSV (comments only, for a spreadsheet). Contents and exclusions live in
  * lib/site-export.ts. Streamed, so the Worker never holds the file.
  *
- * Same GET-that-writes shape as the per-user export above, so the same
- * `Sec-Fetch-Site` gate. It reads every row of eight tables — one click
- * spends a visible slice of the D1 free-tier daily read quota.
+ * POST-only so the admin middleware's strict `Origin` gate protects it (same
+ * reason as the per-user export above). It reads every row of nine tables — one
+ * click spends a visible slice of the D1 free-tier daily read quota.
  */
-usersRoutes.get("/api/export", async (c) => {
-	if (c.req.header("sec-fetch-site") === "cross-site") {
-		return c.json({ error: "cross_site_forbidden" }, 403);
-	}
+usersRoutes.post("/api/export", async (c) => {
 	const user = await requireAdmin(c);
 	if (user instanceof Response) return user;
-	const format = c.req.query("format") ?? "json";
+	let format = c.req.query("format");
+	if (format === undefined) {
+		const body = await c.req.json<{ format?: unknown }>().catch(() => null);
+		if (body && typeof body.format === "string") format = body.format;
+	}
+	format ??= "json";
 	if (format !== "json" && format !== "csv") {
 		return c.json({ error: "invalid_format" }, 400);
 	}
@@ -450,8 +441,10 @@ usersRoutes.post("/api/users/:id/role", async (c) => {
 	// here would require both requests to read count=2 before either
 	// writes, which is a narrow window and the worst case is a recovery
 	// via the DB CLI, not silent state corruption.
-	if (target.role === "admin" && body.role !== "admin") {
-		const admins = await countAdmins(c.env.DB);
+	// Only guard when demoting an active admin, so demoting an already-banned
+	// admin is still allowed even when only one active admin remains.
+	if (target.role === "admin" && isActiveUser(target) && body.role !== "admin") {
+		const admins = await countActiveAdmins(c.env.DB);
 		if (admins <= 1) {
 			return c.json({ error: "last_admin" }, 400);
 		}

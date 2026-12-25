@@ -43,6 +43,7 @@ import {
 	listReactionsForComments,
 	listThreadRefsForPost,
 	listUserReactionsOnComments,
+	parentLiveGuardStmt,
 	softDeleteComment,
 	TREE_ROW_LIMIT,
 	TREE_SCAN_LIMIT,
@@ -728,12 +729,14 @@ comments.post("/", async (c) => {
 	if (body.parent_id) {
 		const parent = await getComment(c.env.DB, body.parent_id);
 		if (!parent) return c.json({ error: t("err.parent.not_found") }, 400);
-		// A hidden parent answers exactly like a missing one, so the response is
-		// no oracle for moderation state. Without this a stale page could reply
-		// under spam, and the live reply would then keep the spam visible as a
-		// placeholder. The author of a pending parent can see it, so they may.
+		// A hidden or deleted parent answers exactly like a missing one, so the
+		// response is no oracle for moderation state. Without this a stale page
+		// could reply under spam or a deleted comment, and the live reply would
+		// keep the hidden/pruned row visible as a placeholder. The author of a
+		// pending parent can see it, so they may.
 		if (
 			parent.status === "spam" ||
+			parent.status === "deleted" ||
 			(parent.status === "pending" && parent.user_id !== author.id)
 		) {
 			return c.json({ error: t("err.parent.not_found") }, 400);
@@ -811,20 +814,35 @@ comments.post("/", async (c) => {
 		as_staff: asStaff,
 	});
 	const inserted = insert.comment;
-	// The insert, the attach and the guard are one transaction: a lost race for
-	// a key rolls the comment back with it. Null guard means no images.
+	// The insert, the parent-live guard, the attach and the image guard are one
+	// transaction: a deleted parent or lost race for a key rolls the comment back.
 	const guard = attachGuardStmt(c.env.DB, inserted.id, keys);
-	if (!guard) {
+	const parentGuard = parent_id
+		? parentLiveGuardStmt(c.env.DB, parent_id, author.id)
+		: null;
+	if (!guard && !parentGuard) {
 		await insert.stmt.run();
 	} else {
 		try {
 			await c.env.DB.batch([
+				...(parentGuard ? [parentGuard] : []),
 				insert.stmt,
 				...attachStmts(c.env.DB, author.id, inserted.id, keys, now),
-				guard,
+				...(guard ? [guard] : []),
 			]);
 		} catch (err) {
 			if (!isGuardError(err)) throw err;
+			if (parent_id) {
+				const latestParent = await getComment(c.env.DB, parent_id);
+				if (
+					!latestParent ||
+					latestParent.status === "spam" ||
+					latestParent.status === "deleted" ||
+					(latestParent.status === "pending" && latestParent.user_id !== author.id)
+				) {
+					return c.json({ error: t("err.parent.not_found") }, 400);
+				}
+			}
 			log.info("comment.images.conflict", { post_slug: slug, images: keys.length });
 			return c.json({ error: t("err.images.conflict") }, 409);
 		}
@@ -1485,8 +1503,23 @@ comments.patch("/:id", async (c) => {
 	// Same single read as the POST path: the edit window needs `numbers`, and the
 	// spam re-run below needs `flags` and `texts`, all from one KV entry.
 	const { flags, numbers, strings, texts } = await loadSettings(c.env);
+	if (!flags.comments_enabled) {
+		return c.json({ error: "comments_disabled" }, 403);
+	}
 	if (Date.now() - existing.created_at > editWindowMs(numbers)) {
 		return c.json({ error: t("err.edit.window_expired") }, 403);
+	}
+
+	const now = Date.now();
+	const post = await getPost(c.env.DB, existing.post_slug);
+	const threadState = resolveThreadOpen(
+		post ?? { closed: false, published_at: null, created_at: now },
+		flags,
+		numbers,
+		now,
+	);
+	if (!threadState.open) {
+		return c.json({ error: t("err.thread_closed") }, 403);
 	}
 
 	const body = await c.req.json<{ body?: string }>().catch(() => null);
@@ -1500,7 +1533,6 @@ comments.patch("/:id", async (c) => {
 	// Same checks as POST, with this comment's own attachments claimable. With
 	// no origin the renderer emits no images and the edit does no ledger work:
 	// rows stay attached rather than being detached by a missing binding.
-	const now = Date.now();
 	const images = await checkImages(c.env, author.id, bodyCheck.body, id, now);
 	if (images.error) return c.json({ error: t(images.error, images.args) }, 400);
 	const { body_html, keys } = images;
@@ -1513,7 +1545,6 @@ comments.patch("/:id", async (c) => {
 	// get approved, then rewrite it inside the edit window" published arbitrary
 	// content straight past moderation — bustTreeCache below makes it live
 	// immediately.
-	const post = await getPost(c.env.DB, existing.post_slug);
 	const verdict = await evaluateSpam(
 		c.env,
 		flags,
@@ -1658,6 +1689,8 @@ comments.delete("/:id", async (c) => {
 	const existing = await getComment(c.env.DB, id);
 	if (!existing) return c.json({ error: t("err.not_found") }, 404);
 
+	// Authorization BEFORE status: returning 404 before 403 would let
+	// non-authors distinguish live vs moderated/deleted comment IDs.
 	if (sessionUserId !== existing.user_id) {
 		// Admin override: allow admins to delete any comment via the public
 		// API, mirroring the moderation queue's delete action. Editing
@@ -1669,19 +1702,44 @@ comments.delete("/:id", async (c) => {
 		}
 	}
 
-	await softDeleteComment(c.env.DB, id);
+	if (existing.status === "spam") {
+		return c.json({ error: t("err.not_found") }, 404);
+	}
+
+	let didDelete = false;
+	if (existing.status === "approved" || existing.status === "pending") {
+		const deletedBy = sessionUserId === existing.user_id ? "author" : "moderator";
+		didDelete = await softDeleteComment(c.env.DB, id, deletedBy);
+		if (!didDelete) {
+			// Lost a race: succeed idempotently only if another delete won;
+			// keep 404 if the row was concurrently quarantined as spam or gone.
+			const current = await getComment(c.env.DB, id);
+			if (current?.status !== "deleted") {
+				return c.json({ error: t("err.not_found") }, 404);
+			}
+		}
+	} else if (existing.status !== "deleted") {
+		return c.json({ error: t("err.not_found") }, 404);
+	}
+
+	// Cache busting and image release are idempotent, so running them on an
+	// authorized retry repairs state if the first request died after commit.
 	await bustTreeCache(c.env, c.req.url, existing.post_slug);
 	const release = releaseDeletedImages(c.env);
 	if (c.executionCtx) c.executionCtx.waitUntil(release);
 	else await release;
-	writeEvent(c.env.ANALYTICS, "comment.deleted", { post_slug: existing.post_slug });
-	fireWebhook(c.env, c.executionCtx, {
-		event: "comment.deleted",
-		comment_id: id,
-		post_slug: existing.post_slug,
-		user_id: existing.user_id,
-		ts: Date.now(),
-	});
+
+	// One-shot side effects run only when this request flipped a live row.
+	if (didDelete) {
+		writeEvent(c.env.ANALYTICS, "comment.deleted", { post_slug: existing.post_slug });
+		fireWebhook(c.env, c.executionCtx, {
+			event: "comment.deleted",
+			comment_id: id,
+			post_slug: existing.post_slug,
+			user_id: existing.user_id,
+			ts: Date.now(),
+		});
+	}
 
 	// Answer with the deleted comment's re-rendered thread, so the widget swaps
 	// that one thread in place instead of reloading page one. The widget cannot
