@@ -1,6 +1,6 @@
 {
   "name": "garrul",
-  "version": "2.53.0",
+  "version": "2.54.0",
   "private": true,
   "description": "Self-hosted comment system on Cloudflare Workers + D1 + KV + Turnstile",
   "license": "Apache-2.0",
