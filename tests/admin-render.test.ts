@@ -1452,9 +1452,99 @@ describe("comment detail reply composer", () => {
 		expect(
 			renderCommentDetail({ ...detail({ status: "spam" }), reports: openReport }),
 		).not.toContain("Keep &amp; dismiss reports");
-		expect(
-			renderCommentDetail({ ...detail({ status: "pending" }), reports: openReport }),
-		).toContain("Keep &amp; dismiss reports");
+		const pendingHtml = renderCommentDetail({
+			...detail({ status: "pending" }),
+			reports: openReport,
+		});
+		expect(pendingHtml).toContain("Keep &amp; dismiss reports");
+		expect(pendingHtml).toContain(`<div x-data="{ reason: '' }">`);
+		expect(pendingHtml).toContain("const trimmed = typeof this.reason === 'string' ? this.reason.trim() : '';");
+		expect(pendingHtml).toContain("const payload = trimmed ? { reason: trimmed } : {};");
+		expect(pendingHtml).toContain("body: JSON.stringify(payload)");
+		// reportsSection must sit inside the shared reason scope so `this.reason` resolves.
+		const scopeStart = pendingHtml.indexOf(`<div x-data="{ reason: '' }">`);
+		const resolveIdx = pendingHtml.indexOf("/reports/resolve");
+		const verdictsIdx = pendingHtml.indexOf("<h3>Spam verdicts</h3>");
+		expect(scopeStart).toBeGreaterThan(-1);
+		expect(resolveIdx).toBeGreaterThan(scopeStart);
+		if (verdictsIdx !== -1) expect(resolveIdx).toBeLessThan(verdictsIdx);
+	});
+
+	it("preserves in-flight settings edits and blocks overlapping saves", async () => {
+		const env = {
+			ALLOWED_ORIGINS: "https://blog.example.com",
+			PUBLIC_BASE_URL: "https://comments.example.com",
+		} as unknown as Bindings;
+		const flags = Object.fromEntries(FLAG_KEYS.map((k) => [k, false])) as ResolvedFlags;
+		const numbers = Object.fromEntries(NUMBER_KEYS.map((k) => [k, 10])) as ResolvedNumbers;
+		const strings = Object.fromEntries(
+			STRING_KEYS.map((k) => [k, stringDefault(k)]),
+		) as ResolvedStrings;
+		const texts = Object.fromEntries(TEXT_KEYS.map((k) => [k, ""])) as ResolvedTexts;
+		const html = renderSettings(env, flags, numbers, strings, texts);
+		expect(html).toContain("if (this.busy) return;");
+		expect(html).toContain("if (cur[k] === sent[k]) cur[k] = v;");
+
+		// Extract the root x-data expression, decode HTML entities, and run save()
+		// against a deferred fetch to prove an edit made mid-flight survives.
+		const m = html.match(/<div x-data="([^"]+)"/);
+		expect(m).toBeTruthy();
+		const decode = (s: string) =>
+			s
+				.replace(/&quot;/g, '"')
+				.replace(/&#39;/g, "'")
+				.replace(/&lt;/g, "<")
+				.replace(/&gt;/g, ">")
+				.replace(/&amp;/g, "&");
+		const expr = decode(m![1]!);
+		let resolveFetch!: (res: unknown) => void;
+		const fetchCalls: unknown[] = [];
+		const mockFetch = (_url: string, opts: unknown) => {
+			fetchCalls.push(opts);
+			return new Promise((r) => {
+				resolveFetch = r;
+			});
+		};
+		const state = new Function("fetch", `return (${expr});`)(mockFetch) as {
+			busy: boolean;
+			dirty: boolean;
+			nums: Record<string, number>;
+			initialNums: Record<string, number>;
+			flags: Record<string, boolean>;
+			initialFlags: Record<string, boolean>;
+			strs: Record<string, string>;
+			initialStrs: Record<string, string>;
+			texts: Record<string, string>;
+			initialTexts: Record<string, string>;
+			overridden: Record<string, boolean>;
+			checkAuth: (r: unknown) => unknown;
+			$dispatch: () => void;
+			save: () => Promise<void>;
+		};
+		state.checkAuth = (r) => r;
+		state.$dispatch = () => {};
+
+		state.nums.comments_per_page = 20;
+		const savePromise = state.save();
+		expect(state.busy).toBe(true);
+		// Second overlapping submit (e.g. Enter key) is ignored.
+		await state.save();
+		expect(fetchCalls).toHaveLength(1);
+
+		// Operator changes the same field again before the first response returns.
+		state.nums.comments_per_page = 35;
+		resolveFetch({
+			ok: true,
+			status: 200,
+			json: async () => ({ numbers: { comments_per_page: 20 } }),
+		});
+		await savePromise;
+
+		expect(state.nums.comments_per_page).toBe(35);
+		expect(state.initialNums.comments_per_page).toBe(20);
+		expect(state.overridden.comments_per_page).toBe(true);
+		expect(state.dirty).toBe(true);
+		expect(state.busy).toBe(false);
 	});
 });
 

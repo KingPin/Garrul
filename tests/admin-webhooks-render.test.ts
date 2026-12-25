@@ -107,6 +107,19 @@ describe("renderWebhooksList", () => {
 		);
 		expect(html).toContain("all events");
 	});
+
+	it("binds the status badge reactively to Alpine enabled state", () => {
+		const html = renderWebhooksList(
+			[makeEndpoint({ enabled: false })],
+			{ active: false, url: "" },
+		);
+		expect(html).toContain(
+			`<span class="pill" :class="enabled ? 'approved' : 'spam'" x-text="enabled ? 'enabled' : 'disabled'">disabled</span>`,
+		);
+		expect(html).not.toContain(
+			'<template x-if="enabled"><span class="pill spam">disabled</span>',
+		);
+	});
 });
 
 describe("renderWebhookForm", () => {

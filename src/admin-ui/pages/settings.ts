@@ -679,6 +679,7 @@ export const renderSettings = (
     this.nums.auto_close_at = v ? Date.parse(v + 'T23:59:59Z') : 0;
   },
   async save() {
+    if (this.busy) return;
     const payload = this.changedPayload();
     if (Object.keys(payload).length === 0) return;
     this.busy = true;
@@ -695,10 +696,12 @@ export const renderSettings = (
       }
       const saved = await r.json().catch(() => ({}));
       const apply = (group, cur, init) => {
-        const g = saved[group] || payload[group] || {};
-        for (const k of Object.keys(g)) {
-          cur[k] = g[k];
-          init[k] = g[k];
+        const sent = payload[group] || {};
+        const got = saved[group] || {};
+        for (const k of Object.keys(sent)) {
+          const v = Object.prototype.hasOwnProperty.call(got, k) ? got[k] : sent[k];
+          if (cur[k] === sent[k]) cur[k] = v;
+          init[k] = v;
           this.overridden[k] = true;
         }
       };

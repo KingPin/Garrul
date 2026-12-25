@@ -818,7 +818,19 @@ moderationRoutes.post("/api/comments/:id/reports/resolve", async (c) => {
 	const user = await requireMod(c);
 	if (user instanceof Response) return user;
 	const id = c.req.param("id");
-	const result = await resolveReports({ env: c.env, adminId: user.id, commentId: id });
+	const body = await c.req
+		.json<{ reason?: unknown }>()
+		.catch(() => null);
+	const reason =
+		typeof body?.reason === "string"
+			? body.reason.trim().slice(0, 300) || null
+			: null;
+	const result = await resolveReports({
+		env: c.env,
+		adminId: user.id,
+		commentId: id,
+		reason,
+	});
 	if (!result.ok) return c.json({ error: result.error }, 404);
 	return c.json({ ok: true, id: result.id, resolved: result.resolved });
 });

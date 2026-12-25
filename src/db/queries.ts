@@ -4049,6 +4049,7 @@ export const adminGetCommentDetail = async (
 			        u.is_admin   AS author_is_admin,
 			        u.is_banned  AS author_is_banned,
 			        ${hostExpr("p.url")} AS host,
+			        p.url        AS post_url,
 			        p.title      AS post_title,
 			        (SELECT COUNT(*) FROM comments r WHERE r.parent_id = c.id) AS reply_count
 			   FROM comments c

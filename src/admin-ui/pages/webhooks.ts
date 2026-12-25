@@ -23,9 +23,6 @@ const endpointRow = (e: WebhookEndpoint): string => {
 	const signedPill = e.secret
 		? '<span class="pill approved">signed</span>'
 		: '<span class="pill pending">unsigned</span>';
-	const statusPill = e.enabled
-		? '<span class="pill approved">enabled</span>'
-		: '<span class="pill spam">disabled</span>';
 	const autoDisableNote = e.disabled_at
 		? `<div class="muted" style="font-size:0.75rem" x-show="!enabled">auto-paused ${formatTime(e.disabled_at)} after ${e.fail_count} fails</div>`
 		: "";
@@ -37,8 +34,7 @@ const endpointRow = (e: WebhookEndpoint): string => {
     ${autoDisableNote}
   </td>
   <td>${signedPill}</td>
-  <td><template x-if="enabled">${statusPill}</template>
-      <template x-if="!enabled"><span class="pill spam">disabled</span></template></td>
+  <td><span class="pill" :class="enabled ? 'approved' : 'spam'" x-text="enabled ? 'enabled' : 'disabled'">${e.enabled ? "enabled" : "disabled"}</span></td>
   <td class="muted">${formatTime(e.created_at)}</td>
   <td class="actions">
     <button type="button" :disabled="busy" class="btn" @click="busy=true; toggleEnabled(${jsLiteral(e.id)}, !enabled).then(v=>{enabled=v}).finally(()=>busy=false)" x-text="enabled ? 'Disable' : 'Enable'">${e.enabled ? "Disable" : "Enable"}</button>

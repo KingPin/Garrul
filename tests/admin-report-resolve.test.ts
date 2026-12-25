@@ -167,13 +167,13 @@ const reportStatuses = (commentId: string): string[] =>
 	).map((r) => r.status);
 
 const lastResolveAudit = ():
-	| { action: string; meta: string | null }
+	| { action: string; meta: string | null; reason: string | null }
 	| undefined =>
 	sqlite
 		.prepare(
-			"SELECT action, meta FROM audit_log WHERE action = 'report.resolve' ORDER BY created_at DESC LIMIT 1",
+			"SELECT action, meta, reason FROM audit_log WHERE action = 'report.resolve' ORDER BY created_at DESC, rowid DESC LIMIT 1",
 		)
-		.get() as { action: string; meta: string | null } | undefined;
+		.get() as { action: string; meta: string | null; reason: string | null } | undefined;
 
 beforeEach(() => {
 	const fresh = freshDb();
@@ -261,6 +261,55 @@ describe("POST /admin/api/comments/:id/reports/resolve", () => {
 		const res = await resolve(id);
 		expect(res.status).toBe(200);
 		expect(await res.json()).toEqual({ ok: true, id, resolved: 0 });
+	});
+
+	it("forwards, trims, truncates, and ignores non-string reason on reports/resolve", async () => {
+		const id = await seedComment();
+		seedReport(id, "ip-a");
+		const headers = {
+			origin: "http://localhost",
+			cookie: `__Host-garrul_sess=${SID}`,
+			"content-type": "application/json",
+		};
+		const r1 = await app().request(
+			`/admin/api/comments/${id}/reports/resolve`,
+			{
+				method: "POST",
+				headers,
+				body: JSON.stringify({ reason: "  false alarm  " }),
+			},
+			env as unknown as Record<string, unknown>,
+			execCtx,
+		);
+		expect(r1.status).toBe(200);
+		expect(lastResolveAudit()?.reason).toBe("false alarm");
+
+		const longReason = ` ${"x".repeat(350)} `;
+		const r2 = await app().request(
+			`/admin/api/comments/${id}/reports/resolve`,
+			{
+				method: "POST",
+				headers,
+				body: JSON.stringify({ reason: longReason }),
+			},
+			env as unknown as Record<string, unknown>,
+			execCtx,
+		);
+		expect(r2.status).toBe(200);
+		expect(lastResolveAudit()?.reason).toBe("x".repeat(300));
+
+		const r3 = await app().request(
+			`/admin/api/comments/${id}/reports/resolve`,
+			{
+				method: "POST",
+				headers,
+				body: JSON.stringify({ reason: 12345 }),
+			},
+			env as unknown as Record<string, unknown>,
+			execCtx,
+		);
+		expect(r3.status).toBe(200);
+		expect(lastResolveAudit()?.reason).toBeNull();
 	});
 
 	it("rejects an unauthenticated request", async () => {

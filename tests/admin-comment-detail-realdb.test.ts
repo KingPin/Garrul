@@ -50,6 +50,8 @@ describe("GET /admin/comments/:id context sections", () => {
 		const html = await (await seeded(0).request("/admin/comments/c1")).text();
 		for (const marker of [
 			"target body",
+			"View post",
+			'href="https://blog.example/p"',
 			"parent body",
 			"Replies (1)",
 			"reply body",

@@ -134,10 +134,12 @@ const reportsSection = (commentId: string, reports: Report[]): string => {
        x-data="{ busy: false,
          resolve() {
            this.busy = true;
+           const trimmed = typeof this.reason === 'string' ? this.reason.trim() : '';
+           const payload = trimmed ? { reason: trimmed } : {};
            return fetch('/admin/api/comments/${escapeHtml(commentId)}/reports/resolve', {
              method: 'POST',
              headers: { 'content-type': 'application/json' },
-             body: '{}',
+             body: JSON.stringify(payload),
            }).then(r => {
              this.checkAuth(r);
              if (!r.ok) throw new Error('action failed: ' + r.status);
@@ -330,9 +332,9 @@ export const renderCommentDetail = (
 	const hasOpenReports = reports.some((r) => r.status === "open");
 	return `
 <a href="/admin/queue" class="muted">← back to queue</a>
+<div x-data="{ reason: '' }">
 <div class="card" x-data="{
   busy: false,
-  reason: '',
   act(action) {
     this.busy = true;
     const trimmed = this.reason.trim();
@@ -367,6 +369,7 @@ export const renderCommentDetail = (
 </div>
 
 ${reportsSection(comment.id, reports)}
+</div>
 ${verdictsSection(verdicts)}
 
 ${moderatorNotes({
