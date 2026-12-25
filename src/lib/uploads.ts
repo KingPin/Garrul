@@ -5,6 +5,7 @@
 
 export const MAX_IMAGE_BYTES = 2 * 1024 * 1024;
 export const MAX_IMAGES_PER_COMMENT = 4;
+export const MAX_PENDING_UPLOADS_PER_USER = 20;
 export const IMAGE_CACHE_CONTROL = "public, max-age=900";
 export const ORPHAN_TTL_MS = 86_400_000;
 // Must stay below ORPHAN_TTL_MS so the sweep never selects an attachable row.

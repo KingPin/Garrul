@@ -48,6 +48,38 @@ export const insertUpload = async (
 		.run();
 };
 
+/**
+ * Atomically insert an unattached upload row only while the user holds fewer
+ * than `maxPending` live unattached uploads. `created_at > 0` excludes rows
+ * detached by migration 0035's delete trigger (created_at = 0, awaiting cron
+ * sweep) so deleting comments never penalizes the user's upload quota.
+ */
+export const insertUploadIfUnderCap = async (
+	db: D1Database,
+	row: Omit<UploadRow, "comment_id">,
+	maxPending: number,
+): Promise<boolean> => {
+	const res = await db
+		.prepare(
+			`INSERT INTO uploads (id, key, user_id, comment_id, content_type, bytes, created_at)
+			 SELECT ?, ?, ?, NULL, ?, ?, ?
+			  WHERE (SELECT COUNT(*) FROM uploads
+			          WHERE user_id = ? AND comment_id IS NULL AND created_at > 0) < ?`,
+		)
+		.bind(
+			row.id,
+			row.key,
+			row.user_id,
+			row.content_type,
+			row.bytes,
+			row.created_at,
+			row.user_id,
+			maxPending,
+		)
+		.run();
+	return (res.meta?.changes ?? 0) > 0;
+};
+
 export const findOwnedAttachable = async (
 	db: D1Database,
 	userId: string,

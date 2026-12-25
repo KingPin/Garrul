@@ -252,6 +252,30 @@ describe("POST /api/v1/uploads", () => {
 		expect(rows()).toHaveLength(20);
 	});
 
+	it("caps live unattached uploads per user across rate-limit windows without counting attached or deleted rows", async () => {
+		const ins = sqlite.prepare(
+			"INSERT INTO uploads (id, key, user_id, comment_id, content_type, bytes, created_at) VALUES (?, ?, ?, ?, 'image/png', 64, ?)",
+		);
+		const now = Date.now();
+		for (let i = 0; i < 19; i++) {
+			ins.run(`p-${i}`, `i/pending${String(i).padStart(15, "0")}.png`, USER, null, now);
+		}
+		// Attached row and deleted-comment row (created_at = 0) must not count.
+		ins.run("att-1", "i/attached00000000000001.png", USER, "c-1", now);
+		ins.run("del-1", "i/deleted000000000000001.png", USER, null, 0);
+
+		const putSpy = vi.spyOn(r2.bucket, "put");
+		// 20th live unattached upload succeeds.
+		expect((await upload(png())).status).toBe(201);
+		expect(putSpy).toHaveBeenCalledTimes(1);
+
+		// 21st live unattached upload is rejected before touching R2.
+		const blocked = await upload(png());
+		expect(blocked.status).toBe(429);
+		expect(await blocked.json()).toEqual({ error: "rate_limited" });
+		expect(putSpy).toHaveBeenCalledTimes(1);
+	});
+
 	it("a failed put keeps the unattached row and returns 500", async () => {
 		vi.spyOn(console, "error").mockImplementation(() => {});
 		vi.spyOn(r2.bucket, "put").mockRejectedValue(new Error("boom"));

@@ -313,6 +313,43 @@ describe("PATCH /comments/:id — refusals before the spam pass", () => {
 		expect(bodyOf(id)).toBe("harmless");
 		expect(verdictsFor(id)).toEqual([]);
 	});
+
+	it("refuses edits when comments_enabled is false, while DELETE still works", async () => {
+		const id = seed();
+		env = { ...baseEnv(), COMMENTS_ENABLED: "false" } as unknown as Bindings;
+		const res = await patch(id, "blocked edit");
+		expect(res.status).toBe(403);
+		expect(await res.json()).toEqual({ error: "comments_disabled" });
+		expect(bodyOf(id)).toBe("harmless");
+
+		const del = await new Hono<{ Bindings: Bindings }>()
+			.route("/", comments)
+			.request(
+				`/${id}`,
+				{ method: "DELETE", headers: { cookie: `garrul_sess=${SID}` } },
+				env as unknown as Record<string, unknown>,
+				execCtx,
+			);
+		expect(del.status).toBe(200);
+	});
+
+	it("refuses edits when the post is closed, while DELETE still works", async () => {
+		const id = seed();
+		sqlite.prepare("UPDATE posts SET closed = 1 WHERE slug = ?").run("edited");
+		const res = await patch(id, "blocked edit");
+		expect(res.status).toBe(403);
+		expect(bodyOf(id)).toBe("harmless");
+
+		const del = await new Hono<{ Bindings: Bindings }>()
+			.route("/", comments)
+			.request(
+				`/${id}`,
+				{ method: "DELETE", headers: { cookie: `garrul_sess=${SID}` } },
+				env as unknown as Record<string, unknown>,
+				execCtx,
+			);
+		expect(del.status).toBe(200);
+	});
 });
 
 describe("PATCH /comments/:id — concurrent status race (#3)", () => {

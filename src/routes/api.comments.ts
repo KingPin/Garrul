@@ -1503,8 +1503,23 @@ comments.patch("/:id", async (c) => {
 	// Same single read as the POST path: the edit window needs `numbers`, and the
 	// spam re-run below needs `flags` and `texts`, all from one KV entry.
 	const { flags, numbers, strings, texts } = await loadSettings(c.env);
+	if (!flags.comments_enabled) {
+		return c.json({ error: "comments_disabled" }, 403);
+	}
 	if (Date.now() - existing.created_at > editWindowMs(numbers)) {
 		return c.json({ error: t("err.edit.window_expired") }, 403);
+	}
+
+	const now = Date.now();
+	const post = await getPost(c.env.DB, existing.post_slug);
+	const threadState = resolveThreadOpen(
+		post ?? { closed: false, published_at: null, created_at: now },
+		flags,
+		numbers,
+		now,
+	);
+	if (!threadState.open) {
+		return c.json({ error: t("err.thread_closed") }, 403);
 	}
 
 	const body = await c.req.json<{ body?: string }>().catch(() => null);
@@ -1518,7 +1533,6 @@ comments.patch("/:id", async (c) => {
 	// Same checks as POST, with this comment's own attachments claimable. With
 	// no origin the renderer emits no images and the edit does no ledger work:
 	// rows stay attached rather than being detached by a missing binding.
-	const now = Date.now();
 	const images = await checkImages(c.env, author.id, bodyCheck.body, id, now);
 	if (images.error) return c.json({ error: t(images.error, images.args) }, 400);
 	const { body_html, keys } = images;
@@ -1531,7 +1545,6 @@ comments.patch("/:id", async (c) => {
 	// get approved, then rewrite it inside the edit window" published arbitrary
 	// content straight past moderation — bustTreeCache below makes it live
 	// immediately.
-	const post = await getPost(c.env.DB, existing.post_slug);
 	const verdict = await evaluateSpam(
 		c.env,
 		flags,

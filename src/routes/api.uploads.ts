@@ -11,7 +11,7 @@
  */
 import { Hono } from "hono";
 import type { Bindings } from "../index";
-import { insertUpload } from "../db/uploads";
+import { insertUploadIfUnderCap } from "../db/uploads";
 import { requireActiveUser } from "../lib/active-user";
 import { log } from "../lib/log";
 import { checkRateLimit } from "../lib/ratelimit";
@@ -21,6 +21,7 @@ import { ulid } from "../lib/ulid";
 import {
 	IMAGE_CACHE_CONTROL,
 	MAX_IMAGE_BYTES,
+	MAX_PENDING_UPLOADS_PER_USER,
 	imageOriginFor,
 	newImageKey,
 	sniffImage,
@@ -84,14 +85,19 @@ uploads.post("/", async (c) => {
 	if (!sniffed) return c.json({ error: "bad_type" }, 415);
 
 	const key = newImageKey(sniffed.ext);
-	await insertUpload(c.env.DB, {
-		id: ulid(),
-		key,
-		user_id: user.id,
-		content_type: sniffed.type,
-		bytes: bytes.byteLength,
-		created_at: Date.now(),
-	});
+	const reserved = await insertUploadIfUnderCap(
+		c.env.DB,
+		{
+			id: ulid(),
+			key,
+			user_id: user.id,
+			content_type: sniffed.type,
+			bytes: bytes.byteLength,
+			created_at: Date.now(),
+		},
+		MAX_PENDING_UPLOADS_PER_USER,
+	);
+	if (!reserved) return c.json({ error: "rate_limited" }, 429);
 	try {
 		await bucket.put(key, bytes, {
 			httpMetadata: { contentType: sniffed.type, cacheControl: IMAGE_CACHE_CONTROL },

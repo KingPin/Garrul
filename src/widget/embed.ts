@@ -2386,7 +2386,7 @@ const buildActions = (
 
 	const isOwn =
 		ctx.me != null && n.author.id === ctx.me.id && n.status !== "deleted";
-	if (isOwn) {
+	if (isOwn && ctx.acceptingComments) {
 		const editControl = buildEditControl(n, ctx, main);
 		if (editControl) row.appendChild(editControl);
 	}
