@@ -2,7 +2,8 @@ import type { User } from "../db/queries";
 import type { UpdateInfo } from "../lib/version-check";
 import { escapeHtml, jsLiteral } from "./escape";
 import { icon } from "./icons";
-import { ADMIN_CSS, ALPINE_SRI, ALPINE_VERSION } from "./styles";
+import { ALPINE_ASSET_PATH } from "./alpine.bundled";
+import { ADMIN_CSS } from "./styles";
 
 type NavLink = { href: string; label: string; icon: string };
 type NavSection = { heading: string; links: NavLink[] };
@@ -172,6 +173,7 @@ export const layout = (
 			links: [
 				{ href: "/admin", label: "Dashboard", icon: "dashboard" },
 				{ href: "/admin/queue", label: "Queue", icon: "queue" },
+				{ href: "/admin/posts", label: "Posts", icon: "posts" },
 				{ href: "/admin/saved-replies", label: "Replies", icon: "reply" },
 			],
 		},
@@ -223,10 +225,32 @@ export const layout = (
         theme: localStorage.getItem('garrul.theme') || (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'),
         helpOpen: false,
         navOpen: false,
+        sessionExpired: false,
+        signingOut: false,
         setTheme(t) { this.theme = t; localStorage.setItem('garrul.theme', t); document.documentElement.setAttribute('data-theme', t); },
+        checkAuth(r) {
+          if (r && r.status === 401) {
+            this.sessionExpired = true;
+            this.$dispatch('session-expired');
+            throw new Error('Session expired — sign in again');
+          }
+          return r;
+        },
+        async signOut() {
+          if (this.signingOut) return;
+          this.signingOut = true;
+          try {
+            const r = await fetch('/api/v1/auth/signout', { method: 'POST', credentials: 'same-origin' });
+            if (!r.ok && r.status !== 401) throw new Error('Sign out failed: ' + r.status);
+            location.replace('/admin');
+          } catch (e) {
+            this.$dispatch('toast', { text: e.message || 'Sign out failed', kind: 'bad' });
+            this.signingOut = false;
+          }
+        },
         typing(e) { const t = e.target; return !!(t && t.closest && t.closest('input, textarea, select, [contenteditable]')); },
         onKey(e) {
-          if (e.key === 'Escape') { this.helpOpen = false; return; }
+          if (e.key === 'Escape') { this.helpOpen = false; this.navOpen = false; return; }
           if (e.ctrlKey || e.metaKey || e.altKey) return;
           if (this.typing(e)) return;
           if (e.key === '?') { e.preventDefault(); this.helpOpen = !this.helpOpen; return; }
@@ -234,6 +258,7 @@ export const layout = (
         }
       }"
       x-init="document.documentElement.setAttribute('data-theme', theme)"
+      @session-expired.window="sessionExpired = true"
       @keydown.window="onKey($event)">
 <head>
 <meta charset="utf-8">
@@ -243,6 +268,10 @@ export const layout = (
 </head>
 <body>
 ${renderUpdateBanner(updateInfo)}
+<div class="banner session-expired" role="alert" x-show="sessionExpired" x-cloak>
+  <span>Your session has expired. Unsaved edits stay on this page — <a href="/admin" target="_blank" rel="noopener">sign in again in a new tab</a>, then retry.</span>
+  <button type="button" @click="sessionExpired = false" aria-label="Dismiss session expired notice">Dismiss</button>
+</div>
 <div class="app-shell">
   <div class="scrim" x-show="navOpen" x-cloak @click="navOpen = false"></div>
   <aside class="sidebar" :class="navOpen && 'open'">
@@ -251,16 +280,17 @@ ${renderUpdateBanner(updateInfo)}
 ${navHtml}
     </nav>
     <div class="sidebar-footer">
-      <span class="me">${escapeHtml(currentUser.name)} ${rolePill}</span>
-      <span class="footer-actions">
-        <button class="icon-btn" @click="setTheme(theme === 'dark' ? 'light' : 'dark')"
+      <div class="me"><span class="me-name">${escapeHtml(currentUser.name)}</span> ${rolePill}</div>
+      <div class="footer-actions">
+        <button type="button" class="icon-btn" @click="setTheme(theme === 'dark' ? 'light' : 'dark')"
                 aria-label="Toggle theme"
                 :aria-label="theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'">
           <span x-show="theme === 'dark'" x-cloak>${icon("sun")}</span>
           <span x-show="theme !== 'dark'" x-cloak>${icon("moon")}</span>
         </button>
-        <button class="icon-btn" @click="helpOpen = !helpOpen" aria-label="Keyboard shortcuts">?</button>
-      </span>
+        <button type="button" class="icon-btn" @click="helpOpen = !helpOpen" aria-label="Keyboard shortcuts">?</button>
+        <button type="button" class="icon-btn" :disabled="signingOut" @click="signOut()" aria-label="Sign out" title="Sign out">${icon("logout")}</button>
+      </div>
     </div>
   </aside>
   <div class="content">
@@ -274,10 +304,29 @@ ${body}
   </div>
 </div>
 <div class="toast-tray" role="status" aria-live="polite" aria-atomic="true"
-     x-data="{ items: [] }"
-     @toast.window="items.push({ id: Date.now() + Math.random(), text: $event.detail.text, kind: $event.detail.kind || 'ok' }); setTimeout(() => { items.shift(); }, 4000)">
+     x-data="{
+       items: [],
+       push(d) {
+         const id = Date.now() + Math.random();
+         const item = { id, text: d.text, kind: d.kind || 'ok', undo: d.undo || null };
+         this.items.push(item);
+         const ttl = item.undo ? 5000 : 4000;
+         setTimeout(() => { this.items = this.items.filter(x => x.id !== id); }, ttl);
+       },
+       runUndo(t) {
+         if (!t.undo) return;
+         this.$dispatch(t.undo.event, t.undo.detail);
+         this.items = this.items.filter(x => x.id !== t.id);
+       }
+     }"
+     @toast.window="push($event.detail)">
   <template x-for="t in items" :key="t.id">
-    <div :class="'toast ' + t.kind" x-text="t.text"></div>
+    <div :class="'toast ' + t.kind + (t.undo ? ' toast-has-undo' : '')">
+      <span x-text="t.text"></span>
+      <template x-if="t.undo">
+        <button type="button" class="toast-undo" @click="runUndo(t)" x-text="t.undo.label || 'Undo'"></button>
+      </template>
+    </div>
   </template>
 </div>
 <div class="help-popover" x-show="helpOpen" x-cloak @click.away="helpOpen = false" role="dialog" aria-label="Keyboard shortcuts">
@@ -289,10 +338,7 @@ ${body}
   </dl>
   ${pageShortcuts}
 </div>
-<script src="https://cdn.jsdelivr.net/npm/alpinejs@${ALPINE_VERSION}/dist/cdn.min.js"
-        integrity="${ALPINE_SRI}"
-        crossorigin="anonymous"
-        defer></script>
+<script src="${ALPINE_ASSET_PATH}" defer></script>
 </body>
 </html>`;
 };

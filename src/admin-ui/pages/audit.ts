@@ -1,6 +1,6 @@
 import { AUDIT_TARGET_KINDS, type AuditRowWithAdmin, type AdminAction } from "../../db/queries";
 import { renderHostFilter } from "../components/host-filter";
-import { escapeHtml, formatTs } from "../escape";
+import { escapeHtml, formatTime } from "../escape";
 
 export type AuditFilters = {
 	admin_id: string;
@@ -34,6 +34,30 @@ const targetLink = (kind: string, id: string | null): string => {
 	return `<code>${escapeHtml(kind)}:${escapeHtml(id.slice(0, 8))}</code>`;
 };
 
+const formatAuditMeta = (raw: string | null): string => {
+	if (!raw) return "";
+	try {
+		const parsed: unknown = JSON.parse(raw);
+		if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+			const pairs = Object.entries(parsed as Record<string, unknown>).map(
+				([k, v]) => {
+					const val =
+						typeof v === "string"
+							? v
+							: typeof v === "number" || typeof v === "boolean" || v === null
+								? String(v)
+								: JSON.stringify(v);
+					return `<code>${escapeHtml(k)}</code>: ${escapeHtml(val)}`;
+				},
+			);
+			return pairs.join(" · ");
+		}
+	} catch {
+		// fall through to raw escaped text
+	}
+	return escapeHtml(raw);
+};
+
 export const renderAudit = (
 	rows: AuditRowWithAdmin[],
 	filters: AuditFilters,
@@ -57,21 +81,20 @@ export const renderAudit = (
 
 	const trs = rows.length
 		? rows
-				.map(
-					(r) => {
-						const meta = r.meta ? escapeHtml(r.meta) : "";
-						return `
+				.map((r) => {
+					const meta = formatAuditMeta(r.meta);
+					const actorHref = `/admin/audit?admin_id=${encodeURIComponent(r.admin_id)}`;
+					return `
 <tr>
-  <td class="muted">${formatTs(r.created_at)}</td>
+  <td class="muted">${formatTime(r.created_at)}</td>
   <td><span class="pill">${escapeHtml(r.action)}</span></td>
-  <td>${escapeHtml(r.admin_name ?? r.admin_id)}</td>
+  <td><a href="${actorHref}" title="Filter audit log by this actor">${escapeHtml(r.admin_name ?? r.admin_id)}</a></td>
   <td>${escapeHtml(r.target_kind)}</td>
   <td>${targetLink(r.target_kind, r.target_id)}</td>
   <td class="muted">${escapeHtml(r.reason ?? "")}</td>
   <td class="muted" style="font-size:0.75rem">${meta}</td>
 </tr>`;
-					},
-				)
+				})
 				.join("")
 		: `<tr><td colspan="7" class="muted">No audit rows.</td></tr>`;
 
@@ -88,27 +111,44 @@ export const renderAudit = (
 		? `<span class="muted" style="font-size:0.85em">narrows to comment actions on this domain</span>`
 		: "";
 
+	const hasFilters = Boolean(
+		filters.admin_id ||
+			filters.action ||
+			filters.target_kind ||
+			filters.target_id ||
+			filters.from ||
+			filters.to ||
+			filters.host,
+	);
+
 	return `
-<form class="filter-bar queue-filter" method="get" action="/admin/audit">
-  <input type="text" name="admin_id" placeholder="admin id" value="${escapeHtml(filters.admin_id)}">
-  <select name="action">${actionOptions}</select>
-  <select name="target_kind">${kindOptions}</select>
-  <input type="text" name="target_id" placeholder="target id" value="${escapeHtml(filters.target_id)}">
-  ${renderHostFilter({ hosts, selected: filters.host })}
-  ${hostHelper}
-  <input type="date" name="from" value="${escapeHtml(filters.from)}" title="from (UTC)">
-  <input type="date" name="to" value="${escapeHtml(filters.to)}" title="to (UTC, inclusive)">
+<form class="filter-bar queue-filters" method="get" action="/admin/audit">
+  <label>Admin ID
+    <input type="text" name="admin_id" placeholder="admin id" value="${escapeHtml(filters.admin_id)}"></label>
+  <label>Action
+    <select name="action">${actionOptions}</select></label>
+  <label>Kind
+    <select name="target_kind">${kindOptions}</select></label>
+  <label>Target ID
+    <input type="text" name="target_id" placeholder="target id" value="${escapeHtml(filters.target_id)}"></label>
+  <label>Domain
+    ${renderHostFilter({ hosts, selected: filters.host })}</label>
+  <label>From (UTC)
+    <input type="date" name="from" value="${escapeHtml(filters.from)}" title="from (UTC)"></label>
+  <label>To (UTC, inclusive)
+    <input type="date" name="to" value="${escapeHtml(filters.to)}" title="to (UTC, inclusive)"></label>
   <button type="submit">Filter</button>
-  <a href="/admin/audit" class="muted">clear</a>
+  ${hasFilters ? '<a href="/admin/audit" class="muted">clear</a>' : ""}
+  ${hostHelper}
 </form>
 
 <div class="card">
-  <table>
+  <div class="table-wrap"><table>
     <thead><tr>
       <th>When</th><th>Action</th><th>Admin</th><th>Kind</th><th>Target</th><th>Reason</th><th>Meta</th>
     </tr></thead>
     <tbody>${trs}</tbody>
-  </table>
+  </table></div>
   <div class="pager">${next}</div>
 </div>`;
 };

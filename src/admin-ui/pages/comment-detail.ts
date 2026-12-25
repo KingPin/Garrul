@@ -13,8 +13,11 @@ import {
 	commentIdLiteral,
 	replyComposer,
 } from "../components/reply-composer";
-import { escapeHtml, formatTs, jsLiteral } from "../escape";
+import { escapeHtml, formatTime, jsLiteral } from "../escape";
 import { replyHint } from "./queue";
+
+const isHttpUrl = (u: string | null | undefined): u is string =>
+	typeof u === "string" && /^https?:\/\//i.test(u);
 
 const authorBlock = (c: AdminComment, isAdmin = true): string => {
 	const name = c.author_name ?? "(deleted user)";
@@ -27,12 +30,13 @@ const authorBlock = (c: AdminComment, isAdmin = true): string => {
 	const nameHtml = isAdmin
 		? `<a href="/admin/users/${escapeHtml(c.user_id)}">${escapeHtml(name)}</a>`
 		: escapeHtml(name);
+	const queueByUserHref = `/admin/queue?status=all&user_id=${encodeURIComponent(c.user_id)}`;
 	return `
 <div class="author-cell" style="max-width:none">
   ${avatar}
   <span class="author-meta">
     <span class="author-name">${nameHtml} ${badges.join(" ")}</span>
-    <span class="author-sub muted">${escapeHtml(c.author_provider ?? "anon")} · <code>${escapeHtml(c.user_id)}</code></span>
+    <span class="author-sub muted">${escapeHtml(c.author_provider ?? "anon")} · <code>${escapeHtml(c.user_id)}</code> · <a href="${queueByUserHref}">All comments by this author</a></span>
   </span>
 </div>`;
 };
@@ -42,7 +46,20 @@ const commentCard = (
 	heading: string,
 	imageOrigin: string | undefined,
 	isAdmin = true,
-): string => `
+	isSelected = false,
+): string => {
+	const postHref = `/admin/queue?status=all&post_slug=${encodeURIComponent(c.post_slug)}`;
+	const idHtml = isSelected
+		? `<code>${escapeHtml(c.id)}</code> <button type="button" class="copy-id" @click="navigator.clipboard.writeText(${jsLiteral(c.id)}); $dispatch('toast',{text:'ID copied'})">Copy ID</button>`
+		: `<a href="/admin/comments/${escapeHtml(c.id)}">${escapeHtml(c.id)}</a>`;
+	const liveLinks = isSelected
+		? ` · <a href="/c/${encodeURIComponent(c.id)}" target="_blank" rel="noopener noreferrer">Permalink ↗</a>${
+				isHttpUrl(c.post_url)
+					? ` · <a href="${escapeHtml(c.post_url)}" target="_blank" rel="noopener noreferrer nofollow">View post ↗</a>`
+					: ""
+			}`
+		: "";
+	return `
 <div class="comment-card">
   <div class="muted" style="font-size:0.75rem">${heading}</div>
   <div class="comment-card-head">
@@ -50,11 +67,12 @@ const commentCard = (
     <span class="pill ${c.status}">${c.status}</span>
   </div>
   <div class="muted" style="font-size:0.75rem">
-    ${formatTs(c.created_at)} · <code>${escapeHtml(c.post_slug)}</code>
-    · <a href="/admin/comments/${escapeHtml(c.id)}">${escapeHtml(c.id)}</a>
+    ${formatTime(c.created_at)} · <a href="${postHref}" title="Filter queue by this post"><code>${escapeHtml(c.post_slug)}</code></a>
+    · ${idHtml}${liveLinks}
   </div>
   <div class="md">${resanitizeBodyHtml(c.body_html, imageOrigin)}</div>
 </div>`;
+};
 
 const verdictPill = (v: SpamVerdictRow): string => {
 	const klass =
@@ -74,7 +92,7 @@ const verdictsSection = (verdicts: SpamVerdictRow[]): string => {
 			(v) => `
 <tr>
   <td>${verdictPill(v)}</td>
-  <td class="muted">${formatTs(v.created_at)}</td>
+  <td class="muted">${formatTime(v.created_at)}</td>
   <td class="row-body"><code style="font-size:0.7rem">${escapeHtml(v.raw ?? "")}</code></td>
 </tr>`,
 		)
@@ -82,10 +100,10 @@ const verdictsSection = (verdicts: SpamVerdictRow[]): string => {
 	return `
 <div class="card">
   <h3>Spam verdicts</h3>
-  <table>
+  <div class="table-wrap"><table>
     <thead><tr><th>Verdict</th><th>When</th><th>Raw</th></tr></thead>
     <tbody>${rows}</tbody>
-  </table>
+  </table></div>
 </div>`;
 };
 
@@ -104,7 +122,7 @@ const reportsSection = (commentId: string, reports: Report[]): string => {
 			(r) => `
 <tr>
   <td><span class="pill ${r.status === "open" ? "pending" : "approved"}">${r.status}</span></td>
-  <td class="muted">${formatTs(r.created_at)}</td>
+  <td class="muted">${formatTime(r.created_at)}</td>
   <td class="row-body">${r.reason ? escapeHtml(r.reason) : '<span class="muted">(no reason given)</span>'}</td>
 </tr>`,
 		)
@@ -116,11 +134,14 @@ const reportsSection = (commentId: string, reports: Report[]): string => {
        x-data="{ busy: false,
          resolve() {
            this.busy = true;
+           const trimmed = typeof this.reason === 'string' ? this.reason.trim() : '';
+           const payload = trimmed ? { reason: trimmed } : {};
            return fetch('/admin/api/comments/${escapeHtml(commentId)}/reports/resolve', {
              method: 'POST',
              headers: { 'content-type': 'application/json' },
-             body: '{}',
+             body: JSON.stringify(payload),
            }).then(r => {
+             this.checkAuth(r);
              if (!r.ok) throw new Error('action failed: ' + r.status);
              this.$dispatch('toast', { text: 'Reports dismissed' });
              setTimeout(() => location.reload(), 600);
@@ -135,10 +156,10 @@ const reportsSection = (commentId: string, reports: Report[]): string => {
 	return `
 <div class="card">
   <h3>Reader reports (${open.length} open / ${reports.length} total)</h3>
-  <table>
+  <div class="table-wrap"><table>
     <thead><tr><th>Status</th><th>When</th><th>Reason</th></tr></thead>
     <tbody>${rows}</tbody>
-  </table>
+  </table></div>
   ${dismiss}
 </div>`;
 };
@@ -149,7 +170,7 @@ const auditSection = (rows: AuditRowWithAdmin[], title: string): string => {
 		.map(
 			(r) => `
 <tr>
-  <td>${formatTs(r.created_at)}</td>
+  <td>${formatTime(r.created_at)}</td>
   <td><span class="pill">${escapeHtml(r.action)}</span></td>
   <td>${escapeHtml(r.admin_name ?? r.admin_id)}</td>
   <td class="muted">${escapeHtml(r.reason ?? "")}</td>
@@ -159,10 +180,10 @@ const auditSection = (rows: AuditRowWithAdmin[], title: string): string => {
 	return `
 <div class="card">
   <h3>${title}</h3>
-  <table>
+  <div class="table-wrap"><table>
     <thead><tr><th>When</th><th>Action</th><th>Admin</th><th>Reason</th></tr></thead>
     <tbody>${trs}</tbody>
-  </table>
+  </table></div>
 </div>`;
 };
 
@@ -194,8 +215,9 @@ const banAuthorAction = (
     return fetch('/admin/api/users/${escapeHtml(c.user_id)}', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ banned: true, from_comment: ${jsLiteral(c.id)} }),
+      body: JSON.stringify({ banned: true, from_comment: ${jsLiteral(c.id)}, reason: (typeof this.reason === 'string' && this.reason.trim()) ? this.reason.trim() : undefined }),
     }).then(async r => {
+      this.checkAuth(r);
       const j = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(j.error || ('ban failed: ' + r.status));
       this.$dispatch('toast', { text: 'Author banned' });
@@ -209,9 +231,14 @@ const banAuthorAction = (
 </div>`;
 };
 
-const actionsFor = (c: AdminComment): string => {
+const actionsFor = (c: AdminComment, hasOpenReports = false): string => {
 	const { status } = c;
 	const parts: string[] = [];
+	if (hasOpenReports && (status === "approved" || status === "pending")) {
+		parts.push(
+			`<button :disabled="busy" class="good" @click="busy=true; act('approve_and_dismiss').finally(()=>busy=false)">Keep &amp; dismiss reports</button>`,
+		);
+	}
 	if (status !== "approved")
 		parts.push(
 			`<button :disabled="busy" @click="busy=true; act('approve').finally(()=>busy=false)">${status === "spam" || status === "deleted" ? "Restore" : "Approve"}</button>`,
@@ -302,23 +329,28 @@ export const renderCommentDetail = (
 			})}
 	   </div>`;
 
+	const hasOpenReports = reports.some((r) => r.status === "open");
 	return `
 <a href="/admin/queue" class="muted">← back to queue</a>
+<div x-data="{ reason: '' }">
 <div class="card" x-data="{
   busy: false,
   act(action) {
     this.busy = true;
+    const trimmed = this.reason.trim();
+    const payload = trimmed ? { action, reason: trimmed } : { action };
     return fetch('/admin/api/comments/${escapeHtml(comment.id)}', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ action }),
+      body: JSON.stringify(payload),
     }).then(r => {
+      this.checkAuth(r);
       if (!r.ok) return r.json().catch(() => ({})).then(j => {
         throw new Error(j.error === 'too_many'
           ? 'Thread too large (over 100 comments). Use bulk spam.'
           : (j.error || ('action failed: ' + r.status)));
       });
-      this.$dispatch('toast', { text: ({ approve: 'Approved', spam: 'Marked as spam', delete: 'Deleted', pin: 'Pinned', unpin: 'Unpinned', spam_thread: 'Thread marked spam' }[action] || (action + 'd')) });
+      this.$dispatch('toast', { text: ({ approve: 'Approved', approve_and_dismiss: 'Kept & reports dismissed', spam: 'Marked as spam', delete: 'Deleted', pin: 'Pinned', unpin: 'Unpinned', spam_thread: 'Thread marked spam' }[action] || (action + 'd')) });
       setTimeout(() => location.reload(), 600);
     }).catch(e => {
       this.$dispatch('toast', { text: e.message, kind: 'bad' });
@@ -326,10 +358,19 @@ export const renderCommentDetail = (
   }
 }">
   <h2>Comment${replyHint(comment)}</h2>
-  ${commentCard(comment, "Selected", imageOrigin, isAdmin)}
-  <div class="actions" style="margin-top:0.5rem">${actionsFor(comment)}</div>
+  ${commentCard(comment, "Selected", imageOrigin, isAdmin, true)}
+  <div style="margin-top:0.6rem">
+    <label class="muted" style="font-size:0.8rem">Reason (optional, saved to audit log)<br>
+      <input type="text" x-model="reason" maxlength="300" placeholder="e.g. spam link farm" style="width:100%;max-width:420px;padding:0.35rem 0.55rem">
+    </label>
+  </div>
+  <div class="actions" style="margin-top:0.5rem;max-width:none">${actionsFor(comment, hasOpenReports)}</div>
   ${banAuthorAction(comment, isAdmin, viewerId)}
 </div>
+
+${reportsSection(comment.id, reports)}
+</div>
+${verdictsSection(verdicts)}
 
 ${moderatorNotes({
 	target_kind: "comment",
@@ -345,8 +386,6 @@ ${moderatorNotes({
 </div>
 
 ${replySection}
-${reportsSection(comment.id, reports)}
-${verdictsSection(verdicts)}
 ${parentSection}
 ${repliesSection}
 ${siblingsSection}

@@ -80,6 +80,8 @@ export type QueueNoteCounts = {
  */
 const QUEUE_KEYS: ReadonlyArray<readonly [string, string, string]> = [
 	["j / k", "Move the row cursor", "move"],
+	["x", "Select / deselect the row", "select"],
+	["o", "Open comment details", "open"],
 	["a", "Approve the row under the cursor", "approve"],
 	["s", "Mark it as spam", "spam"],
 	["d", "Delete it (asks first)", "delete"],
@@ -225,12 +227,24 @@ export const rowActionToasts = (): Record<string, Record<string, string>> =>
 		]),
 	);
 
-const actionButtons = (c: AdminComment): string => {
+const actionButtons = (
+	c: AdminComment,
+	opts: { reportedView?: boolean; openReports?: number } = {},
+): string => {
 	const moderate = ROW_ACTIONS[c.status].map(
 		({ action, label, toast }) =>
 			`<button :disabled="busy" class="${action === "approve" ? "good" : "bad"}" data-id="${escapeHtml(c.id)}" data-action="${action}" data-toast="${escapeHtml(toast)}" @click="runRowAct($el.dataset, v => { busy = v; })">${label}</button>`,
 	);
 	const parts: string[] = [];
+	if (
+		opts.reportedView &&
+		(opts.openReports ?? 0) > 0 &&
+		(c.status === "approved" || c.status === "pending")
+	) {
+		parts.push(
+			`<button :disabled="busy" class="good" data-id="${escapeHtml(c.id)}" data-action="approve_and_dismiss" data-toast="Kept &amp; reports dismissed" @click="runRowAct($el.dataset, v => { busy = v; })">Keep &amp; dismiss</button>`,
+		);
+	}
 	// Reply opens the free-text composer — mods only see it on
 	// approved/pending comments. No point replying to deleted/spam.
 	if (c.status !== "deleted" && c.status !== "spam") {
@@ -261,8 +275,18 @@ const actionButtons = (c: AdminComment): string => {
  */
 export type PostLifecycle = { slug: string; closed: boolean };
 
-const tabLink = (href: string, status: string, active: boolean): string =>
-	`<a class="tab${active ? " active" : ""}" href="${href}"${active ? ' aria-current="page"' : ""}>${status}</a>`;
+const tabCountBadge = (n: number | undefined): string => {
+	if (!n || n <= 0) return "";
+	return ` <span class="tab-count">${n >= 100 ? "99+" : n}</span>`;
+};
+
+const tabLink = (
+	href: string,
+	status: string,
+	active: boolean,
+	count?: number,
+): string =>
+	`<a class="tab${active ? " active" : ""}" href="${href}"${active ? ' aria-current="page"' : ""}>${status}${tabCountBadge(count)}</a>`;
 
 export const renderQueue = (
 	rows: AdminComment[],
@@ -279,6 +303,7 @@ export const renderQueue = (
 	imageOrigin?: string,
 	isAdmin = true,
 	hasCursor = false,
+	tabCounts?: { pending: number; reported: number },
 ): string => {
 	const statusTabs = ["all", "approved", "pending", "spam", "deleted"]
 		.map((s) => {
@@ -291,12 +316,13 @@ export const renderQueue = (
 			};
 			const href = `/admin/queue${queryString(tabFilters)}`;
 			const active = !filters.reported && s === filters.status;
-			return tabLink(href, s, active);
+			return tabLink(href, s, active, s === "pending" ? tabCounts?.pending : undefined);
 		})
 		.join("");
 	// Cross-status "reported" tab — its own filter dimension, not a status.
 	const reportedHref = `/admin/queue${queryString({ ...filters, reported: true })}`;
-	const tabs = statusTabs + tabLink(reportedHref, "reported", filters.reported);
+	const tabs =
+		statusTabs + tabLink(reportedHref, "reported", filters.reported, tabCounts?.reported);
 
 	// Everything but the search box folds behind a button on phones, and starts
 	// unfolded when one of those filters is what's narrowing the list.
@@ -307,7 +333,7 @@ export const renderQueue = (
 			filters.to ||
 			filters.host,
 	);
-	const hasFilters = filters.q || hasMoreFilters || filters.reported;
+	const hasFilters = Boolean(filters.q || hasMoreFilters);
 	// Submitting the filter form (or clearing) must keep the active tab. The
 	// reported view is its own dimension, so carry it through as a hidden field
 	// and point "clear" back at it; otherwise the form would silently drop the
@@ -353,6 +379,7 @@ export const renderQueue = (
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ slug: ${jsLiteral(post.slug)}, closed: !this.closed }),
       });
+      this.checkAuth(r);
       if (!r.ok) { const j = await r.json().catch(() => ({})); throw new Error(j.error || ('Failed: ' + r.status)); }
       const j = await r.json();
       this.closed = !!j.closed;
@@ -375,7 +402,8 @@ export const renderQueue = (
 <li class="queue-row" x-data="{ busy: false, gone: false }"
     x-show="!gone" x-transition.opacity
     :class="allIds[cursor] === ${jsLiteral(c.id)} ? 'row-cursor' : ''"
-    @bulk-done.window="if ($event.detail.ids.includes(${jsLiteral(c.id)})) gone = true">
+    @bulk-done.window="if ($event.detail.ids.includes(${jsLiteral(c.id)})) gone = true"
+    @restore-row.window="if ($event.detail.id === ${jsLiteral(c.id)}) gone = false">
   <label class="queue-check"><input type="checkbox" aria-label="Select comment by ${escapeHtml(c.author_name ?? "(deleted user)")}" :value="${jsLiteral(c.id)}" x-model="selected" :disabled="busy"></label>
   <div>
     <div class="queue-head">
@@ -385,7 +413,7 @@ export const renderQueue = (
     <div class="md queue-body">${resanitizeBodyHtml(c.body_html, imageOrigin)}</div>
     <div class="muted queue-foot">${rowFoot(c, latestAudit.get(c.id))}</div>
   </div>
-  <div class="queue-actions">${actionButtons(c)}</div>
+  <div class="queue-actions">${actionButtons(c, { reportedView: filters.reported, openReports: reportCounts[c.id] ?? 0 })}</div>
 </li>`,
 				)
 				.join("")
@@ -417,14 +445,79 @@ export const renderQueue = (
 		? `${firstLink}<a href="${nextHref}">Next →</a>`
 		: `${firstLink}<span class="muted">end</span>`;
 
+	const bulkButtons = (() => {
+		if (filters.reported) {
+			return [
+				`<button :disabled="bulkBusy" class="good" @click="bulk('approve')">Approve</button>`,
+				`<button :disabled="bulkBusy" class="bad" @click="bulk('spam')">Spam</button>`,
+				`<button :disabled="bulkBusy" class="bad" @click="bulk('delete')">Delete</button>`,
+			];
+		}
+		switch (filters.status) {
+			case "approved":
+				return [
+					`<button :disabled="bulkBusy" class="bad" @click="bulk('spam')">Spam</button>`,
+					`<button :disabled="bulkBusy" class="bad" @click="bulk('delete')">Delete</button>`,
+				];
+			case "spam":
+				return [
+					`<button :disabled="bulkBusy" class="good" @click="bulk('restore')">Restore</button>`,
+					`<button :disabled="bulkBusy" class="bad" @click="bulk('delete')">Delete</button>`,
+				];
+			case "deleted":
+				return [
+					`<button :disabled="bulkBusy" class="good" @click="bulk('restore')">Restore</button>`,
+				];
+			default:
+				return [
+					`<button :disabled="bulkBusy" class="good" @click="bulk('approve')">Approve</button>`,
+					`<button :disabled="bulkBusy" class="bad" @click="bulk('spam')">Spam</button>`,
+					`<button :disabled="bulkBusy" class="bad" @click="bulk('delete')">Delete</button>`,
+				];
+		}
+	})().join("\n      ");
+	const refreshHref = `/admin/queue${qs}`;
+	const pageClearedRow = rows.length
+		? `<li class="muted queue-empty" x-show="allIds.length > 0 && liveIds().length === 0" x-cloak>
+  Page cleared.
+  <a href="${refreshHref}">Refresh</a>${nextHref ? ` · <a href="${nextHref}">Next page →</a>` : ""}
+</li>`
+		: "";
+
 	return `
 <nav class="tabs" aria-label="Comment status">${tabs}</nav>
 ${filterBar}
 ${lifecycleBar}
-<div x-data="{ open: false, commentId: null, authorName: '', postTitle: '' }"
-@open-reply.window="open = true; commentId = $event.detail.id; authorName = $event.detail.name || ''; postTitle = $event.detail.post || '';"
-@reply-posted="open = false"
-@keydown.escape.window="open = false">
+<div x-data="{
+  open: false,
+  commentId: null,
+  authorName: '',
+  postTitle: '',
+  lastTrigger: null,
+  showReply(d) {
+    this.lastTrigger = document.activeElement;
+    this.commentId = d.id;
+    this.authorName = d.name || '';
+    this.postTitle = d.post || '';
+    this.open = true;
+    this.$nextTick(() => {
+      const dlg = this.$refs.replyDialog;
+      if (dlg && !dlg.open && typeof dlg.showModal === 'function') dlg.showModal();
+      const ta = dlg && dlg.querySelector('textarea');
+      if (ta) ta.focus();
+    });
+  },
+  closeReply() {
+    const dlg = this.$refs.replyDialog;
+    if (dlg && dlg.open && typeof dlg.close === 'function') dlg.close();
+    this.open = false;
+    const prev = this.lastTrigger;
+    this.lastTrigger = null;
+    if (prev && prev.isConnected && typeof prev.focus === 'function') prev.focus();
+  }
+}"
+@open-reply.window="showReply($event.detail)"
+@reply-posted="closeReply()">
 <div class="card queue-card" x-data="{
   selected: [],
   bulkBusy: false,
@@ -459,6 +552,9 @@ ${lifecycleBar}
     const fwd = this.nextLive(this.cursor + 1, 1);
     this.cursor = fwd >= 0 ? fwd : this.nextLive(this.cursor - 1, -1);
   },
+  canUndo(action, res) {
+    return action !== 'delete' && action !== 'approve_and_dismiss' && res && res.prev_status && res.prev_status !== 'deleted' && res.prev_status !== res.status;
+  },
   keyAct(action) {
     const id = this.allIds[this.cursor];
     if (!id || this.done[id]) return;
@@ -476,14 +572,41 @@ ${lifecycleBar}
     // rolled back if the request fails, which also puts the cursor's path
     // back the way it was.
     this.done[id] = true;
-    this.act(id, action).then(() => {
-      this.$dispatch('toast', { text: label });
+    this.act(id, action).then(res => {
+      const undo = this.canUndo(action, res)
+        ? { label: 'Undo', event: 'undo-row', detail: { id, prevStatus: res.prev_status, expectedStatus: res.status } }
+        : undefined;
+      this.$dispatch('toast', undo ? { text: label, undo } : { text: label });
       this.$dispatch('bulk-done', { ids: [id] });
       this.advance();
     }).catch(e => {
       this.done[id] = false;
       this.$dispatch('toast', { text: e.message || 'Action failed', kind: 'bad' });
     });
+  },
+  undoRow(d) {
+    const map = { pending: 'requeue', approved: 'restore', spam: 'spam' };
+    const rev = map[d && d.prevStatus];
+    if (!rev || !d.id) return;
+    this.act(d.id, rev, d.expectedStatus).then(() => {
+      delete this.done[d.id];
+      this.$dispatch('restore-row', { id: d.id });
+      this.$dispatch('toast', { text: 'Undone' });
+    }).catch(e => {
+      this.$dispatch('toast', { text: e.message || 'Undo failed', kind: 'bad' });
+    });
+  },
+  keySelect() {
+    const id = this.allIds[this.cursor];
+    if (!id || this.done[id]) return;
+    const i = this.selected.indexOf(id);
+    if (i >= 0) this.selected.splice(i, 1);
+    else this.selected.push(id);
+  },
+  keyOpen() {
+    const id = this.allIds[this.cursor];
+    if (!id) return;
+    location.href = '/admin/comments/' + encodeURIComponent(id);
   },
   keyReply() {
     const id = this.allIds[this.cursor];
@@ -512,6 +635,8 @@ ${lifecycleBar}
     else if (e.key === 's') { e.preventDefault(); this.keyAct('spam'); }
     else if (e.key === 'd') { e.preventDefault(); this.keyAct('delete'); }
     else if (e.key === 'r') { e.preventDefault(); this.keyReply(); }
+    else if (e.key === 'x') { e.preventDefault(); this.keySelect(); }
+    else if (e.key === 'o') { e.preventDefault(); this.keyOpen(); }
   },
   toggleAll(e) {
     this.selected = e.target.checked ? this.liveIds() : [];
@@ -519,14 +644,20 @@ ${lifecycleBar}
   liveIds() {
     return this.allIds.filter(i => !this.done[i]);
   },
-  act(id, action) {
+  act(id, action, expectedStatus) {
+    const payload = expectedStatus ? { action, expected_status: expectedStatus } : { action };
     return fetch('/admin/api/comments/' + id, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ action }),
-    }).then(r => {
-      if (!r.ok) throw new Error('action failed: ' + r.status);
-      return r.json();
+      body: JSON.stringify(payload),
+    }).then(async r => {
+      this.checkAuth(r);
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) {
+        if (r.status === 409) throw new Error('Comment changed since page load — refresh');
+        throw new Error(j.error || ('action failed: ' + r.status));
+      }
+      return j;
     });
   },
   // Hiding the row is bulk-done's job, not a local gone=true: the card
@@ -538,8 +669,11 @@ ${lifecycleBar}
     const text = ds.toast;
     if (action === 'delete' && !confirm('Delete this comment?')) return;
     setBusy(true);
-    return this.act(id, action).then(() => {
-      this.$dispatch('toast', { text });
+    return this.act(id, action).then(res => {
+      const undo = this.canUndo(action, res)
+        ? { label: 'Undo', event: 'undo-row', detail: { id, prevStatus: res.prev_status, expectedStatus: res.status } }
+        : undefined;
+      this.$dispatch('toast', undo ? { text, undo } : { text });
       this.$dispatch('bulk-done',{ids:[id]});
     }).catch(e => {
       this.$dispatch('toast', { text: e.message || 'Action failed', kind: 'bad' });
@@ -555,35 +689,40 @@ ${lifecycleBar}
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ ids, action }),
     }).then(r => {
+      this.checkAuth(r);
       if (!r.ok) throw new Error('bulk action failed: ' + r.status);
       return r.json();
     }).then(j => {
       const doneIds = (j && Array.isArray(j.touched)) ? j.touched : ids;
-      this.$dispatch('toast', { text: action + ' ' + doneIds.length + ' comment(s)' });
+      const skipped = ids.length - doneIds.length;
+      if (skipped > 0) {
+        this.$dispatch('toast', { text: action + ' ' + doneIds.length + ' of ' + ids.length + ' — ' + skipped + ' unchanged or failed', kind: 'bad' });
+      } else {
+        this.$dispatch('toast', { text: action + ' ' + doneIds.length + ' comment(s)' });
+      }
       this.$dispatch('bulk-done', { ids: doneIds });
-      this.selected = [];
     }).catch(e => {
       this.$dispatch('toast', { text: e.message || 'Bulk failed', kind: 'bad' });
     }).finally(() => { this.bulkBusy = false; });
   }
 }" @keydown.window="onKey($event)"
+   @undo-row.window="undoRow($event.detail)"
    @bulk-done.window="$event.detail.ids.forEach(i => { done[i] = true; }); selected = selected.filter(i => !done[i]);">
   <div class="queue-bar">
     <label><input type="checkbox" @change="toggleAll($event)" :checked="liveIds().length > 0 && selected.length === liveIds().length">
       <span x-text="selected.length ? selected.length + ' selected' : 'Select all'">Select all</span></label>
     ${shortcutStrip()}
     <div class="bulk-actions" x-show="selected.length > 0" x-cloak>
-      <button :disabled="bulkBusy" class="good" @click="bulk('approve')">Approve</button>
-      <button :disabled="bulkBusy" class="bad" @click="bulk('spam')">Spam</button>
-      <button :disabled="bulkBusy" class="bad" @click="bulk('delete')">Delete</button>
+      ${bulkButtons}
       <button :disabled="bulkBusy" class="bulk-clear" @click="selected = []">Clear</button>
     </div>
   </div>
-  <ul class="queue-list" role="list">${rowsHtml}</ul>
+  <ul class="queue-list" role="list">${rowsHtml}${pageClearedRow}</ul>
   <div class="pager">${next}</div>
 </div>
-<div class="reply-modal" x-show="open" x-cloak role="dialog" aria-label="Reply to this comment"
-     @click.self="open=false">
+<dialog class="reply-modal" x-ref="replyDialog" aria-label="Reply to this comment"
+        @cancel.prevent="closeReply()"
+        @click="if ($event.target === $el) closeReply()">
   <div class="reply-modal-inner">
     <h3 style="margin-top:0">Reply to this comment</h3>
     <!-- x-if rather than x-show so each open mounts a fresh composer: closing
@@ -602,8 +741,8 @@ ${replyComposer({
 	onPosted: "this.$dispatch('reply-posted');",
 })}
     </template>
-    <p><button class="btn" @click="open=false">Cancel</button></p>
+    <p><button type="button" class="btn" @click="closeReply()">Cancel</button></p>
   </div>
-</div>
+</dialog>
 </div>`;
 };

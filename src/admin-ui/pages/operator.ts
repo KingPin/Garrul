@@ -43,7 +43,7 @@ const retentionCard = (r: RetentionStats): string => {
 <div class="card">
   <h3>IP-hash retention</h3>
   <p class="muted">${reason}
-    Change it on <a href="/admin/settings">Settings</a> (or via
+    Change it on <a href="/admin/settings#moderation">Settings</a> (or via
     <code>IP_HASH_RETENTION_DAYS</code>).</p>
   <p class="muted">Comments currently holding a hashed IP:
     <strong>${r.comments_total}</strong>.</p>
@@ -68,6 +68,7 @@ const retentionCard = (r: RetentionStats): string => {
       headers: { 'content-type': 'application/json' },
       body: '{}',
     }).then(async r => {
+      this.checkAuth(r);
       const j = await r.json();
       if (!r.ok) throw new Error(j.error || 'failed');
       this.comments += j.comments;
@@ -128,7 +129,7 @@ const auditRetentionCard = (r: AuditRetentionStats): string => {
 <div class="card">
   <h3>Audit-log retention</h3>
   <p class="muted">${reason}
-    Change it on <a href="/admin/settings">Settings</a> (or via
+    Change it on <a href="/admin/settings#moderation">Settings</a> (or via
     <code>AUDIT_LOG_RETENTION_DAYS</code>).</p>
   ${oldest}
 </div>`;
@@ -149,6 +150,7 @@ const auditRetentionCard = (r: AuditRetentionStats): string => {
       headers: { 'content-type': 'application/json' },
       body: '{}',
     }).then(async r => {
+      this.checkAuth(r);
       const j = await r.json();
       if (!r.ok) throw new Error(j.error || 'failed');
       this.deleted += j.deleted;
@@ -216,6 +218,7 @@ export const renderOperator = (data: OperatorData): string => {
       headers: { 'content-type': 'application/json' },
       body: '{}',
     }).then(async r => {
+      this.checkAuth(r);
       const j = await r.json();
       if (!r.ok) throw new Error(j.error || 'failed');
       this.result = j;
@@ -261,6 +264,7 @@ export const renderOperator = (data: OperatorData): string => {
       headers: { 'content-type': 'application/json' },
       body,
     }).then(async r => {
+      this.checkAuth(r);
       const j = await r.json();
       if (!r.ok) throw new Error(j.error || 'failed');
       this.processed += j.processed;
@@ -394,6 +398,7 @@ ${seedCard}
         },
         body,
       });
+      this.checkAuth(r);
       const j = await r.json();
       if (!r.ok) throw new Error(j.error || 'import failed');
       this.result = j;

@@ -218,6 +218,10 @@ if (frameEnv) {
 	);
 }
 
+const alpineVersion = JSON.parse(
+	readFileSync(join(ROOT, "node_modules/alpinejs/package.json"), "utf8"),
+).version;
+
 writeFileSync(
 	join(PUBLIC_DIR, "_headers"),
 	[
@@ -235,6 +239,10 @@ writeFileSync(
 		"",
 		"/count.js",
 		"  Cache-Control: public, max-age=3600, s-maxage=86400",
+		"  X-Content-Type-Options: nosniff",
+		"",
+		`/admin/assets/alpine-${alpineVersion}.min.js`,
+		"  Cache-Control: public, max-age=31536000, immutable",
 		"  X-Content-Type-Options: nosniff",
 		"",
 		...(frameEnv ? frameShellHeaders(frameEnv) : []),

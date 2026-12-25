@@ -107,6 +107,19 @@ describe("renderWebhooksList", () => {
 		);
 		expect(html).toContain("all events");
 	});
+
+	it("binds the status badge reactively to Alpine enabled state", () => {
+		const html = renderWebhooksList(
+			[makeEndpoint({ enabled: false })],
+			{ active: false, url: "" },
+		);
+		expect(html).toContain(
+			`<span class="pill" :class="enabled ? 'approved' : 'spam'" x-text="enabled ? 'enabled' : 'disabled'">disabled</span>`,
+		);
+		expect(html).not.toContain(
+			'<template x-if="enabled"><span class="pill spam">disabled</span>',
+		);
+	});
 });
 
 describe("renderWebhookForm", () => {
@@ -149,6 +162,8 @@ describe("renderWebhookForm", () => {
 		expect(html).toContain("HMAC secret:");
 		expect(html).toContain('name="clear_secret"');
 		expect(html).toContain('x-show="rotate"');
+		expect(html).toContain(':disabled="!rotate"');
+		expect(html).toContain("if (!rotate) { secretInput = ''; showSecret = false; }");
 	});
 
 	it("offers a plain write-only secret field with no secret stored", () => {
@@ -156,7 +171,8 @@ describe("renderWebhookForm", () => {
 			endpoint: makeEndpoint({ secret: null }),
 			error: null,
 		});
-		expect(html).toContain('type="password" name="secret"');
+		expect(html).toContain(":type=\"showSecret ? 'text' : 'password'\" name=\"secret\"");
+		expect(html).toContain("@click=\"genSecret()\"");
 		expect(html).not.toContain('name="clear_secret"');
 	});
 

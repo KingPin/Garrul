@@ -16,7 +16,7 @@
  * the UI honest.
  */
 import type { SavedReply, User } from "../../db/queries";
-import { escapeHtml, formatTs, jsLiteral } from "../escape";
+import { escapeHtml, formatTime, jsLiteral } from "../escape";
 import { REPLY_VARS_HINT } from "../components/reply-vars";
 
 const ownerCell = (
@@ -33,6 +33,12 @@ const scopePill = (scope: SavedReply["scope"]): string =>
 		? '<span class="pill approved">shared</span>'
 		: '<span class="pill" style="border-color:var(--accent);color:var(--accent)">private</span>';
 
+const bodySnippet = (md: string, max = 120): string => {
+	const flat = md.replace(/\s+/g, " ").trim();
+	if (!flat) return "";
+	return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
+};
+
 const replyRow = (
 	reply: SavedReply,
 	viewer: User,
@@ -41,11 +47,13 @@ const replyRow = (
 	const canEdit =
 		reply.owner_id === viewer.id ||
 		(viewer.role === "admin" && reply.scope === "shared");
+	const snippet = bodySnippet(reply.body_md);
 	return `
 <tr>
   <td>
     <div><strong>${escapeHtml(reply.title)}</strong></div>
-    <div class="muted" style="font-size:0.75rem">updated ${formatTs(reply.updated_at)}</div>
+    ${snippet ? `<div class="muted" style="font-size:0.8rem">${escapeHtml(snippet)}</div>` : ""}
+    <div class="muted" style="font-size:0.75rem">updated ${formatTime(reply.updated_at)}</div>
   </td>
   <td>${scopePill(reply.scope)}</td>
   <td>${ownerCell(reply, viewer, ownerName)}</td>
@@ -76,12 +84,12 @@ export const renderSavedRepliesList = (
     bodies; raw HTML is stripped.
   </p>
   <p><a href="/admin/saved-replies/new" class="btn">+ New saved reply</a></p>
-  <table>
+  <div class="table-wrap"><table>
     <thead><tr>
       <th>Title</th><th>Scope</th><th>Owner</th><th>Actions</th>
     </tr></thead>
     <tbody>${rows}</tbody>
-  </table>
+  </table></div>
 </div>`;
 };
 
@@ -115,6 +123,28 @@ export const renderSavedReplyForm = (opts: {
 ${errorBanner}
 <div class="card" x-data="{
   busy: false,
+  previewing: false,
+  previewHtml: '',
+  async togglePreview() {
+    if (this.previewing) { this.previewing = false; return; }
+    const md = this.$refs.bodyField ? this.$refs.bodyField.value : '';
+    if (!md.trim()) return;
+    this.busy = true;
+    try {
+      const r = await fetch('/admin/api/preview', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ body_md: md }),
+      });
+      this.checkAuth(r);
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(j.error || ('Preview failed: ' + r.status));
+      this.previewHtml = j.html || '';
+      this.previewing = true;
+    } catch (err) {
+      this.$dispatch('toast', { text: err.message || 'Preview failed', kind: 'bad' });
+    } finally { this.busy = false; }
+  },
   async submit(form) {
     this.busy = true;
     try {
@@ -128,6 +158,7 @@ ${errorBanner}
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify(body),
       });
+      this.checkAuth(r);
       if (!r.ok) {
         const j = await r.json().catch(() => ({}));
         throw new Error(j.error || ('Save failed: ' + r.status));
@@ -147,6 +178,7 @@ ${errorBanner}
         method: 'DELETE',
         headers: { 'content-type': 'application/json' },
       });
+      this.checkAuth(r);
       if (!r.ok) {
         const j = await r.json().catch(() => ({}));
         throw new Error(j.error || ('Delete failed: ' + r.status));
@@ -169,11 +201,15 @@ ${errorBanner}
     </p>
     <p>
       <label>Body (markdown)<br>
-        <textarea name="body_md" required rows="10"
+        <textarea name="body_md" x-ref="bodyField" @input="previewing = false" required rows="10"
                   maxlength="8000" style="width:100%;min-height:160px;font-family:ui-monospace,monospace">${escapeHtml(body)}</textarea>
       </label>
       <span class="muted" style="font-size:0.75rem">${escapeHtml(REPLY_VARS_HINT)}</span>
     </p>
+    <div x-show="previewing" x-cloak class="reply-preview" style="margin:0.5rem 0">
+      <p class="muted" style="margin:0 0 0.25rem">Preview</p>
+      <div x-html="previewHtml"></div>
+    </div>
     <p>
       <label>Scope<br>
         <select name="scope">
@@ -183,6 +219,7 @@ ${errorBanner}
     </p>
     <p>
       <button type="submit" :disabled="busy">Save</button>
+      <button type="button" class="btn" :disabled="busy" @click="togglePreview()" x-text="previewing ? 'Hide preview' : 'Preview'">Preview</button>
       ${deleteButton}
       <a href="/admin/saved-replies" class="btn">Cancel</a>
     </p>

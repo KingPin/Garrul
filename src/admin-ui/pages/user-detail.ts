@@ -4,33 +4,22 @@ import type {
 	AuditRowWithAdmin,
 	ModeratorNoteWithAuthor,
 	User,
-	UserRole,
 } from "../../db/queries";
 import { identiconSvg } from "../../lib/identicon";
 import { sanitizeForEmail as resanitizeBodyHtml } from "../../lib/markdown";
 import { moderatorNotes } from "../components/moderator-notes";
-import { escapeHtml, formatTs, jsLiteral } from "../escape";
-
-const rolePill = (role: UserRole): string => {
-	if (role === "admin") return '<span class="pill admin">admin</span>';
-	if (role === "mod") return '<span class="pill mod">mod</span>';
-	return "";
-};
+import { escapeHtml, formatTime, jsLiteral } from "../escape";
 
 const userHeader = (d: AdminUserDetail, viewer: User): string => {
 	const u = d.user;
 	const avatar = u.avatar_url
 		? `<img class="author-avatar" src="${escapeHtml(u.avatar_url)}" alt="" width="64" height="64">`
 		: `<span class="author-avatar" style="width:64px;height:64px">${identiconSvg(u.id, 64)}</span>`;
-	const badges: string[] = [];
-	const pill = rolePill(u.role);
-	if (pill) badges.push(pill);
-	if (u.is_banned) badges.push('<span class="pill banned">banned</span>');
-	if (u.erased_at) badges.push('<span class="pill">erased</span>');
+	const erasedBadge = u.erased_at ? '<span class="pill">erased</span>' : "";
 	const canManageRole = viewer.role === "admin" && viewer.id !== u.id;
 	const roleControls = canManageRole
 		? `
-  <div class="actions" x-data="{ busy: false, role: ${jsLiteral(u.role)} }">
+  <div class="actions" x-data="{ busy: false }">
     <template x-if="role !== 'user'">
       <button :disabled="busy" @click="busy=true; setRole('user').then(r=>{role=r}).finally(()=>busy=false)">Demote to user</button>
     </template>
@@ -55,17 +44,24 @@ const userHeader = (d: AdminUserDetail, viewer: User): string => {
 <div class="user-head">
   ${avatar}
   <div class="user-meta">
-    <h2 style="margin:0">${escapeHtml(u.name)} ${badges.join(" ")}</h2>
-    <div class="muted">${escapeHtml(u.email ?? "—")} · ${escapeHtml(u.provider)} · joined ${formatTs(u.created_at)}</div>
+    <h2 style="margin:0">${escapeHtml(u.name)}
+      <span class="pill admin" x-show="role === 'admin'"${u.role === "admin" ? "" : " x-cloak"}>admin</span>
+      <span class="pill mod" x-show="role === 'mod'"${u.role === "mod" ? "" : " x-cloak"}>mod</span>
+      <span class="pill banned" x-show="banned"${u.is_banned ? "" : " x-cloak"}>banned</span>
+      ${erasedBadge}</h2>
+    <div class="muted">${escapeHtml(u.email ?? "—")} · ${escapeHtml(u.provider)} · joined ${formatTime(u.created_at)}</div>
     <div class="muted"><code>${escapeHtml(u.id)}</code></div>
-    ${u.erased_at ? `<div class="muted">Personal data erased ${formatTs(u.erased_at)}.</div>` : ""}
+    ${u.erased_at ? `<div class="muted">Personal data erased ${formatTime(u.erased_at)}.</div>` : ""}
   </div>
-  <div class="actions" x-data="{ busy: false, banned: ${u.is_banned} }">
+  <div class="actions" x-data="{ busy: false, banReason: '' }" style="max-width:none;align-items:center">
     ${
 			viewer.id === u.id
 				? ""
 				: `<template x-if="!banned">
-      <button :disabled="busy" class="bad" @click="if (confirm(${jsLiteral(u.provider === "anon" ? "Ban this anonymous user? This blocks their hashed IP (the whole network egress) — behind shared IPs/CGNAT it can also block bystanders. Continue?" : "Ban this user? They will no longer be able to comment. Continue?")})) { busy=true; setBanned(true).then(()=>{banned=true}).finally(()=>busy=false) }">Ban</button>
+      <span style="display:inline-flex;gap:0.4rem;align-items:center;flex-wrap:wrap">
+        <input type="text" x-model="banReason" maxlength="300" placeholder="Ban reason (optional)" style="padding:0.28rem 0.5rem;font-size:0.8rem;width:12rem">
+        <button :disabled="busy" class="bad" @click="if (confirm(${jsLiteral(u.provider === "anon" ? "Ban this anonymous user? This blocks their hashed IP (the whole network egress) — behind shared IPs/CGNAT it can also block bystanders. Continue?" : "Ban this user? They will no longer be able to comment. Continue?")})) { busy=true; setBanned(true, banReason.trim()).then(()=>{banned=true; banReason=''}).finally(()=>busy=false) }">Ban</button>
+      </span>
     </template>`
 		}
     <template x-if="banned">
@@ -160,7 +156,7 @@ const erasePanel = (): string => `
 const commentRow = (c: AdminComment, imageOrigin: string | undefined): string => `
 <tr>
   <td><span class="pill ${c.status}">${c.status}</span></td>
-  <td class="muted">${formatTs(c.created_at)}</td>
+  <td class="muted">${formatTime(c.created_at)}</td>
   <td><code>${escapeHtml(c.post_slug)}</code></td>
   <td class="row-body"><div class="md">${resanitizeBodyHtml(c.body_html, imageOrigin)}</div></td>
   <td><a href="/admin/comments/${escapeHtml(c.id)}">open →</a></td>
@@ -172,7 +168,7 @@ const auditTable = (rows: AuditRowWithAdmin[]): string => {
 		.map(
 			(r) => `
 <tr>
-  <td>${formatTs(r.created_at)}</td>
+  <td>${formatTime(r.created_at)}</td>
   <td><span class="pill">${escapeHtml(r.action)}</span></td>
   <td>${escapeHtml(r.admin_name ?? r.admin_id)}</td>
   <td class="muted">${escapeHtml(r.reason ?? "")}</td>
@@ -182,10 +178,10 @@ const auditTable = (rows: AuditRowWithAdmin[]): string => {
 	return `
 <div class="card">
   <h3>Audit history affecting this user</h3>
-  <table>
+  <div class="table-wrap"><table>
     <thead><tr><th>When</th><th>Action</th><th>Admin</th><th>Reason</th></tr></thead>
     <tbody>${trs}</tbody>
-  </table>
+  </table></div>
 </div>`;
 };
 
@@ -214,12 +210,15 @@ export const renderUserDetail = (
 	return `
 <a href="/admin/users" class="muted">← back to users</a>
 <div class="card" x-data="{
-  setBanned(banned) {
+  banned: ${u.is_banned},
+  role: ${jsLiteral(u.role)},
+  setBanned(banned, reason) {
     return fetch('/admin/api/users/${escapeHtml(u.id)}', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ banned }),
+      body: JSON.stringify(reason ? { banned, reason } : { banned }),
     }).then(async r => {
+      this.checkAuth(r);
       const j = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(j.error || ('action failed: ' + r.status));
       this.$dispatch('toast', { text: banned ? 'User banned' : 'User unbanned' });
@@ -234,6 +233,7 @@ export const renderUserDetail = (
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ confirm: 'ERASE', redact_bodies: bodies }),
     }).then(async r => {
+      this.checkAuth(r);
       const j = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(j.error || ('action failed: ' + r.status));
       this.$dispatch('toast', { text: 'Personal data erased' });
@@ -249,6 +249,7 @@ export const renderUserDetail = (
       headers: { 'content-type': 'application/json' },
       body: '{}',
     }).then(async r => {
+      this.checkAuth(r);
       const j = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(j.error || ('action failed: ' + r.status));
       this.$dispatch('toast', { text: j.self ? 'Signed out everywhere else — this session stays' : 'Signed out on every device' });
@@ -263,6 +264,7 @@ export const renderUserDetail = (
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ role }),
     }).then(async r => {
+      this.checkAuth(r);
       const j = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(j.error || ('action failed: ' + r.status));
       this.$dispatch('toast', { text: 'Role updated to ' + j.role });
@@ -288,12 +290,15 @@ ${moderatorNotes({
 })}
 
 <div class="card">
-  <h3>Comments by ${escapeHtml(u.name)}</h3>
+  <div class="card-head">
+    <h3>Comments by ${escapeHtml(u.name)}</h3>
+    <a class="btn" href="/admin/queue?status=all&user_id=${encodeURIComponent(u.id)}">Open in queue →</a>
+  </div>
   <p class="muted">All statuses, newest first.</p>
-  <table>
+  <div class="table-wrap"><table>
     <thead><tr><th>Status</th><th>When</th><th>Post</th><th>Body</th><th></th></tr></thead>
     <tbody>${commentsHtml}</tbody>
-  </table>
+  </table></div>
   <div class="pager">${next}</div>
 </div>
 

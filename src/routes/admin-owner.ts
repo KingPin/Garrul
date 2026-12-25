@@ -39,12 +39,34 @@ const PAGE = `<!doctype html>
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="referrer" content="no-referrer">
 <meta name="robots" content="noindex">
-<title>Owner sign-in</title>
-<style>body{font:16px system-ui,sans-serif;max-width:28rem;margin:4rem auto;padding:0 1rem}button{font:inherit;padding:.6rem 1.2rem;cursor:pointer}</style>
+<title>Owner sign-in — Garrul Admin</title>
+<style>
+  :root { --bg: #f6f8fa; --surface: #ffffff; --border: #e2e7ec; --fg: #1b2733;
+          --muted: #5c6b7a; --accent: #2563eb; --accent-fg: #ffffff; --radius: 10px; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #0b0d10; --surface: #131820; --border: #1e2530; --fg: #e7eaf0;
+            --muted: #8a93a6; --accent: #6aa9ff; --accent-fg: #0b0d10; }
+  }
+  * { box-sizing: border-box; }
+  body { font-family: system-ui, -apple-system, Segoe UI, sans-serif;
+         background: var(--bg); color: var(--fg); max-width: 440px;
+         margin: 4rem auto; padding: 0 1rem; line-height: 1.55; }
+  .card { background: var(--surface); border: 1px solid var(--border);
+          border-radius: var(--radius); padding: 1.5rem; }
+  h1 { margin-top: 0; font-size: 1.35rem; }
+  p { color: var(--muted); }
+  button { font: inherit; font-weight: 600; padding: 0.6rem 1.2rem; cursor: pointer;
+           background: var(--accent); color: var(--accent-fg); border: 0;
+           border-radius: 7px; }
+  button:hover { filter: brightness(1.06); }
+  button:disabled { opacity: 0.6; cursor: not-allowed; }
+</style>
 </head><body>
-<h1>Owner sign-in</h1>
-<p id="msg">Sign in to the Garrul admin area as the owner.</p>
-<button id="go" type="button" hidden>Sign in as owner</button>
+<div class="card">
+  <h1>Owner sign-in</h1>
+  <p id="msg">Sign in to the Garrul admin area as the owner.</p>
+  <button id="go" type="button" hidden>Sign in as owner</button>
+</div>
 <script src="/admin/owner/app.js"></script>
 </body></html>`;
 

@@ -1,6 +1,6 @@
 import type { Subscription } from "../../db/queries";
 import { renderHostFilter } from "../components/host-filter";
-import { escapeHtml, formatTs, jsLiteral } from "../escape";
+import { escapeHtml, formatTime, jsLiteral } from "../escape";
 
 export type SubscriptionsFilters = {
 	q: string;
@@ -74,10 +74,10 @@ export const renderSubscriptions = (
 					(s) => `
 <tr x-data="{ busy: false }">
   <td>${statusPill(s)}</td>
-  <td class="muted">${formatTs(s.created_at)}</td>
+  <td class="muted">${formatTime(s.created_at)}</td>
   <td><code>${escapeHtml(s.email)}</code></td>
   <td><code>${escapeHtml(s.post_slug)}</code></td>
-  <td class="muted">${formatTs(s.last_notified_at)}</td>
+  <td class="muted">${formatTime(s.last_notified_at)}</td>
   <td class="actions">${actionButtons(s)}</td>
 </tr>`,
 				)
@@ -93,15 +93,28 @@ export const renderSubscriptions = (
 		? `${firstLink}<a href="${nextHref}">Next →</a>`
 		: `${firstLink}<span class="muted">end</span>`;
 
+	const hasFilters = Boolean(
+		filters.q ||
+			filters.post_slug ||
+			filters.confirmed ||
+			filters.unsubscribed ||
+			filters.host,
+	);
+
 	return `
-<form class="filter-bar queue-filter" method="get" action="/admin/subscriptions">
-  <input type="text" name="q" placeholder="email search" value="${escapeHtml(filters.q)}">
-  <input type="text" name="post_slug" placeholder="post slug" value="${escapeHtml(filters.post_slug)}">
-  <select name="confirmed">${selOpts("confirmed", filters.confirmed)}</select>
-  <select name="unsubscribed">${selOpts("unsubscribed", filters.unsubscribed)}</select>
-  ${renderHostFilter({ hosts, selected: filters.host })}
+<form class="filter-bar queue-filters" method="get" action="/admin/subscriptions">
+  <label>Email
+    <input type="text" name="q" placeholder="email search" value="${escapeHtml(filters.q)}"></label>
+  <label>Post
+    <input type="text" name="post_slug" placeholder="post slug" value="${escapeHtml(filters.post_slug)}"></label>
+  <label>Confirmation
+    <select name="confirmed">${selOpts("confirmed", filters.confirmed)}</select></label>
+  <label>State
+    <select name="unsubscribed">${selOpts("unsubscribed", filters.unsubscribed)}</select></label>
+  <label>Domain
+    ${renderHostFilter({ hosts, selected: filters.host })}</label>
   <button type="submit">Filter</button>
-  <a href="/admin/subscriptions" class="muted">clear</a>
+  ${hasFilters ? '<a href="/admin/subscriptions" class="muted">clear</a>' : ""}
 </form>
 
 <div class="card" x-data="{
@@ -111,6 +124,7 @@ export const renderSubscriptions = (
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ action }),
     }).then(async r => {
+      this.checkAuth(r);
       const j = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(j.error || ('failed: ' + r.status));
       this.$dispatch('toast', { text: action === 'unsubscribe' ? 'Unsubscribed' : 'Confirmation resent' });
@@ -120,12 +134,12 @@ export const renderSubscriptions = (
     });
   }
 }">
-  <table>
+  <div class="table-wrap"><table>
     <thead><tr>
       <th>Status</th><th>Subscribed</th><th>Email</th><th>Post</th><th>Last notified</th><th>Actions</th>
     </tr></thead>
     <tbody>${trs}</tbody>
-  </table>
+  </table></div>
   <div class="pager">${next}</div>
 </div>`;
 };

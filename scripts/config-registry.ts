@@ -718,10 +718,10 @@ export const CONFIG_REGISTRY: ConfigEntry[] = [
 		required: false,
 		group: "Anti-spam",
 		adminEditable: true,
-		hint: 'Workers AI classifier model: "clef-flash" (default) or "clef"',
+		hint: 'Workers AI classifier model: "clef-flash" (default) or "clef-2" (legacy "clef" maps to "clef-2")',
 		description:
-			"Optional. With `SPAM_PROVIDER=workers-ai`, which Cloudflare Clef model classifies comments: `clef-flash` (9B, cheapest) or `clef` (27B, about 6× the neurons per comment). Any other value resolves to `clef-flash`. Ignored for other providers.",
-		example: "clef",
+			"Optional. With `SPAM_PROVIDER=workers-ai`, which Cloudflare Clef model classifies comments: `clef-flash` (9B, cheapest) or `clef-2` (Qwen4 MoE, up to 2.7× faster than legacy Clef, about 6× the neurons per comment at the same $0.24/M input-token rate). Legacy `clef` automatically maps to `clef-2`; any other value resolves to `clef-flash`. Ignored for other providers.",
+		example: "clef-2",
 		addedIn: "2.41.0",
 	},
 	{

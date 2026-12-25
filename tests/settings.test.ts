@@ -901,9 +901,16 @@ describe("loadStrings", () => {
 		});
 	});
 
-	it("resolves SPAM_AI_MODEL to its canonical Clef name", async () => {
-		const { env } = mkEnv({}, { SPAM_AI_MODEL: "CLEF" });
-		expect((await loadStrings(env)).spam_ai_model).toBe("clef");
+	it("resolves SPAM_AI_MODEL to its canonical Clef name and auto-maps legacy clef to clef-2", async () => {
+		const { env: env2 } = mkEnv({}, { SPAM_AI_MODEL: "CLEF-2" });
+		expect((await loadStrings(env2)).spam_ai_model).toBe("clef-2");
+		const { env: legacy } = mkEnv({}, { SPAM_AI_MODEL: "CLEF" });
+		expect((await loadStrings(legacy)).spam_ai_model).toBe("clef-2");
+	});
+
+	it("auto-maps a stored legacy clef row to clef-2", async () => {
+		const { env } = mkEnv({ spam_ai_model: "clef" });
+		expect((await loadStrings(env)).spam_ai_model).toBe("clef-2");
 	});
 
 	it("falls back to clef-flash for a model outside the whitelist", async () => {

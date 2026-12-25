@@ -180,7 +180,30 @@ describe("renderQueue", () => {
 		expect(html).toContain('name="reported" value="1"');
 		expect(html).not.toContain('name="status"');
 		// Clear returns to the reported tab rather than dropping to status view.
-		expect(html).toContain('href="/admin/queue?reported=1"');
+		expect(html).toContain('href="/admin/queue?reported=1" class="muted">clear</a>');
+	});
+
+	it("omits the clear link on the reported tab when no other filter is active", () => {
+		const html = renderQueue([], { ...emptyQueueFilters, reported: true }, null);
+		expect(html).not.toContain(">clear</a>");
+	});
+
+	it("renders context-aware bulk buttons per tab status", () => {
+		const approved = renderQueue([makeComment({ status: "approved" })], { ...emptyQueueFilters, status: "approved" }, null);
+		expect(approved).not.toContain("bulk('approve')");
+		expect(approved).toContain("bulk('spam')");
+		const spam = renderQueue([makeComment({ status: "spam" })], { ...emptyQueueFilters, status: "spam" }, null);
+		expect(spam).toContain("bulk('restore')");
+		expect(spam).not.toContain("bulk('spam')");
+		const deleted = renderQueue([makeComment({ status: "deleted" })], { ...emptyQueueFilters, status: "deleted" }, null);
+		expect(deleted).toContain("bulk('restore')");
+		expect(deleted).not.toContain("bulk('delete')");
+	});
+
+	it("renders the page-cleared state when rows exist", () => {
+		const html = renderQueue([makeComment()], emptyQueueFilters, "1700000000000|01HXX0");
+		expect(html).toContain("Page cleared.");
+		expect(html).toContain("Next page →");
 	});
 
 	// On phones the filters fold behind a button. One that is narrowing the
@@ -905,7 +928,11 @@ describe("renderSettings field-name contract", () => {
 		for (const key of TEXT_KEYS) {
 			expect(seeded).toContain(`&quot;${key}&quot;:&quot;${seedFor(key)}&quot;`);
 		}
-		expect(seeded).toContain("texts: this.texts");
+		expect(seeded).toContain("if (Object.keys(t).length) payload.texts = t;");
+		expect(seeded).toContain("JSON.stringify(payload)");
+		expect(seeded).toContain("syncTabFromHash()");
+		expect(seeded).toContain('role="tabpanel"');
+		expect(seeded).toContain("overridden['comments_enabled']");
 	});
 
 	// `texts` is the first settings group whose value is arbitrary operator
@@ -1169,8 +1196,61 @@ describe("saved-reply variables in the queue reply modal", () => {
 
 	it("feeds the modal's scope into the composer's substitution", () => {
 		const html = renderQueue([makeComment()], emptyQueueFilters, null);
-		expect(html).toContain("authorName = $event.detail.name || ''");
+		expect(html).toContain("this.authorName = d.name || ''");
 		expect(html).toContain("name: authorName, post: postTitle");
+		expect(html).toContain('<dialog class="reply-modal"');
+		expect(html).toContain("undoRow(");
+	});
+
+	it("omits Undo for delete and deleted prev_status and forwards expectedStatus on undo", () => {
+		const html = renderQueue([makeComment()], emptyQueueFilters, null);
+		expect(html).toContain("action !== 'delete' && action !== 'approve_and_dismiss'");
+		expect(html).toContain("res.prev_status !== 'deleted' && res.prev_status !== res.status");
+		expect(html).toContain("expectedStatus: res.status");
+		expect(html).toContain("this.act(d.id, rev, d.expectedStatus)");
+		expect(html).not.toContain("deleted: 'delete'");
+	});
+
+	it("hides Keep & dismiss for deleted and spam comments in reported queue view", () => {
+		const deletedHtml = renderQueue(
+			[makeComment({ status: "deleted" })],
+			{ ...emptyQueueFilters, status: "all", reported: true },
+			null,
+			new Map(),
+			[],
+			null,
+			{ "01HXX000000000000000000001": 1 },
+		);
+		expect(deletedHtml).not.toContain("Keep &amp; dismiss");
+
+		const spamHtml = renderQueue(
+			[makeComment({ status: "spam" })],
+			{ ...emptyQueueFilters, status: "all", reported: true },
+			null,
+			new Map(),
+			[],
+			null,
+			{ "01HXX000000000000000000001": 1 },
+		);
+		expect(spamHtml).not.toContain("Keep &amp; dismiss");
+
+		const pendingHtml = renderQueue(
+			[makeComment({ status: "pending" })],
+			{ ...emptyQueueFilters, status: "all", reported: true },
+			null,
+			new Map(),
+			[],
+			null,
+			{ "01HXX000000000000000000001": 1 },
+		);
+		expect(pendingHtml).toContain("Keep &amp; dismiss");
+	});
+
+	it("renders bounded 99+ badges on pending and reported tabs only", () => {
+		const html = renderQueue([], emptyQueueFilters, null, new Map(), [], null, {}, "", { comment: {}, user: {} }, undefined, true, false, { pending: 5, reported: 100 });
+		expect(html).toContain('pending <span class="tab-count">5</span>');
+		expect(html).toContain('reported <span class="tab-count">99+</span>');
+		expect(html).not.toContain('approved <span class="tab-count">');
 	});
 });
 
@@ -1342,6 +1422,129 @@ describe("comment detail reply composer", () => {
 			detail({ post_title: null, post_slug: "hello-world" }),
 		);
 		expect(html).toContain("post: &quot;hello-world&quot;");
+	});
+
+	it("forwards parent scope this.reason in the ban author handler", () => {
+		const html = renderCommentDetail(
+			detail({ author_is_banned: false, user_id: "01HUSR000000000000000000B" }),
+			true,
+			"01HUSR000000000000000000A",
+		);
+		expect(html).toContain("typeof this.reason === 'string' && this.reason.trim()");
+		expect(html).not.toContain("typeof reason === 'string'");
+	});
+
+	it("hides Keep & dismiss reports for deleted and spam comments", () => {
+		const openReport = [
+			{
+				id: "r1",
+				comment_id: "01HXX000000000000000000001",
+				reporter_user_id: null,
+				reporter_ip_hash: "ip",
+				reason: "bad",
+				status: "open" as const,
+				created_at: 1,
+			},
+		];
+		expect(
+			renderCommentDetail({ ...detail({ status: "deleted" }), reports: openReport }),
+		).not.toContain("Keep &amp; dismiss reports");
+		expect(
+			renderCommentDetail({ ...detail({ status: "spam" }), reports: openReport }),
+		).not.toContain("Keep &amp; dismiss reports");
+		const pendingHtml = renderCommentDetail({
+			...detail({ status: "pending" }),
+			reports: openReport,
+		});
+		expect(pendingHtml).toContain("Keep &amp; dismiss reports");
+		expect(pendingHtml).toContain(`<div x-data="{ reason: '' }">`);
+		expect(pendingHtml).toContain("const trimmed = typeof this.reason === 'string' ? this.reason.trim() : '';");
+		expect(pendingHtml).toContain("const payload = trimmed ? { reason: trimmed } : {};");
+		expect(pendingHtml).toContain("body: JSON.stringify(payload)");
+		// reportsSection must sit inside the shared reason scope so `this.reason` resolves.
+		const scopeStart = pendingHtml.indexOf(`<div x-data="{ reason: '' }">`);
+		const resolveIdx = pendingHtml.indexOf("/reports/resolve");
+		const verdictsIdx = pendingHtml.indexOf("<h3>Spam verdicts</h3>");
+		expect(scopeStart).toBeGreaterThan(-1);
+		expect(resolveIdx).toBeGreaterThan(scopeStart);
+		if (verdictsIdx !== -1) expect(resolveIdx).toBeLessThan(verdictsIdx);
+	});
+
+	it("preserves in-flight settings edits and blocks overlapping saves", async () => {
+		const env = {
+			ALLOWED_ORIGINS: "https://blog.example.com",
+			PUBLIC_BASE_URL: "https://comments.example.com",
+		} as unknown as Bindings;
+		const flags = Object.fromEntries(FLAG_KEYS.map((k) => [k, false])) as ResolvedFlags;
+		const numbers = Object.fromEntries(NUMBER_KEYS.map((k) => [k, 10])) as ResolvedNumbers;
+		const strings = Object.fromEntries(
+			STRING_KEYS.map((k) => [k, stringDefault(k)]),
+		) as ResolvedStrings;
+		const texts = Object.fromEntries(TEXT_KEYS.map((k) => [k, ""])) as ResolvedTexts;
+		const html = renderSettings(env, flags, numbers, strings, texts);
+		expect(html).toContain("if (this.busy) return;");
+		expect(html).toContain("if (cur[k] === sent[k]) cur[k] = v;");
+
+		// Extract the root x-data expression, decode HTML entities, and run save()
+		// against a deferred fetch to prove an edit made mid-flight survives.
+		const m = html.match(/<div x-data="([^"]+)"/);
+		expect(m).toBeTruthy();
+		const decode = (s: string) =>
+			s
+				.replace(/&quot;/g, '"')
+				.replace(/&#39;/g, "'")
+				.replace(/&lt;/g, "<")
+				.replace(/&gt;/g, ">")
+				.replace(/&amp;/g, "&");
+		const expr = decode(m![1]!);
+		let resolveFetch!: (res: unknown) => void;
+		const fetchCalls: unknown[] = [];
+		const mockFetch = (_url: string, opts: unknown) => {
+			fetchCalls.push(opts);
+			return new Promise((r) => {
+				resolveFetch = r;
+			});
+		};
+		const state = new Function("fetch", `return (${expr});`)(mockFetch) as {
+			busy: boolean;
+			dirty: boolean;
+			nums: Record<string, number>;
+			initialNums: Record<string, number>;
+			flags: Record<string, boolean>;
+			initialFlags: Record<string, boolean>;
+			strs: Record<string, string>;
+			initialStrs: Record<string, string>;
+			texts: Record<string, string>;
+			initialTexts: Record<string, string>;
+			overridden: Record<string, boolean>;
+			checkAuth: (r: unknown) => unknown;
+			$dispatch: () => void;
+			save: () => Promise<void>;
+		};
+		state.checkAuth = (r) => r;
+		state.$dispatch = () => {};
+
+		state.nums.comments_per_page = 20;
+		const savePromise = state.save();
+		expect(state.busy).toBe(true);
+		// Second overlapping submit (e.g. Enter key) is ignored.
+		await state.save();
+		expect(fetchCalls).toHaveLength(1);
+
+		// Operator changes the same field again before the first response returns.
+		state.nums.comments_per_page = 35;
+		resolveFetch({
+			ok: true,
+			status: 200,
+			json: async () => ({ numbers: { comments_per_page: 20 } }),
+		});
+		await savePromise;
+
+		expect(state.nums.comments_per_page).toBe(35);
+		expect(state.initialNums.comments_per_page).toBe(20);
+		expect(state.overridden.comments_per_page).toBe(true);
+		expect(state.dirty).toBe(true);
+		expect(state.busy).toBe(false);
 	});
 });
 

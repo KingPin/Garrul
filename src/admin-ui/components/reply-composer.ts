@@ -82,7 +82,7 @@ export const replyComposer = (o: ReplyComposerOptions): string => {
   async loadReplies() {
     if (this.loadedReplies) return;
     try {
-      const r = await fetch('/admin/api/saved-replies', { headers: { accept: 'application/json' } });
+      const r = this.checkAuth(await fetch('/admin/api/saved-replies', { headers: { accept: 'application/json' } }));
       if (!r.ok) throw new Error('Could not load saved replies');
       const j = await r.json();
       this.replies = Array.isArray(j.replies) ? j.replies : [];
@@ -116,6 +116,7 @@ export const replyComposer = (o: ReplyComposerOptions): string => {
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ body_md: this.body }),
       });
+      this.checkAuth(r);
       if (!r.ok) {
         const j = await r.json().catch(() => ({}));
         throw new Error(j.error || ('Preview failed: ' + r.status));
@@ -136,6 +137,7 @@ export const replyComposer = (o: ReplyComposerOptions): string => {
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ body_md: this.body, saved_reply_id: this.savedReplyId, notify: this.notify, as_staff: this.asStaff }),
       });
+      this.checkAuth(r);
       if (!r.ok) {
         const j = await r.json().catch(() => ({}));
         throw new Error(j.error || ('Post failed: ' + r.status));
@@ -156,6 +158,7 @@ export const replyComposer = (o: ReplyComposerOptions): string => {
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ title: this.saveTitle, body_md: this.body, scope: this.saveScope }),
       });
+      this.checkAuth(r);
       if (!r.ok) {
         const j = await r.json().catch(() => ({}));
         throw new Error(j.error || ('Save failed: ' + r.status));

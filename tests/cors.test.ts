@@ -8,7 +8,7 @@
 import { describe, it, expect } from "vitest";
 import { Hono } from "hono";
 import type { MiddlewareHandler } from "hono";
-import { corsAndCsrf } from "../src/lib/cors";
+import { corsAndCsrf, isSelfOriginFormPath } from "../src/lib/cors";
 
 type Outcome =
 	| { kind: "blocked"; status: number; body: unknown }
@@ -469,6 +469,73 @@ describe("corsAndCsrf — Origin allowlist on /api/*", () => {
 		it("an unrelated no-Origin POST is still rejected", async () => {
 			const res = await call("/api/v1/comments", "POST");
 			expect(res.status).toBe(403);
+		});
+	});
+
+	describe("same-origin POST for /api/v1/auth/signout", () => {
+		const env = { ALLOWED_ORIGINS: "https://blog.example.com" };
+		const SELF = "http://localhost";
+
+		const mkApp = () => {
+			const app = new Hono();
+			app.use("*", corsAndCsrf());
+			app.all("*", (c) => c.json({ ok: true }));
+			return app;
+		};
+
+		const call = async (
+			path: string,
+			method: string,
+			origin?: string,
+		): Promise<Response> =>
+			await mkApp().request(
+				path,
+				{ method, headers: origin ? { origin } : {} },
+				env,
+			);
+
+		it("POST /api/v1/auth/signout with Worker's own Origin passes when not in ALLOWED_ORIGINS", async () => {
+			const res = await call("/api/v1/auth/signout", "POST", SELF);
+			expect(res.status).toBe(200);
+		});
+
+		it("POST /api/v1/auth/signout/ tolerates a trailing slash", async () => {
+			const res = await call("/api/v1/auth/signout/", "POST", SELF);
+			expect(res.status).toBe(200);
+		});
+
+		it("POST /api/v1/auth/signout with an ALLOWED_ORIGINS origin passes with CORS headers", async () => {
+			const res = await call(
+				"/api/v1/auth/signout",
+				"POST",
+				"https://blog.example.com",
+			);
+			expect(res.status).toBe(200);
+			expect(res.headers.get("access-control-allow-origin")).toBe(
+				"https://blog.example.com",
+			);
+		});
+
+		it("POST /api/v1/auth/signout with a hostile Origin or missing Origin returns 403", async () => {
+			expect(
+				(await call("/api/v1/auth/signout", "POST", "https://evil.example.com"))
+					.status,
+			).toBe(403);
+			expect((await call("/api/v1/auth/signout", "POST")).status).toBe(403);
+		});
+
+		it("GET /api/v1/auth/signout with self-origin returns 403 (POST-only)", async () => {
+			expect((await call("/api/v1/auth/signout", "GET", SELF)).status).toBe(403);
+		});
+
+		it("POST /api/v1/auth/signout/extra with self-origin returns 403 (anchored)", async () => {
+			expect(
+				(await call("/api/v1/auth/signout/extra", "POST", SELF)).status,
+			).toBe(403);
+		});
+
+		it("isSelfOriginFormPath remains false for /api/v1/auth/signout", () => {
+			expect(isSelfOriginFormPath("/api/v1/auth/signout")).toBe(false);
 		});
 	});
 

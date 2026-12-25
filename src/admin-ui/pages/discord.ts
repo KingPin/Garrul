@@ -1,4 +1,4 @@
-import { escapeHtml, formatTs } from "../escape";
+import { escapeHtml, formatTime } from "../escape";
 
 export type DiscordPageData = {
 	/** DISCORD_BOT_TOKEN and DISCORD_PUBLIC_KEY are both set. */
@@ -73,6 +73,7 @@ const settingsCard = (d: DiscordPageData): string => {
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify(this.f),
       });
+      this.checkAuth(r);
       const j = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(j.error || ('failed: ' + r.status));
       this.$dispatch('toast', { text: 'Discord settings saved' });
@@ -89,6 +90,7 @@ const settingsCard = (d: DiscordPageData): string => {
         headers: { 'content-type': 'application/json' },
         body: '{}',
       });
+      this.checkAuth(r);
       const j = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(j.error ? (j.error + (j.status ? ' (' + j.status + ')' : '')) : ('failed: ' + r.status));
       this.$dispatch('toast', { text: 'Slash commands registered' });
@@ -131,6 +133,7 @@ const linkedCard = (d: DiscordPageData): string => {
         method: 'DELETE',
         headers: { 'content-type': 'application/json' },
       });
+      this.checkAuth(r);
       const j = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(j.error || ('failed: ' + r.status));
       this.$dispatch('toast', { text: 'Discord account unlinked' });
@@ -143,7 +146,7 @@ const linkedCard = (d: DiscordPageData): string => {
 	return `
 <div class="card" x-data="${alpine(init)}">
   <h3 style="margin-top:0">Your linked account</h3>
-  <p class="muted">Linked ${formatTs(link.linked_at)}. Buttons and slash commands run under your account, with your current role.</p>
+  <p class="muted">Linked ${formatTime(link.linked_at)}. Buttons and slash commands run under your account, with your current role.</p>
   <p><button class="bad" :disabled="busy" @click="unlink()">Unlink Discord</button></p>
 </div>`;
 };
@@ -161,6 +164,7 @@ const linkCard = (): string => {
         headers: { 'content-type': 'application/json' },
         body: '{}',
       });
+      this.checkAuth(r);
       const j = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(j.error || ('failed: ' + r.status));
       this.code = j.code;

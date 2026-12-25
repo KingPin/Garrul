@@ -244,7 +244,7 @@ between the two is a build error, not a silent misclassification.
 | `SPAM_LINK_THRESHOLD` | var | Optional. Flag a comment to `pending` when it contains more than N URLs. Unset (or `-1`) = off; `0` flags any comment containing a link. Tripped signals never silently drop a comment — they route it to the admin queue. | `3` | `wrangler.toml` default; **Admin → Settings** overrides |
 | `SPAM_HONEYPOT_MIN_MS` | var | Optional. Flag a comment to `pending` when the form was submitted faster than N milliseconds. Pair with `SPAM_FORM_TS_SECRET` — without it the timestamp is unsigned and the check is skipped. Unset or `0` = off. | `1500` | `wrangler.toml` default; **Admin → Settings** overrides |
 | `SPAM_AI_THRESHOLD` | var | Optional. With `SPAM_PROVIDER=workers-ai` or `decisions`, flag a comment to `pending` when the Clef classifier rates it at least N percent likely to be spam. `1`–`100`; unset = `70`. Ignored for `akismet`. | `70` | `wrangler.toml` default; **Admin → Settings** overrides |
-| `SPAM_AI_MODEL` | var | Optional. With `SPAM_PROVIDER=workers-ai`, which Cloudflare Clef model classifies comments: `clef-flash` (9B, cheapest) or `clef` (27B, about 6× the neurons per comment). Any other value resolves to `clef-flash`. Ignored for other providers. | `clef` | `wrangler.toml` default; **Admin → Settings** overrides |
+| `SPAM_AI_MODEL` | var | Optional. With `SPAM_PROVIDER=workers-ai`, which Cloudflare Clef model classifies comments: `clef-flash` (9B, cheapest) or `clef-2` (Qwen4 MoE, up to 2.7× faster than legacy Clef, about 6× the neurons per comment at the same $0.24/M input-token rate). Legacy `clef` automatically maps to `clef-2`; any other value resolves to `clef-flash`. Ignored for other providers. | `clef-2` | `wrangler.toml` default; **Admin → Settings** overrides |
 | `SPAM_FIRST_COMMENT_MODERATE` | var | Optional. Route a new author's comments to `pending` until one is approved. Unset = off. | `true` | `wrangler.toml` default; **Admin → Settings** overrides |
 | `CF_ACCOUNT_ID` | var | Optional. Cloudflare account ID; paired with `CF_API_TOKEN` to enable the `/admin/usage` analytics page. | `0123abcd...` | `wrangler.toml` `[vars]` (or `wrangler secret put`; both work) |
 | `CF_API_TOKEN` | secret | Optional. Cloudflare API token for `/admin/usage`. Least-privilege scopes: Account.Analytics:Read, Account.D1:Read, Account.Workers KV Storage:Read. The page renders setup instructions when either value is unset. | `...` | `wrangler secret put` / `.dev.vars` |
@@ -384,8 +384,8 @@ ignores them behaves exactly as before.
   the post row, and never changes** — `data-published` arrives on an
   unauthenticated comment POST, and an old enough value closes the thread
   permanently, so a later request is not allowed to supply or move it. The only
-  repair path today is direct D1 SQL on `posts.published_at`; an admin edit
-  surface for the anchor is a separate backlog item. The practical consequence: if a reaction, a
+  repair path is `/admin/posts` (admin-only metadata edit for `title`, `url`,
+  and `published_at`). The practical consequence: if a reaction, a
   page vote or an admin pre-close created the row before the first comment, that
   slug keeps the first-engagement anchor even once `data-published` starts
   arriving. It closes later than you asked, never earlier. A closed thread hides
@@ -433,11 +433,11 @@ default, server-side clamped), edited from **Settings → Moderation**.
   probability at which the `workers-ai` classifier (Clef) or the
   `decisions` provider queues a comment. No `0`: that would queue everything.
   Ignored for `akismet`. The probability lands in `spam_verdicts.score`.
-- `SPAM_AI_MODEL` — `clef-flash` (default) or `clef`, matched
-  case-insensitively. Anything else resolves to `clef-flash`, so a typo never
-  turns the classifier off and no other Workers AI model can be reached. Only
-  read by the `workers-ai` provider. `spam_verdicts.raw.model` records which
-  model decided.
+- `SPAM_AI_MODEL` — `clef-flash` (default) or `clef-2`, matched
+  case-insensitively. Legacy `clef` automatically maps to `clef-2`. Anything
+  else resolves to `clef-flash`, so a typo never turns the classifier off and
+  no other Workers AI model can be reached. Only read by the `workers-ai`
+  provider. `spam_verdicts.raw.model` records which model decided.
 - `SPAM_DECISIONS_MODEL` — free-form model id for the `decisions` provider,
   up to 200 characters, as the endpoint names it. The Settings page row
   (`spam_decisions_model`) overrides it so operators can compare models

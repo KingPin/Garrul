@@ -332,6 +332,19 @@ describe("POST /admin/settings — string writes", () => {
 		expect(res.status).toBe(400);
 	});
 
+	it("accepts clef-2 and auto-maps legacy clef to clef-2", async () => {
+		const { env, runs } = mkEnv();
+		const r1 = await postSettings(env, { strings: { spam_ai_model: "clef-2" } });
+		expect(r1.status).toBe(200);
+		expect(settingWrites(runs)).toContainEqual(["spam_ai_model", "clef-2"]);
+
+		const { env: env2, runs: runs2 } = mkEnv();
+		const r2 = await postSettings(env2, { strings: { spam_ai_model: "CLEF" } });
+		expect(r2.status).toBe(200);
+		expect(await r2.json()).toMatchObject({ strings: { spam_ai_model: "clef-2" } });
+		expect(settingWrites(runs2)).toContainEqual(["spam_ai_model", "clef-2"]);
+	});
+
 	it("ignores unknown string keys (whitelist)", async () => {
 		const { env, runs } = mkEnv();
 		const res = await postSettings(env, {

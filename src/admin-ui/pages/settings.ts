@@ -48,7 +48,7 @@ const VOCAB_SEED = JSON.stringify(
 const renderKindChips = (key: ReactionKindsKey, label: string, help: string): string => `
 <div class="field-stack">
   <span class="field-text">
-    <strong>${escapeHtml(label)}</strong>
+    <strong>${escapeHtml(label)} <span class="pill override-pill" x-show="overridden['${key}']" x-cloak title="Overridden in database (takes precedence over env/default)">overridden</span></strong>
     <span class="muted">${help}</span>
   </span>
   <input type="hidden" name="${key}" x-model="texts.${key}">
@@ -313,6 +313,7 @@ export const renderSettings = (
 	numbers: ResolvedNumbers,
 	strings: ResolvedStrings,
 	texts: ResolvedTexts,
+	overriddenKeys: ReadonlySet<string> = new Set(),
 ): string => {
 	const rows: [string, string][] = [
 		["ENV", env.ENV ?? "(unset)"],
@@ -359,6 +360,7 @@ export const renderSettings = (
 			model: `flags.${f.key}`,
 			label: f.label,
 			help: f.help,
+			overrideKey: f.key,
 		}),
 	).join("");
 
@@ -373,6 +375,7 @@ export const renderSettings = (
 			max: b.max,
 			label: f.label,
 			help: f.help,
+			overrideKey: f.key,
 		});
 	};
 	const numberInputs = NUMBER_META.map(stepper).join("");
@@ -386,6 +389,7 @@ export const renderSettings = (
 			model: `flags.${f.key}`,
 			label: f.label,
 			help: f.help,
+			overrideKey: f.key,
 		}),
 	).join("");
 
@@ -407,6 +411,7 @@ export const renderSettings = (
 		options: localeOptions(),
 		label: "Language",
 		help: "Language for the widget, the Atom feed and notification emails. Comment text is never translated. An embed can override this per-page with data-lang. \"Follow the page\" reads the host page's <html lang> — reviewed translations only, so a machine-translated language has to be chosen here or on the embed.",
+		overrideKey: "default_locale",
 	});
 
 	// The muted-words list. Caps come from the matcher's own exports rather than
@@ -433,6 +438,7 @@ export const renderSettings = (
 		],
 		label: "Default order",
 		help: "Order top-level comments load in. Readers can still switch order themselves; this is only where they start. \"Top\" needs voting enabled — with voting off it serves newest first instead, and your choice here is kept for if you turn voting back on.",
+		overrideKey: "default_sort",
 	});
 
 	// Which Clef model the classifier calls. Lives with the threshold on the
@@ -443,10 +449,15 @@ export const renderSettings = (
 		model: "strs.spam_ai_model",
 		options: [
 			{ value: "clef-flash", label: "Clef-flash — 9B, cheapest (default)" },
-			{ value: "clef", label: "Clef — 27B, about 6× the cost per comment" },
+			{
+				value: "clef-2",
+				label:
+					"Clef 2 — Qwen4 MoE, up to 2.7× faster than legacy Clef (~6× Clef-flash cost)",
+			},
 		],
 		label: "AI classifier model",
-		help: "Only used when SPAM_PROVIDER is workers-ai. Clef-flash costs roughly 1–3 neurons per comment, so the 10,000 free neurons a day cover a few thousand comments. Clef costs roughly 6–20, which covers about 500–1,500. Past the free allowance on the Free plan, checks fail and comments post without an AI check. Clef is also slower; a check that runs past 5 seconds counts as no opinion. Usage shows the measured average per call.",
+		help: "Only used when SPAM_PROVIDER is workers-ai. Clef-flash costs roughly 1–3 neurons per comment, so the 10,000 free neurons a day cover a few thousand comments. Clef 2 ($0.24/M input tokens, no output charge) costs roughly 6–20 neurons per comment, covering about 500–1,500 comments a day. Past the free allowance on the Free plan, checks fail and comments post without an AI check; a check past 5 seconds counts as no opinion. Legacy SPAM_AI_MODEL=\"clef\" is automatically mapped to clef-2. Usage shows the measured average per call.",
+		overrideKey: "spam_ai_model",
 	});
 
 	// The BYOK model is free-form, so it is a text setting, not a select. It
@@ -463,6 +474,7 @@ export const renderSettings = (
 		rows: 1,
 		maxlength: SPAM_DECISIONS_MODEL_MAX,
 		placeholder: "~typesafe/jev-latest",
+		overrideKey: "spam_decisions_model",
 	});
 
 	const blocklistTextarea = renderTextarea({
@@ -485,6 +497,7 @@ export const renderSettings = (
 		rows: 10,
 		maxlength: MAX_TEXT_SETTING_CHARS,
 		placeholder: "viagra\n*casino*\nt.me/*",
+		overrideKey: "spam_blocklist",
 	});
 
 	const reservedNamesTextarea = renderTextarea({
@@ -502,6 +515,7 @@ export const renderSettings = (
 		rows: 4,
 		maxlength: MAX_TEXT_SETTING_CHARS,
 		placeholder: "Site Admin\nModerator",
+		overrideKey: "reserved_names",
 	});
 
 	const securityContactTextarea = renderTextarea({
@@ -515,6 +529,7 @@ export const renderSettings = (
 		rows: 2,
 		maxlength: MAX_TEXT_SETTING_CHARS,
 		placeholder: "security@example.com",
+		overrideKey: "security_contact",
 	});
 
 	const staffLabelTextarea = renderTextarea({
@@ -527,6 +542,7 @@ export const renderSettings = (
 		rows: 1,
 		maxlength: STAFF_BADGE_LABEL_MAX,
 		placeholder: "Staff",
+		overrideKey: "staff_badge_label",
 	});
 
 	const commentKindChips = renderKindChips(
@@ -560,15 +576,56 @@ export const renderSettings = (
 			`${jsLiteralRaw(k)}:${jsLiteralRaw(isReactionKindsKey(k) ? reactionKinds(texts, k).join(",") : texts[k])}`,
 	).join(",")}}`;
 
+	const overriddenMap = JSON.stringify(
+		Object.fromEntries([...overriddenKeys].map((k) => [k, true])),
+	);
+	const validTabs = JSON.stringify(TABS.map((t) => t.id));
+
 	return `
 <div x-data="{
+  validTabs: ${escapeHtml(validTabs)},
   tab: 'features',
   busy: false,
   flags: ${escapeHtml(initial)},
   nums: ${escapeHtml(numInitial)},
   strs: ${escapeHtml(strInitial)},
   texts: ${escapeHtml(textInitial)},
+  initialFlags: ${escapeHtml(initial)},
+  initialNums: ${escapeHtml(numInitial)},
+  initialStrs: ${escapeHtml(strInitial)},
+  initialTexts: ${escapeHtml(textInitial)},
+  overridden: ${escapeHtml(overriddenMap)},
   vocab: ${escapeHtml(VOCAB_SEED)},
+  init() {
+    this.syncTabFromHash();
+    this.$watch('tab', (v) => {
+      if (location.hash.slice(1) !== v) history.replaceState(null, '', '#' + v);
+    });
+  },
+  syncTabFromHash() {
+    const h = (location.hash || '').slice(1);
+    if (this.validTabs.includes(h)) this.tab = h;
+  },
+  diffGroup(cur, init) {
+    const out = {};
+    for (const k of Object.keys(cur)) {
+      if (cur[k] !== init[k]) out[k] = cur[k];
+    }
+    return out;
+  },
+  changedPayload() {
+    const payload = {};
+    const f = this.diffGroup(this.flags, this.initialFlags);
+    const n = this.diffGroup(this.nums, this.initialNums);
+    const s = this.diffGroup(this.strs, this.initialStrs);
+    const t = this.diffGroup(this.texts, this.initialTexts);
+    if (Object.keys(f).length) payload.flags = f;
+    if (Object.keys(n).length) payload.numbers = n;
+    if (Object.keys(s).length) payload.strings = s;
+    if (Object.keys(t).length) payload.texts = t;
+    return payload;
+  },
+  get dirty() { return Object.keys(this.changedPayload()).length > 0; },
   // The enabled kinds for one surface, parsed from its comma-joined text
   // value. hasOwnProperty, not 'in': a hand-edited row naming 'constructor'
   // must not reach vocab[kind].emoji.
@@ -622,17 +679,36 @@ export const renderSettings = (
     this.nums.auto_close_at = v ? Date.parse(v + 'T23:59:59Z') : 0;
   },
   async save() {
+    if (this.busy) return;
+    const payload = this.changedPayload();
+    if (Object.keys(payload).length === 0) return;
     this.busy = true;
     try {
       const r = await fetch('/admin/settings', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ flags: this.flags, numbers: this.nums, strings: this.strs, texts: this.texts }),
+        body: JSON.stringify(payload),
       });
+      this.checkAuth(r);
       if (!r.ok) {
         const j = await r.json().catch(() => ({}));
         throw new Error(j.error || ('Save failed: ' + r.status));
       }
+      const saved = await r.json().catch(() => ({}));
+      const apply = (group, cur, init) => {
+        const sent = payload[group] || {};
+        const got = saved[group] || {};
+        for (const k of Object.keys(sent)) {
+          const v = Object.prototype.hasOwnProperty.call(got, k) ? got[k] : sent[k];
+          if (cur[k] === sent[k]) cur[k] = v;
+          init[k] = v;
+          this.overridden[k] = true;
+        }
+      };
+      apply('flags', this.flags, this.initialFlags);
+      apply('numbers', this.nums, this.initialNums);
+      apply('strings', this.strs, this.initialStrs);
+      apply('texts', this.texts, this.initialTexts);
       this.$dispatch('toast', { text: 'Settings saved' });
     } catch (err) {
       this.$dispatch('toast', { text: err.message || 'Save failed', kind: 'bad' });
@@ -649,10 +725,15 @@ export const renderSettings = (
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ reset: true }),
       });
+      this.checkAuth(r);
       if (!r.ok) {
         const j = await r.json().catch(() => ({}));
         throw new Error(j.error || ('Reset failed: ' + r.status));
       }
+      this.initialFlags = { ...this.flags };
+      this.initialNums = { ...this.nums };
+      this.initialStrs = { ...this.strs };
+      this.initialTexts = { ...this.texts };
       this.$dispatch('toast', { text: 'Reset to defaults' });
       setTimeout(() => location.reload(), 300);
     } catch (err) {
@@ -660,22 +741,26 @@ export const renderSettings = (
       this.busy = false;
     }
   },
-}">
+}" @hashchange.window="syncTabFromHash()"
+   @beforeunload.window="if (dirty) { $event.preventDefault(); $event.returnValue = ''; }">
   ${renderTabs("tab", TABS)}
 
   <form @submit.prevent="save()">
-    <div class="card" x-show="tab === 'features'">
+    <div id="panel-features" role="tabpanel" aria-labelledby="tab-features" x-show="tab === 'features'">
+    <div class="card">
       <h2>Features</h2>
       <p class="muted">Toggle features without a redeploy. A toggle here overrides
       the matching env var (<code>VOTING_ENABLED</code>, <code>REACTIONS_ENABLED</code>,
-      …); "Reset to defaults" clears the overrides so the env vars / built-in
-      defaults apply again.</p>
+      …); only changed fields are saved. Use the reset section below to clear
+      all database overrides.</p>
       ${toggles}
       <h3>Reaction emoji</h3>
       ${commentKindChips}${pageKindChips}
     </div>
+    </div>
 
-    <div class="card" x-show="tab === 'display'" x-cloak>
+    <div id="panel-display" role="tabpanel" aria-labelledby="tab-display" x-show="tab === 'display'" x-cloak>
+    <div class="card">
       <h2>Display &amp; pagination</h2>
       <p class="muted">Control how many comments load at once and how nested
       replies collapse. Smaller values keep a busy thread from pushing the rest
@@ -684,8 +769,10 @@ export const renderSettings = (
       ${sortSelect}
       ${localeSelect}
     </div>
+    </div>
 
-    <div class="card" x-show="tab === 'moderation'" x-cloak>
+    <div id="panel-moderation" role="tabpanel" aria-labelledby="tab-moderation" x-show="tab === 'moderation'" x-cloak>
+    <div class="card">
       <h2>Moderation</h2>
       <p class="muted">The edit window, thread auto-close and community
       auto-collapse. Auto-close and auto-collapse are off by default. Closing a
@@ -700,7 +787,7 @@ export const renderSettings = (
                   x-show="nums.auto_close_at">Clear</button>
         </span>
         <span class="field-text">
-          <strong>Close all threads on</strong>
+          <strong>Close all threads on <span class="pill override-pill" x-show="overridden['auto_close_at']" x-cloak title="Overridden in database (takes precedence over env/default)">overridden</span></strong>
           <span class="muted">Instance-wide sunset: once this date passes, no
           thread accepts new comments. Leave empty to disable. Takes effect
           within a few minutes of the date passing.</span>
@@ -715,7 +802,7 @@ export const renderSettings = (
       ${staffLabelTextarea}
     </div>
 
-    <div class="card" x-show="tab === 'moderation'" x-cloak>
+    <div class="card">
       <h2>Anti-spam heuristics</h2>
       <p class="muted">Cheap local checks that run before the optional
       classifier. A tripped check never drops a comment — it routes it to the
@@ -748,7 +835,7 @@ export const renderSettings = (
       ${reservedNamesTextarea}
     </div>
 
-    <div class="card" x-show="tab === 'moderation'" x-cloak>
+    <div class="card">
       <h2>Confirmation-email ceiling</h2>
       <p class="muted">A hard cap on how much subscription-confirmation mail this
       instance will send, counted globally rather than per reader. It exists
@@ -761,7 +848,7 @@ export const renderSettings = (
       ${emailNumberInputs}
     </div>
 
-    <div class="card" x-show="tab === 'moderation'" x-cloak>
+    <div class="card">
       <h2>Privacy retention</h2>
       <p class="muted">Garrul stores a keyed hash of the commenter's IP (never
       the address itself) so you can spot a ban evader on the same network and
@@ -776,7 +863,7 @@ export const renderSettings = (
       <a href="/admin/operator">Operator</a>.</p>
     </div>
 
-    <div class="card" x-show="tab === 'moderation'" x-cloak>
+    <div class="card">
       <h2>Vulnerability disclosure</h2>
       <p class="muted">Where a security researcher should report a
       vulnerability in this instance. When set, it is published at
@@ -785,22 +872,29 @@ export const renderSettings = (
       answers 404.</p>
       ${securityContactTextarea}
     </div>
+    </div>
 
     <p class="settings-actions" x-show="tab !== 'config'">
-      <button type="submit" class="btn-primary" :disabled="busy">Save settings</button>
-      <button type="button" class="secondary" @click="reset()" :disabled="busy">Reset to defaults</button>
+      <button type="submit" class="btn-primary" :disabled="busy || !dirty">Save settings</button>
+      <span class="pill pending" x-show="dirty" x-cloak>Unsaved changes</span>
     </p>
   </form>
 
-  <div class="card" x-show="tab === 'config'" x-cloak>
+  <details class="card danger-card" x-show="tab !== 'config'">
+    <summary style="cursor:pointer;font-weight:600">Reset all overrides…</summary>
+    <p class="muted" style="margin-top:0.5rem">Clears <strong>every</strong> database override across Features, Display, and Moderation so environment variables and built-in defaults apply again.</p>
+    <button type="button" class="bad" @click="reset()" :disabled="busy">Reset all to defaults</button>
+  </details>
+
+  <div class="card" id="panel-config" role="tabpanel" aria-labelledby="tab-config" x-show="tab === 'config'" x-cloak>
     <h2>Configuration</h2>
     <p class="muted">These remain environment variables. Change them with
     <code>wrangler secret put NAME</code> (or edit <code>wrangler.toml</code>
     <code>[vars]</code> for non-secrets) and redeploy.</p>
-    <table>
+    <div class="table-wrap"><table>
       <thead><tr><th>Variable</th><th>Value</th></tr></thead>
       <tbody>${body}</tbody>
-    </table>
+    </table></div>
     <h3>Bindings</h3>
     <ul>
       <li><code>DB</code> — D1 database (comments, users, reactions, posts)</li>

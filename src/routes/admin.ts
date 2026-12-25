@@ -10,6 +10,7 @@ import { importsRoutes } from "./admin/imports";
 import { adminRouter, adminSecurityMiddleware } from "./admin/middleware";
 import { moderationRoutes } from "./admin/moderation";
 import { opbotsRoutes } from "./admin/opbots";
+import { postsRoutes } from "./admin/posts";
 import { savedRepliesRoutes } from "./admin/saved-replies";
 import { settingsRoutes } from "./admin/settings";
 import { usageRoutes } from "./admin/usage";
@@ -25,6 +26,7 @@ admin.use("*", adminSecurityMiddleware);
 admin.route("/owner", ownerLogin);
 
 admin.route("/", moderationRoutes);
+admin.route("/", postsRoutes);
 admin.route("/", usersRoutes);
 admin.route("/", opbotsRoutes);
 admin.route("/", settingsRoutes);

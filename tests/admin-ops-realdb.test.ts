@@ -119,7 +119,12 @@ describe("POST /admin/api/comments/:id", () => {
 		expect((await act("c0", "not json")).status).toBe(400);
 
 		const res = await act("c0", { action: "spam", reason: "pills" });
-		expect(await res.json()).toEqual({ ok: true, id: "c0", status: "spam" });
+		expect(await res.json()).toEqual({
+			ok: true,
+			id: "c0",
+			status: "spam",
+			prev_status: "approved",
+		});
 		expect(h.sqlite.prepare("SELECT status FROM comments WHERE id = 'c0'").get()).toEqual({ status: "spam" });
 		expect((await act("nope", { action: "approve" })).status).toBe(404);
 	});

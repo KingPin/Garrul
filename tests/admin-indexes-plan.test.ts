@@ -14,6 +14,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import {
+	adminBoundedQueueCounts,
 	adminListComments,
 	adminListHosts,
 	adminListSubscriptions,
@@ -105,6 +106,40 @@ describe("0031 admin indexes", () => {
 		expect(plan()).toContain("users_created_idx ((created_at,id)<(?,?))");
 		await adminListSubscriptions(db, {}, 51, 1_700_000_000_000, "01J");
 		expect(plan()).toContain("subscriptions_created_idx ((created_at,id)<(?,?))");
+	});
+
+	it("bounded pending and reported queue counts seek status indexes", async () => {
+		const captured: Array<{ sql: string; binds: unknown[] }> = [];
+		const spyDb = {
+			prepare(sql: string) {
+				const stmt = sqlite.prepare(sql);
+				let bound: unknown[] = [];
+				return {
+					bind(...args: unknown[]) {
+						bound = args;
+						captured.push({ sql, binds: args });
+						return this;
+					},
+					async first() {
+						return stmt.get(...(bound as never[])) ?? null;
+					},
+				};
+			},
+		} as unknown as D1Database;
+		const counts = await adminBoundedQueueCounts(spyDb, 100);
+		expect(counts).toEqual({ pending: 0, reported: 0 });
+		expect(captured.length).toBe(2);
+		const plans = captured.map((c) =>
+			(
+				sqlite
+					.prepare(`EXPLAIN QUERY PLAN ${c.sql}`)
+					.all(...(c.binds as never[])) as { detail: string }[]
+			)
+				.map((r) => r.detail)
+				.join("\n"),
+		);
+		expect(plans[0]).toContain("COVERING INDEX comments_status_created_idx (status=?)");
+		expect(plans[1]).toContain("reports_status_idx (status=?)");
 	});
 });
 

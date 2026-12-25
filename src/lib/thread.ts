@@ -36,6 +36,33 @@ import type { ResolvedFlags, ResolvedNumbers } from "./settings";
 
 const DAY_MS = 86_400_000;
 
+/**
+ * Upper bound for a publish time (~year 2100), matching the auto_close_at
+ * clamp and keeping every stored timestamp safely inside JS Date's range.
+ */
+export const PUBLISHED_AT_MAX = 4102444800000;
+
+/**
+ * Parse a host-supplied or admin-supplied publish time (epoch ms, numeric
+ * string, or ISO date string) into a bounded epoch ms value, or null if
+ * missing, unparseable, non-positive, or past PUBLISHED_AT_MAX.
+ */
+export const parsePublishedAt = (
+	raw: number | string | null | undefined,
+): number | null => {
+	if (raw == null) return null;
+	let ms: number;
+	if (typeof raw === "number") {
+		ms = raw;
+	} else {
+		const s = raw.trim();
+		if (!s) return null;
+		ms = /^\d+$/.test(s) ? Number.parseInt(s, 10) : Date.parse(s);
+	}
+	if (!Number.isFinite(ms) || ms <= 0 || ms > PUBLISHED_AT_MAX) return null;
+	return Math.trunc(ms);
+};
+
 export type ThreadState = {
 	/** Whether new comments/replies are accepted right now. */
 	open: boolean;

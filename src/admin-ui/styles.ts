@@ -1,11 +1,3 @@
-// SRI for the Alpine.js build the admin layout loads from jsdelivr. If
-// the version in the <script> tag changes, regenerate this with:
-//   curl -fsSL https://cdn.jsdelivr.net/npm/alpinejs@<ver>/dist/cdn.min.js \
-//     | openssl dgst -sha384 -binary | openssl base64 -A
-export const ALPINE_VERSION = "3.13.5";
-export const ALPINE_SRI =
-	"sha384-BxpSbjbDhVKwnC1UfcjsNEuMuxg4af5IXOaSi1Iq5rASQ/9a7uslhEXbP9UI/fXo";
-
 export const ADMIN_CSP = [
 	"default-src 'self'",
 	// 'unsafe-eval' is required by Alpine.js's x-data expression evaluator
@@ -16,14 +8,15 @@ export const ADMIN_CSP = [
 	// 'unsafe-inline' is intentionally absent: Alpine attribute directives
 	// (x-data="...", @click="...") are governed by 'unsafe-eval' not
 	// 'unsafe-inline', and the admin layout has no inline <script> tags.
-	// The pinned + SRI-verified Alpine CDN load is the only script source.
+	// Alpine is self-hosted at a versioned path under /admin/assets/ so the
+	// admin panel has no third-party script origin.
 	//
 	// static.cloudflareinsights.com is allowed because Cloudflare zones
 	// with Web Analytics enabled auto-inject the RUM beacon into HTML
 	// responses; without this entry the admin page logs a CSP violation
 	// on every load. The beacon POSTs telemetry back to
 	// cloudflareinsights.com (different host), so connect-src lists it too.
-	"script-src 'self' 'unsafe-eval' https://cdn.jsdelivr.net https://static.cloudflareinsights.com",
+	"script-src 'self' 'unsafe-eval' https://static.cloudflareinsights.com",
 	"style-src 'self' 'unsafe-inline'",
 	"img-src 'self' data: https:",
 	"connect-src 'self' https://cloudflareinsights.com",
@@ -115,11 +108,12 @@ a:hover { text-decoration: underline; }
 .nav-link:hover { background: var(--surface-2); text-decoration: none; }
 .nav-link.active { background: var(--accent-weak); color: var(--accent); font-weight: 600; }
 .nav-link.active .icon { color: var(--accent); }
-.sidebar-footer { display: flex; align-items: center; gap: 0.5rem;
-                  padding: 0.75rem 1.1rem; border-top: 1px solid var(--border); }
-.sidebar-footer .me { color: var(--muted); font-size: 0.85rem; flex: 1; min-width: 0;
+.sidebar-footer { display: flex; flex-direction: column; gap: 0.45rem;
+                  padding: 0.75rem 1rem; border-top: 1px solid var(--border); }
+.sidebar-footer .me { color: var(--muted); font-size: 0.85rem; min-width: 0;
                       display: flex; align-items: center; gap: 0.4rem; }
-.footer-actions { display: flex; gap: 0.3rem; flex: 0 0 auto; }
+.sidebar-footer .me-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.footer-actions { display: flex; gap: 0.3rem; align-items: center; }
 .icon-btn { display: inline-flex; align-items: center; justify-content: center;
             min-width: 30px; height: 30px; padding: 0 0.4rem; background: transparent;
             border: 1px solid transparent; border-radius: var(--radius-sm); color: var(--muted); }
@@ -147,6 +141,9 @@ main { width: 100%; margin: 1.5rem auto; padding: 0 1.25rem; }
 .stat-grid { display: grid; gap: 0.75rem; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
 .stat { background: var(--surface); border: 1px solid var(--border);
         border-radius: var(--radius); padding: 0.85rem 1.1rem; box-shadow: var(--shadow); }
+a.stat { display: block; text-decoration: none; color: inherit;
+         transition: border-color 0.12s, transform 0.12s; }
+a.stat:hover { border-color: var(--border-strong); text-decoration: none; transform: translateY(-1px); }
 .stat .v { font-size: 2rem; font-weight: 700; line-height: 1.1;
            font-variant-numeric: tabular-nums; color: var(--text); }
 .stat .l { color: var(--muted); font-size: 0.8rem; margin-top: 0.15rem; }
@@ -159,6 +156,8 @@ main { width: 100%; margin: 1.5rem auto; padding: 0 1.25rem; }
 .stat.bad .v { color: var(--bad); }
 .stat.accent { background: var(--accent-weak); border-color: transparent; }
 .stat.accent .v { color: var(--accent); }
+.table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+.table-wrap th { position: static; }
 table { width: 100%; border-collapse: collapse; }
 th, td { padding: 0.55rem 0.5rem; border-bottom: 1px solid var(--border);
          text-align: left; vertical-align: top; }
@@ -318,11 +317,12 @@ td.actions > button, td.actions > .btn { margin: 0 0.25rem 0.3rem 0; }
 .note-badge { background: var(--surface-2); color: var(--text);
               border: 1px solid var(--border-strong); }
 [x-cloak] { display: none !important; }
-.reply-modal { position: fixed; inset: 0; background: rgba(0,0,0,0.55);
-               display: flex; align-items: flex-start; justify-content: center;
-               padding-top: 6vh; z-index: 1100; }
+.reply-modal { border: 0; padding: 0; background: transparent;
+               max-width: min(560px, 92vw); width: min(560px, 92vw);
+               max-height: 85vh; margin: 6vh auto auto; overflow: visible; }
+.reply-modal::backdrop { background: rgba(0,0,0,0.55); }
 .reply-modal-inner { background: var(--surface); border: 1px solid var(--border);
-                     border-radius: var(--radius); padding: 1.25rem; width: min(560px, 92vw);
+                     border-radius: var(--radius); padding: 1.25rem; width: 100%;
                      max-height: 85vh; overflow: auto; box-shadow: var(--shadow-lg); }
 .reply-list { list-style: none; padding: 0; margin: 0 0 0.75rem; max-height: 30vh;
               overflow: auto; border: 1px solid var(--border); border-radius: 6px; }
@@ -357,7 +357,16 @@ code { background: var(--surface-2); padding: 0.1rem 0.3rem; border-radius: 3px;
 .toast { background: var(--surface); border: 1px solid var(--border);
          border-left: 3px solid var(--ok); border-radius: var(--radius-sm);
          padding: 0.6rem 0.9rem; box-shadow: var(--shadow-lg);
-         max-width: 320px; font-size: 0.85rem; }
+         max-width: 340px; font-size: 0.85rem;
+         display: flex; align-items: center; gap: 0.6rem; justify-content: space-between; }
+.toast-has-undo { pointer-events: auto; }
+.toast-undo { padding: 0.15rem 0.5rem; font-size: 0.78rem; font-weight: 600;
+              color: var(--accent); background: var(--accent-weak); border-color: transparent; }
+.toast-undo:hover { border-color: var(--accent); }
+.tab-count { display: inline-block; margin-left: 0.3rem; padding: 0 0.38rem;
+             border-radius: 999px; font-size: 0.68rem; font-weight: 600;
+             font-variant-numeric: tabular-nums; background: var(--warn-weak); color: var(--warn);
+             vertical-align: 1px; }
 .toast.bad { border-left-color: var(--bad); }
 .help-popover { position: fixed; bottom: 1rem; left: 1rem;
                 background: var(--surface); border: 1px solid var(--border);
@@ -381,6 +390,12 @@ kbd { background: var(--surface-2); border: 1px solid var(--border);
 .banner.update code { background: rgba(0,0,0,0.08); color: inherit; }
 .banner.update button { background: transparent; color: inherit; border-color: var(--border-strong); }
 .banner.update button:hover { border-color: var(--warn); }
+.banner.session-expired { position: sticky; top: 0; z-index: 1200;
+                          background: var(--bad-weak); color: var(--bad);
+                          border-bottom-color: var(--bad); }
+.banner.session-expired a { color: var(--bad); text-decoration: underline; font-weight: 600; }
+.banner.session-expired button { background: transparent; color: inherit; border-color: var(--border-strong); }
+.banner.session-expired button:hover { border-color: var(--bad); }
 .link-list { list-style: none; padding: 0; margin: 0.5rem 0; display: grid;
              gap: 0.25rem; }
 .link-list li { padding: 0.15rem 0; }
@@ -453,7 +468,9 @@ a.tab:focus-visible { outline-offset: -2px; }
 .chart-plot { flex: 1 1 auto; min-width: 0; }
 .chart-x { display: flex; justify-content: space-between; margin-top: 0.3rem;
            font-size: 0.7rem; color: var(--muted); }
-.settings-actions { display: flex; gap: 0.5rem; flex-wrap: wrap; margin-top: 1rem; }
+.settings-actions { display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap; margin-top: 1rem; }
+.override-pill { margin-left: 0.35rem; font-size: 0.62rem; color: var(--accent); background: var(--accent-weak); vertical-align: middle; }
+.danger-card { border-color: var(--bad); margin-top: 1rem; }
 /* Usage page bars (Cloudflare dashboard); the queue drops its audit note when narrow. */
 .usage-row { margin: 0.75rem 0; }
 .usage-row:first-of-type { margin-top: 0.25rem; }

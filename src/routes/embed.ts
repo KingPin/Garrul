@@ -34,6 +34,7 @@ import { EMBED_JS } from "../widget/embed.bundled";
 import { EMBED_HIGHLIGHT_JS } from "../widget/embed-highlight.bundled";
 import { EMBED_UPLOAD_JS } from "../widget/embed-upload.bundled";
 import { COUNT_JS } from "../widget/count.bundled";
+import { ALPINE_ASSET_PATH, ALPINE_JS } from "../admin-ui/alpine.bundled";
 
 const embed = new Hono<{ Bindings: Bindings }>();
 
@@ -63,6 +64,17 @@ embed.get("/count.js", (c) => {
 	c.header("cache-control", "public, max-age=3600, s-maxage=86400");
 	c.header("x-content-type-options", "nosniff");
 	return c.body(COUNT_JS);
+});
+
+// Fallback route for self-hosted Alpine.js used by /admin/*. Served from
+// Workers Static Assets (`public/admin/assets/alpine-<ver>.min.js`) when
+// `[assets]` is configured; mounted here so it stays outside admin's
+// `no-store` middleware and keeps working on older wrangler.toml files.
+embed.get(ALPINE_ASSET_PATH, (c) => {
+	c.header("content-type", "application/javascript; charset=utf-8");
+	c.header("cache-control", "public, max-age=31536000, immutable");
+	c.header("x-content-type-options", "nosniff");
+	return c.body(ALPINE_JS);
 });
 
 export { embed };

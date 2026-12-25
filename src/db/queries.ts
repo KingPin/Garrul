@@ -251,6 +251,83 @@ export const setPostClosed = async (
 		.run();
 };
 
+export type AdminPostsFilter = {
+	q?: string;
+	closed?: "" | "yes" | "no";
+};
+
+/**
+ * Paginated post list for `/admin/posts`, newest first (`created_at DESC, slug DESC`).
+ * Uses `posts_created_slug_idx` (migration 0038). No live per-post COUNT(*).
+ */
+export const adminListPosts = async (
+	db: D1Database,
+	filter: AdminPostsFilter,
+	limit: number,
+	cursorTs: number | null,
+	cursorSlug: string | null,
+): Promise<Post[]> => {
+	const where: string[] = [];
+	const binds: (string | number)[] = [];
+	if (filter.q) {
+		const pattern = `%${escapeLike(filter.q)}%`;
+		where.push(`(slug LIKE ? ESCAPE '\\' OR title LIKE ? ESCAPE '\\')`);
+		binds.push(pattern, pattern);
+	}
+	if (filter.closed === "yes") {
+		where.push(`closed = 1`);
+	} else if (filter.closed === "no") {
+		where.push(`closed = 0`);
+	}
+	if (cursorTs != null && cursorSlug != null) {
+		where.push(`(created_at, slug) < (?, ?)`);
+		binds.push(cursorTs, cursorSlug);
+	}
+	const sql = `SELECT ${POST_COLS} FROM posts${
+		where.length ? ` WHERE ${where.join(" AND ")}` : ""
+	} ORDER BY created_at DESC, slug DESC LIMIT ?`;
+	binds.push(limit);
+	const result = await db
+		.prepare(sql)
+		.bind(...binds)
+		.all<PostRow>();
+	return (result.results ?? []).map(toPost);
+};
+
+/** Update admin-editable post metadata (`title`, `url`, `published_at`). */
+export const adminUpdatePost = async (
+	db: D1Database,
+	slug: string,
+	patch: {
+		title?: string | null;
+		url?: string | null;
+		published_at?: number | null;
+	},
+): Promise<Post | null> => {
+	const sets: string[] = [];
+	const binds: (string | number | null)[] = [];
+	if (patch.title !== undefined) {
+		sets.push("title = ?");
+		binds.push(patch.title);
+	}
+	if (patch.url !== undefined) {
+		sets.push("url = ?");
+		binds.push(patch.url);
+	}
+	if (patch.published_at !== undefined) {
+		sets.push("published_at = ?");
+		binds.push(patch.published_at);
+	}
+	if (sets.length > 0) {
+		binds.push(slug);
+		await db
+			.prepare(`UPDATE posts SET ${sets.join(", ")} WHERE slug = ?`)
+			.bind(...binds)
+			.run();
+	}
+	return getPost(db, slug);
+};
+
 // ---------------------------------------------------------------------------
 // Reader reports
 // ---------------------------------------------------------------------------
@@ -356,6 +433,58 @@ export const resolveReportsForComment = async (
 		.bind(commentId)
 		.run();
 	return res.meta?.changes ?? 0;
+};
+
+/**
+ * Resolve all open reports on a comment only if the comment is currently
+ * approved. Guards against a concurrent delete/spam between the status read
+ * and the report update. Returns rows affected.
+ */
+export const resolveReportsIfApproved = async (
+	db: D1Database,
+	commentId: string,
+): Promise<number> => {
+	const res = await db
+		.prepare(
+			`UPDATE reports SET status = 'resolved'
+			  WHERE comment_id = ? AND status = 'open'
+			    AND EXISTS (SELECT 1 FROM comments WHERE id = ? AND status = 'approved')`,
+		)
+		.bind(commentId, commentId)
+		.run();
+	return res.meta?.changes ?? 0;
+};
+
+/**
+ * Atomically approve a pending comment and resolve its open reports in one D1
+ * batch. The second statement checks `status = 'approved'` so a zero-row CAS
+ * in the first statement leaves open reports untouched when another actor
+ * deleted or spammed the comment concurrently.
+ */
+export const approvePendingAndResolveReports = async (
+	db: D1Database,
+	commentId: string,
+): Promise<{ approved: boolean; resolved: number }> => {
+	const [approveRes, resolveRes] = await db.batch([
+		db
+			.prepare(
+				`UPDATE comments
+				    SET status = 'approved', deleted_at = NULL, deleted_by = NULL
+				  WHERE id = ? AND status = 'pending'`,
+			)
+			.bind(commentId),
+		db
+			.prepare(
+				`UPDATE reports SET status = 'resolved'
+				  WHERE comment_id = ? AND status = 'open'
+				    AND EXISTS (SELECT 1 FROM comments WHERE id = ? AND status = 'approved')`,
+			)
+			.bind(commentId, commentId),
+	]);
+	return {
+		approved: (approveRes?.meta?.changes ?? 0) > 0,
+		resolved: resolveRes?.meta?.changes ?? 0,
+	};
 };
 
 /**
@@ -1987,21 +2116,35 @@ export const updateCommentStatus = async (
 	db: D1Database,
 	id: string,
 	status: CommentStatus,
-): Promise<void> => {
+	expectedStatus?: CommentStatus,
+): Promise<boolean> => {
 	const now = Date.now();
 	// deleted_at / deleted_by are set when transitioning to 'deleted',
 	// cleared otherwise. This path is the moderation queue, so attribute the
 	// removal to a moderator.
 	const deletedAt = status === "deleted" ? now : null;
 	const deletedBy = status === "deleted" ? "moderator" : null;
-	await db
-		.prepare(
-			`UPDATE comments
-			    SET status = ?, deleted_at = ?, deleted_by = ?
-			  WHERE id = ?`,
-		)
-		.bind(status, deletedAt, deletedBy, id)
-		.run();
+	// Check `changes > 0` rather than `=== 1`: D1's `meta.changes` can include
+	// trigger writes (migration 0035 detaches upload rows on status = 'deleted').
+	const res =
+		expectedStatus !== undefined
+			? await db
+					.prepare(
+						`UPDATE comments
+						    SET status = ?, deleted_at = ?, deleted_by = ?
+						  WHERE id = ? AND status = ?`,
+					)
+					.bind(status, deletedAt, deletedBy, id, expectedStatus)
+					.run()
+			: await db
+					.prepare(
+						`UPDATE comments
+						    SET status = ?, deleted_at = ?, deleted_by = ?
+						  WHERE id = ?`,
+					)
+					.bind(status, deletedAt, deletedBy, id)
+					.run();
+	return (res.meta?.changes ?? 0) > 0;
 };
 
 export type AdminUsersFilter = {
@@ -2512,6 +2655,35 @@ export const adminStats = async (db: D1Database): Promise<AdminStats> => {
 			banned_users: 0,
 		}
 	);
+};
+
+/**
+ * Bounded counts for the Queue's Pending and Reported tabs (plus Dashboard).
+ * Uses `comments_status_created_idx` (covering) and `reports_status_idx` with
+ * a LIMIT cap (default 100 so UI shows `99+`).
+ */
+export const adminBoundedQueueCounts = async (
+	db: D1Database,
+	cap = 100,
+): Promise<{ pending: number; reported: number }> => {
+	const [pendingRow, reportedRow] = await Promise.all([
+		db
+			.prepare(
+				`SELECT COUNT(*) AS n FROM (SELECT 1 FROM comments WHERE status = 'pending' LIMIT ?)`,
+			)
+			.bind(cap)
+			.first<{ n: number }>(),
+		db
+			.prepare(
+				`SELECT COUNT(*) AS n FROM (SELECT DISTINCT comment_id FROM reports WHERE status = 'open' LIMIT ?)`,
+			)
+			.bind(cap)
+			.first<{ n: number }>(),
+	]);
+	return {
+		pending: pendingRow?.n ?? 0,
+		reported: reportedRow?.n ?? 0,
+	};
 };
 
 export const softDeleteComment = async (
@@ -3309,6 +3481,7 @@ export const ADMIN_ACTIONS = [
 	"spam",
 	"delete",
 	"restore",
+	"requeue",
 	"edit",
 	"ban",
 	"unban",
@@ -3376,6 +3549,7 @@ export const ADMIN_ACTIONS = [
 	"settings.update",
 	"post.close",
 	"post.open",
+	"post.update",
 	"report.resolve",
 	"telegram.link_code",
 	"telegram.unlink",
@@ -3875,6 +4049,7 @@ export const adminGetCommentDetail = async (
 			        u.is_admin   AS author_is_admin,
 			        u.is_banned  AS author_is_banned,
 			        ${hostExpr("p.url")} AS host,
+			        p.url        AS post_url,
 			        p.title      AS post_title,
 			        (SELECT COUNT(*) FROM comments r WHERE r.parent_id = c.id) AS reply_count
 			   FROM comments c

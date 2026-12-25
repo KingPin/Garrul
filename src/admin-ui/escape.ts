@@ -31,6 +31,15 @@ export const jsLiteral = (s: string): string => escapeHtml(jsLiteralRaw(s));
 export const formatTs = (ts: number | null | undefined): string =>
 	ts == null ? "—" : new Date(ts).toISOString().slice(0, 16).replace("T", " ");
 
+/** Render an explicit UTC `<time datetime="…">` element for HTML tables and metadata. */
+export const formatTime = (ts: number | null | undefined): string => {
+	if (ts == null) return "—";
+	const d = new Date(ts);
+	if (Number.isNaN(d.getTime())) return "—";
+	const iso = d.toISOString();
+	return `<time datetime="${iso}">${iso.slice(0, 16).replace("T", " ")} UTC</time>`;
+};
+
 export const jsLiteralRaw = (s: string): string =>
 	JSON.stringify(s)
 		.replace(/</g, "\\u003c")

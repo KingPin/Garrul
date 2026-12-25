@@ -85,7 +85,7 @@ import {
 	type ResolvedTexts,
 } from "../lib/settings";
 import { checkBlocklist, compileBlocklist } from "../lib/spam/blocklist";
-import { resolveThreadOpen } from "../lib/thread";
+import { parsePublishedAt, resolveThreadOpen } from "../lib/thread";
 import { bustTreeCache, TREE_CACHE_TTL, treeCacheKey } from "../lib/tree-cache";
 import {
 	cacheJson,
@@ -187,25 +187,6 @@ type CreateBody = {
 	[HONEYPOT_FIELD]?: string;
 	/** Only a strict `true` counts; role-checked below. */
 	as_staff?: unknown;
-};
-
-// Upper bound for a host-supplied publish time (~year 2100), matching the
-// auto_close_at clamp. A bogus far-future value would only ever DELAY that one
-// post's age-based close, but reject out-of-range/garbage so it can't poison
-// the anchor. Accepts epoch ms (number or numeric string) or an ISO date.
-const PUBLISHED_AT_MAX = 4102444800000;
-const parsePublishedAt = (raw: number | string | null | undefined): number | null => {
-	if (raw == null) return null;
-	let ms: number;
-	if (typeof raw === "number") {
-		ms = raw;
-	} else {
-		const s = raw.trim();
-		if (!s) return null;
-		ms = /^\d+$/.test(s) ? Number.parseInt(s, 10) : Date.parse(s);
-	}
-	if (!Number.isFinite(ms) || ms <= 0 || ms > PUBLISHED_AT_MAX) return null;
-	return ms;
 };
 
 // Resolved edit window in ms. 0 minutes = editing disabled, and every caller

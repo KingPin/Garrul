@@ -24,9 +24,11 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { admin } from "../src/routes/admin";
 import {
+	approvePendingAndResolveReports,
 	insertComment,
 	adminListComments,
 	countOpenReportsByComment,
+	resolveReportsIfApproved,
 } from "../src/db/queries";
 import type { Bindings } from "../src/index";
 
@@ -52,6 +54,18 @@ const makeD1 = (db: DatabaseSync): any => ({
 				return { results: stmt.all(...(bound as never[])) };
 			},
 		};
+	},
+	async batch(stmts: Array<{ run(): Promise<unknown> }>) {
+		db.exec("BEGIN");
+		try {
+			const out = [];
+			for (const s of stmts) out.push(await s.run());
+			db.exec("COMMIT");
+			return out;
+		} catch (err) {
+			db.exec("ROLLBACK");
+			throw err;
+		}
 	},
 });
 
@@ -153,13 +167,13 @@ const reportStatuses = (commentId: string): string[] =>
 	).map((r) => r.status);
 
 const lastResolveAudit = ():
-	| { action: string; meta: string | null }
+	| { action: string; meta: string | null; reason: string | null }
 	| undefined =>
 	sqlite
 		.prepare(
-			"SELECT action, meta FROM audit_log WHERE action = 'report.resolve' ORDER BY created_at DESC LIMIT 1",
+			"SELECT action, meta, reason FROM audit_log WHERE action = 'report.resolve' ORDER BY created_at DESC, rowid DESC LIMIT 1",
 		)
-		.get() as { action: string; meta: string | null } | undefined;
+		.get() as { action: string; meta: string | null; reason: string | null } | undefined;
 
 beforeEach(() => {
 	const fresh = freshDb();
@@ -249,6 +263,55 @@ describe("POST /admin/api/comments/:id/reports/resolve", () => {
 		expect(await res.json()).toEqual({ ok: true, id, resolved: 0 });
 	});
 
+	it("forwards, trims, truncates, and ignores non-string reason on reports/resolve", async () => {
+		const id = await seedComment();
+		seedReport(id, "ip-a");
+		const headers = {
+			origin: "http://localhost",
+			cookie: `__Host-garrul_sess=${SID}`,
+			"content-type": "application/json",
+		};
+		const r1 = await app().request(
+			`/admin/api/comments/${id}/reports/resolve`,
+			{
+				method: "POST",
+				headers,
+				body: JSON.stringify({ reason: "  false alarm  " }),
+			},
+			env as unknown as Record<string, unknown>,
+			execCtx,
+		);
+		expect(r1.status).toBe(200);
+		expect(lastResolveAudit()?.reason).toBe("false alarm");
+
+		const longReason = ` ${"x".repeat(350)} `;
+		const r2 = await app().request(
+			`/admin/api/comments/${id}/reports/resolve`,
+			{
+				method: "POST",
+				headers,
+				body: JSON.stringify({ reason: longReason }),
+			},
+			env as unknown as Record<string, unknown>,
+			execCtx,
+		);
+		expect(r2.status).toBe(200);
+		expect(lastResolveAudit()?.reason).toBe("x".repeat(300));
+
+		const r3 = await app().request(
+			`/admin/api/comments/${id}/reports/resolve`,
+			{
+				method: "POST",
+				headers,
+				body: JSON.stringify({ reason: 12345 }),
+			},
+			env as unknown as Record<string, unknown>,
+			execCtx,
+		);
+		expect(r3.status).toBe(200);
+		expect(lastResolveAudit()?.reason).toBeNull();
+	});
+
 	it("rejects an unauthenticated request", async () => {
 		const id = await seedComment();
 		seedReport(id, "ip-a");
@@ -268,5 +331,260 @@ describe("POST /admin/api/comments/:id/reports/resolve", () => {
 	it("returns 404 for a non-existent comment", async () => {
 		const res = await resolve("01HNOPE0000000000000000000");
 		expect(res.status).toBe(404);
+	});
+
+	it("approves a pending comment and resolves open reports in one call with reason", async () => {
+		const c = await insertComment(db, {
+			post_slug: "hello",
+			parent_id: null,
+			user_id: AUTHOR_ID,
+			body_md: "held comment",
+			body_html: "<p>held comment</p>",
+			renderer_version: 1,
+			status: "pending",
+			ip_hash: null,
+			user_agent: null,
+			depth: 1,
+		});
+		seedReport(c.id, "ip-a");
+		seedReport(c.id, "ip-b");
+		const res = await app().request(
+			`/admin/api/comments/${c.id}`,
+			{
+				method: "POST",
+				headers: {
+					origin: "http://localhost",
+					cookie: `__Host-garrul_sess=${SID}`,
+					"content-type": "application/json",
+				},
+				body: JSON.stringify({
+					action: "approve_and_dismiss",
+					reason: "false positive",
+				}),
+			},
+			env as unknown as Record<string, unknown>,
+			execCtx,
+		);
+		expect(res.status).toBe(200);
+		expect(await res.json()).toEqual({
+			ok: true,
+			id: c.id,
+			status: "approved",
+			resolved: 2,
+		});
+		expect(reportStatuses(c.id)).toEqual(["resolved", "resolved"]);
+		const status = sqlite
+			.prepare("SELECT status FROM comments WHERE id = ?")
+			.get(c.id) as { status: string };
+		expect(status.status).toBe("approved");
+		const audits = sqlite
+			.prepare(
+				"SELECT action, reason FROM audit_log WHERE target_id = ? ORDER BY action",
+			)
+			.all(c.id) as { action: string; reason: string | null }[];
+		expect(audits).toEqual([
+			{ action: "approve", reason: "false positive" },
+			{ action: "report.resolve", reason: "false positive" },
+		]);
+	});
+
+	it("refuses approve_and_dismiss on deleted and spam comments and preserves deletion attribution", async () => {
+		const deleted = await insertComment(db, {
+			post_slug: "hello",
+			parent_id: null,
+			user_id: AUTHOR_ID,
+			body_md: "author deleted",
+			body_html: "<p>author deleted</p>",
+			renderer_version: 1,
+			status: "approved",
+			ip_hash: null,
+			user_agent: null,
+			depth: 1,
+		});
+		sqlite
+			.prepare(
+				"UPDATE comments SET status = 'deleted', deleted_by = 'author', deleted_at = 12345 WHERE id = ?",
+			)
+			.run(deleted.id);
+		seedReport(deleted.id, "ip-d");
+
+		const delRes = await app().request(
+			`/admin/api/comments/${deleted.id}`,
+			{
+				method: "POST",
+				headers: {
+					origin: "http://localhost",
+					cookie: `__Host-garrul_sess=${SID}`,
+					"content-type": "application/json",
+				},
+				body: JSON.stringify({ action: "approve_and_dismiss" }),
+			},
+			env as unknown as Record<string, unknown>,
+			execCtx,
+		);
+		expect(delRes.status).toBe(409);
+		expect(await delRes.json()).toEqual({
+			error: "invalid_status",
+			status: "deleted",
+		});
+		const row = sqlite
+			.prepare("SELECT status, deleted_by, deleted_at FROM comments WHERE id = ?")
+			.get(deleted.id) as { status: string; deleted_by: string | null; deleted_at: number | null };
+		expect(row).toEqual({
+			status: "deleted",
+			deleted_by: "author",
+			deleted_at: 12345,
+		});
+		expect(reportStatuses(deleted.id)).toEqual(["open"]);
+
+		const spam = await insertComment(db, {
+			post_slug: "hello",
+			parent_id: null,
+			user_id: AUTHOR_ID,
+			body_md: "spam comment",
+			body_html: "<p>spam comment</p>",
+			renderer_version: 1,
+			status: "spam",
+			ip_hash: null,
+			user_agent: null,
+			depth: 1,
+		});
+		seedReport(spam.id, "ip-s");
+		const spamRes = await app().request(
+			`/admin/api/comments/${spam.id}`,
+			{
+				method: "POST",
+				headers: {
+					origin: "http://localhost",
+					cookie: `__Host-garrul_sess=${SID}`,
+					"content-type": "application/json",
+				},
+				body: JSON.stringify({ action: "approve_and_dismiss" }),
+			},
+			env as unknown as Record<string, unknown>,
+			execCtx,
+		);
+		expect(spamRes.status).toBe(409);
+		expect(await spamRes.json()).toEqual({
+			error: "invalid_status",
+			status: "spam",
+		});
+		expect(reportStatuses(spam.id)).toEqual(["open"]);
+	});
+
+	it("guards approvePendingAndResolveReports and resolveReportsIfApproved against concurrent delete", async () => {
+		const c = await insertComment(db, {
+			post_slug: "hello",
+			parent_id: null,
+			user_id: AUTHOR_ID,
+			body_md: "raced",
+			body_html: "<p>raced</p>",
+			renderer_version: 1,
+			status: "pending",
+			ip_hash: null,
+			user_agent: null,
+			depth: 1,
+		});
+		seedReport(c.id, "ip-r");
+		sqlite
+			.prepare(
+				"UPDATE comments SET status = 'deleted', deleted_by = 'author', deleted_at = 999 WHERE id = ?",
+			)
+			.run(c.id);
+
+		expect(await approvePendingAndResolveReports(db, c.id)).toEqual({
+			approved: false,
+			resolved: 0,
+		});
+		expect(await resolveReportsIfApproved(db, c.id)).toBe(0);
+		expect(reportStatuses(c.id)).toEqual(["open"]);
+	});
+
+	it("returns prev_status, validates expected_status, and 409s stale undo without auditing", async () => {
+		const c = await insertComment(db, {
+			post_slug: "hello",
+			parent_id: null,
+			user_id: AUTHOR_ID,
+			body_md: "undo test",
+			body_html: "<p>undo test</p>",
+			renderer_version: 1,
+			status: "pending",
+			ip_hash: null,
+			user_agent: null,
+			depth: 1,
+		});
+		const headers = {
+			origin: "http://localhost",
+			cookie: `__Host-garrul_sess=${SID}`,
+			"content-type": "application/json",
+		};
+		const approveRes = await app().request(
+			`/admin/api/comments/${c.id}`,
+			{
+				method: "POST",
+				headers,
+				body: JSON.stringify({ action: "approve" }),
+			},
+			env as unknown as Record<string, unknown>,
+			execCtx,
+		);
+		expect(approveRes.status).toBe(200);
+		expect(await approveRes.json()).toEqual({
+			ok: true,
+			id: c.id,
+			status: "approved",
+			prev_status: "pending",
+		});
+
+		const badExpected = await app().request(
+			`/admin/api/comments/${c.id}`,
+			{
+				method: "POST",
+				headers,
+				body: JSON.stringify({ action: "requeue", expected_status: "bogus" }),
+			},
+			env as unknown as Record<string, unknown>,
+			execCtx,
+		);
+		expect(badExpected.status).toBe(400);
+		expect(await badExpected.json()).toEqual({ error: "invalid_expected_status" });
+
+		// Author deletes the comment before the moderator clicks Undo.
+		sqlite
+			.prepare(
+				"UPDATE comments SET status = 'deleted', deleted_by = 'author', deleted_at = 777 WHERE id = ?",
+			)
+			.run(c.id);
+		const auditCountBefore = (
+			sqlite
+				.prepare("SELECT COUNT(*) AS n FROM audit_log WHERE target_id = ?")
+				.get(c.id) as { n: number }
+		).n;
+
+		const undoRes = await app().request(
+			`/admin/api/comments/${c.id}`,
+			{
+				method: "POST",
+				headers,
+				body: JSON.stringify({ action: "requeue", expected_status: "approved" }),
+			},
+			env as unknown as Record<string, unknown>,
+			execCtx,
+		);
+		expect(undoRes.status).toBe(409);
+		expect(await undoRes.json()).toEqual({
+			error: "status_conflict",
+			status: "deleted",
+		});
+		const row = sqlite
+			.prepare("SELECT status, deleted_by FROM comments WHERE id = ?")
+			.get(c.id) as { status: string; deleted_by: string | null };
+		expect(row).toEqual({ status: "deleted", deleted_by: "author" });
+		const auditCountAfter = (
+			sqlite
+				.prepare("SELECT COUNT(*) AS n FROM audit_log WHERE target_id = ?")
+				.get(c.id) as { n: number }
+		).n;
+		expect(auditCountAfter).toBe(auditCountBefore);
 	});
 });

@@ -3,6 +3,7 @@ import { renderSettings } from "../../admin-ui/pages/settings";
 import {
 	adminInsertAudit,
 	deleteSettings,
+	getAllSettings,
 	setSetting,
 } from "../../db/queries";
 import {
@@ -13,8 +14,8 @@ import {
 	loadSettings,
 	NUMBER_KEYS,
 	numberBounds,
+	resolveStringInput,
 	STRING_KEYS,
-	stringOptions,
 	textMax,
 	TEXT_KEYS,
 } from "../../lib/settings";
@@ -29,15 +30,17 @@ export const settingsRoutes = adminRouter();
 settingsRoutes.get("/settings", async (c) => {
 	const user = await requireAdmin(c);
 	if (user instanceof Response) return user;
-	const [updateInfo, { flags, numbers, strings, texts }] = await Promise.all([
+	const [updateInfo, { flags, numbers, strings, texts }, dbRows] = await Promise.all([
 		peekCachedLatestVersion(c.env),
 		loadSettings(c.env),
+		getAllSettings(c.env.DB),
 	]);
+	const overriddenKeys = new Set(Object.keys(dbRows));
 	return c.html(
 		renderPage(
 			c,
 			"Settings",
-			renderSettings(c.env, flags, numbers, strings, texts),
+			renderSettings(c.env, flags, numbers, strings, texts, overriddenKeys),
 			user,
 			updateInfo,
 		),
@@ -133,10 +136,12 @@ settingsRoutes.post("/settings", async (c) => {
 		for (const key of STRING_KEYS) {
 			const raw = stringsObj[key];
 			if (raw === undefined) continue;
-			if (typeof raw !== "string" || !stringOptions(key).includes(raw)) {
+			const canonical =
+				typeof raw === "string" ? resolveStringInput(key, raw) : null;
+			if (!canonical) {
 				return c.json({ error: `invalid_string:${key}` }, 400);
 			}
-			writtenStrings[key] = raw;
+			writtenStrings[key] = canonical;
 		}
 	}
 

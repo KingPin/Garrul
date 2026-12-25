@@ -1,5 +1,5 @@
 /**
- * Cloudflare Workers AI classifier, backed by Clef-flash or Clef.
+ * Cloudflare Workers AI classifier, backed by Clef-flash or Clef 2.
  *
  * Privacy posture: nothing leaves the Cloudflare edge — the AI binding
  * routes the inference call internally. Operators concerned about shipping
@@ -26,12 +26,25 @@ import type { SpamCheckInput, SpamVerdict } from "./index";
 // The two text-capable Clef sizes. Both take the same request; they differ
 // in size, speed and price (docs/ANTISPAM.md has the figures). Clef-omni is
 // left out: it adds audio and video input, and a comment is text.
-export const CLEF_MODELS = ["clef-flash", "clef"] as const;
+// Legacy v1 `clef` is auto-mapped to `clef-2` (same $0.24/M input-token price,
+// faster and more accurate).
+export const CLEF_MODELS = ["clef-flash", "clef-2"] as const;
 export type ClefModel = (typeof CLEF_MODELS)[number];
+
+export const LEGACY_CLEF_ALIASES: Readonly<Record<string, ClefModel>> = {
+	clef: "clef-2",
+};
+
+/** Normalize a raw model name (or legacy alias) to a supported ClefModel, or null. */
+export const normalizeClefModel = (raw: string): ClefModel | null => {
+	const v = raw.trim().toLowerCase();
+	if ((CLEF_MODELS as readonly string[]).includes(v)) return v as ClefModel;
+	return LEGACY_CLEF_ALIASES[v] ?? null;
+};
 
 type WorkersAiConfig = {
 	ai: Ai;
-	model: ClefModel;
+	model: ClefModel | (string & {});
 	// Percent, 1–100: flag when P(spam) >= this / 100.
 	threshold: number;
 };
@@ -65,10 +78,11 @@ export const checkWorkersAi = async (
 	input: SpamCheckInput,
 ): Promise<SpamVerdict | null> => {
 	try {
-		const id = `@cf/cloudflare/${cfg.model}`;
+		const model = normalizeClefModel(cfg.model) ?? "clef-flash";
+		const id = `@cf/cloudflare/${model}`;
 		const out = await withTimeout(
 			(cfg.ai as unknown as ClefRunner).run(id, {
-				model: cfg.model,
+				model,
 				state: decisionState(input),
 				questions: QUESTIONS,
 			}),

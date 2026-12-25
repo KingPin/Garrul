@@ -154,7 +154,7 @@ describe("POST /comments — anti-spam on create", () => {
 		expect(verdicts().map((v) => [v.source, v.verdict])).toEqual([["workers-ai", "ham"]]);
 	});
 
-	it("calls the Clef model a stored spam_ai_model names", async () => {
+	it("calls Clef 2 when a stored spam_ai_model names legacy clef", async () => {
 		sqlite
 			.prepare("INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)")
 			.run("spam_ai_model", "clef", 1_700_000_000_000);
@@ -172,7 +172,7 @@ describe("POST /comments — anti-spam on create", () => {
 			},
 		);
 		expect(res.status).toBe(201);
-		expect(models).toEqual(["@cf/cloudflare/clef"]);
+		expect(models).toEqual(["@cf/cloudflare/clef-2"]);
 	});
 
 	it("skips the configured classifier while spam_provider_enabled is off", async () => {
