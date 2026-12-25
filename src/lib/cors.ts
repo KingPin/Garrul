@@ -41,8 +41,10 @@ const CARVE_OUT_PATHS: readonly RegExp[] = [
 ];
 
 /**
- * Paths where a POST may satisfy the gate with this Worker's *own* origin
- * instead of an entry in ALLOWED_ORIGINS.
+ * Paths rendered as HTML forms by this Worker whose POST submits back to the
+ * same path or a sibling. Because they render a page, src/index.ts also checks
+ * this list to relax `Referrer-Policy` to `same-origin` (under `no-referrer` a
+ * browser sends a form POST with `Origin: null`, which fails the check below).
  *
  * The unsubscribe confirmation form is served by this Worker, so the browser
  * sends the Worker's own host as Origin — which an operator has no reason to
@@ -51,7 +53,7 @@ const CARVE_OUT_PATHS: readonly RegExp[] = [
  * unguessable token in the URL remains the actual capability; the POST exists
  * to stop mail-client prefetchers from unsubscribing people who never clicked.
  */
-const SELF_ORIGIN_POST_PATHS: readonly RegExp[] = [
+const SELF_ORIGIN_FORM_PATHS: readonly RegExp[] = [
 	/^\/api\/v1\/subscribe\/unsubscribe\/[^/]+\/?$/,
 	// The double-opt-in confirm button, same shape and same reasoning: the
 	// emailed GET renders a form, this POST does the write.
@@ -62,6 +64,21 @@ const SELF_ORIGIN_POST_PATHS: readonly RegExp[] = [
 	// because the list above is anchored and will not match a sub-path.
 	/^\/api\/v1\/subscribe\/unsubscribe\/[^/]+\/all\/?$/,
 	/^\/api\/v1\/subscribe\/unsubscribe\/[^/]+\/row\/[^/]+\/?$/,
+];
+
+/**
+ * Paths where a POST may satisfy the gate with this Worker's *own* origin
+ * instead of an entry in ALLOWED_ORIGINS.
+ *
+ * Extends SELF_ORIGIN_FORM_PATHS with API-only endpoints invoked via `fetch`
+ * from Worker-served pages (so they do not need `Referrer-Policy: same-origin`
+ * relaxed on GET responses).
+ */
+const SELF_ORIGIN_POST_PATHS: readonly RegExp[] = [
+	...SELF_ORIGIN_FORM_PATHS,
+	// Admin UI sign-out runs on the Worker's own origin, which on separate
+	// deployments is not in the embedder ALLOWED_ORIGINS list.
+	/^\/api\/v1\/auth\/signout\/?$/,
 ];
 
 /**
@@ -151,7 +168,7 @@ const isCarveOut = (method: string, path: string): boolean =>
  * other.
  */
 export const isSelfOriginFormPath = (path: string): boolean =>
-	SELF_ORIGIN_POST_PATHS.some((re) => re.test(path));
+	SELF_ORIGIN_FORM_PATHS.some((re) => re.test(path));
 
 const isSelfOriginPost = (
 	method: string,
@@ -160,7 +177,7 @@ const isSelfOriginPost = (
 	requestUrl: string,
 ): boolean => {
 	if (method !== "POST" || !origin) return false;
-	if (!isSelfOriginFormPath(path)) return false;
+	if (!SELF_ORIGIN_POST_PATHS.some((re) => re.test(path))) return false;
 	return origin === new URL(requestUrl).origin;
 };
 
