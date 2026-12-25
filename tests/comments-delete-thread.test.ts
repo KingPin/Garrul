@@ -9,7 +9,7 @@
  * after the delete, with the placeholder flag both ways, rather than asserting a
  * literal shape.
  */
-import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { Hono } from "hono";
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
@@ -232,18 +232,46 @@ describe("DELETE status & attribution guards and deleted-parent reply refusal", 
 		expect(row.status).toBe("spam");
 	});
 
-	it("refuses author DELETE on moderator-deleted comment without overwriting deleted_by", async () => {
+	it("author repeat DELETE on moderator-deleted comment returns 200 idempotently without overwriting deleted_by or firing analytics", async () => {
 		const id = add("01HC0000000000000000MODD01", null, { status: "deleted" });
 		sqlite.prepare("UPDATE comments SET deleted_by = 'moderator', deleted_at = 1 WHERE id = ?").run(id);
+		const analyticsSpy = vi.fn();
+		(env.ANALYTICS as { writeDataPoint: typeof analyticsSpy }).writeDataPoint = analyticsSpy;
 		const res = await app().request(
 			`http://localhost/api/v1/comments/${id}`,
 			{ method: "DELETE", headers: { cookie: `garrul_sess=${SID}` } },
 			env as unknown as Record<string, unknown>,
 			execCtx,
 		);
-		expect(res.status).toBe(404);
+		expect(res.status).toBe(200);
+		expect((await res.json()) as { ok: boolean }).toMatchObject({ ok: true });
 		const row = sqlite.prepare("SELECT deleted_by FROM comments WHERE id = ?").get(id) as { deleted_by: string };
 		expect(row.deleted_by).toBe("moderator");
+		expect(analyticsSpy).not.toHaveBeenCalled();
+	});
+
+	it("author repeat DELETE on own already-deleted comment returns 200 with thread and fires analytics once", async () => {
+		const analyticsSpy = vi.fn();
+		(env.ANALYTICS as { writeDataPoint: typeof analyticsSpy }).writeDataPoint = analyticsSpy;
+		const id = add("01HC0000000000000000SELF01", null);
+		const first = await app().request(
+			`http://localhost/api/v1/comments/${id}`,
+			{ method: "DELETE", headers: { cookie: `garrul_sess=${SID}` } },
+			env as unknown as Record<string, unknown>,
+			execCtx,
+		);
+		const second = await app().request(
+			`http://localhost/api/v1/comments/${id}`,
+			{ method: "DELETE", headers: { cookie: `garrul_sess=${SID}` } },
+			env as unknown as Record<string, unknown>,
+			execCtx,
+		);
+		expect(first.status).toBe(200);
+		expect(second.status).toBe(200);
+		const firstBody = (await first.json()) as { ok: boolean; root_id: string; thread: unknown };
+		const secondBody = (await second.json()) as { ok: boolean; root_id: string; thread: unknown };
+		expect(secondBody).toEqual(firstBody);
+		expect(analyticsSpy).toHaveBeenCalledTimes(1);
 	});
 
 	it("returns 403 (not 404) when non-author attempts DELETE on spam/deleted comment", async () => {
@@ -257,8 +285,10 @@ describe("DELETE status & attribution guards and deleted-parent reply refusal", 
 		expect(res.status).toBe(403);
 	});
 
-	it("attributes admin DELETE on another user's comment to 'moderator' and rejects repeat DELETE", async () => {
+	it("attributes admin DELETE on another user's comment to 'moderator' and handles repeat DELETE idempotently", async () => {
 		sqlite.prepare("UPDATE users SET role = 'admin', is_admin = 1 WHERE id = ?").run(USER);
+		const analyticsSpy = vi.fn();
+		(env.ANALYTICS as { writeDataPoint: typeof analyticsSpy }).writeDataPoint = analyticsSpy;
 		const id = add("01HC0000000000000000ADMD01", null, { user: OTHER });
 		const first = await app().request(
 			`http://localhost/api/v1/comments/${id}`,
@@ -279,7 +309,9 @@ describe("DELETE status & attribution guards and deleted-parent reply refusal", 
 			env as unknown as Record<string, unknown>,
 			execCtx,
 		);
-		expect(second.status).toBe(404);
+		expect(second.status).toBe(200);
+		expect((await second.json()) as { ok: boolean }).toMatchObject({ ok: true });
+		expect(analyticsSpy).toHaveBeenCalledTimes(1);
 	});
 
 	it("rejects POST replying to a deleted parent with 400 parent not found", async () => {

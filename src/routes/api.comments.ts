@@ -1702,27 +1702,44 @@ comments.delete("/:id", async (c) => {
 		}
 	}
 
-	if (existing.status !== "approved" && existing.status !== "pending") {
+	if (existing.status === "spam") {
 		return c.json({ error: t("err.not_found") }, 404);
 	}
 
-	const deletedBy = sessionUserId === existing.user_id ? "author" : "moderator";
-	const changed = await softDeleteComment(c.env.DB, id, deletedBy);
-	if (!changed) {
+	let didDelete = false;
+	if (existing.status === "approved" || existing.status === "pending") {
+		const deletedBy = sessionUserId === existing.user_id ? "author" : "moderator";
+		didDelete = await softDeleteComment(c.env.DB, id, deletedBy);
+		if (!didDelete) {
+			// Lost a race: succeed idempotently only if another delete won;
+			// keep 404 if the row was concurrently quarantined as spam or gone.
+			const current = await getComment(c.env.DB, id);
+			if (current?.status !== "deleted") {
+				return c.json({ error: t("err.not_found") }, 404);
+			}
+		}
+	} else if (existing.status !== "deleted") {
 		return c.json({ error: t("err.not_found") }, 404);
 	}
+
+	// Cache busting and image release are idempotent, so running them on an
+	// authorized retry repairs state if the first request died after commit.
 	await bustTreeCache(c.env, c.req.url, existing.post_slug);
 	const release = releaseDeletedImages(c.env);
 	if (c.executionCtx) c.executionCtx.waitUntil(release);
 	else await release;
-	writeEvent(c.env.ANALYTICS, "comment.deleted", { post_slug: existing.post_slug });
-	fireWebhook(c.env, c.executionCtx, {
-		event: "comment.deleted",
-		comment_id: id,
-		post_slug: existing.post_slug,
-		user_id: existing.user_id,
-		ts: Date.now(),
-	});
+
+	// One-shot side effects run only when this request flipped a live row.
+	if (didDelete) {
+		writeEvent(c.env.ANALYTICS, "comment.deleted", { post_slug: existing.post_slug });
+		fireWebhook(c.env, c.executionCtx, {
+			event: "comment.deleted",
+			comment_id: id,
+			post_slug: existing.post_slug,
+			user_id: existing.user_id,
+			ts: Date.now(),
+		});
+	}
 
 	// Answer with the deleted comment's re-rendered thread, so the widget swaps
 	// that one thread in place instead of reloading page one. The widget cannot
