@@ -71,8 +71,17 @@ const PROFILE = { sub: "g-1", email: "boss@example.com", email_verified: true, n
 
 // Run the finish page's inline script against a fake window; report what it did.
 const runPage = (html: string) => {
-	const m = /<script(?:\s+nonce="[^"]+")?>([\s\S]*?)<\/script>/.exec(html);
-	const script = m ? (m[1] as string) : "";
+	const openStart = html.indexOf("<script");
+	if (openStart === -1) return { posted: [], closes: 0 };
+	const openEnd = html.indexOf(">", openStart);
+	if (openEnd === -1) throw new Error("unterminated <script> open tag");
+	const openTag = html.slice(openStart, openEnd + 1);
+	if (!/^<script(?:\s+nonce="[^"]+")?>$/.test(openTag)) {
+		throw new Error(`unexpected script open tag: ${openTag}`);
+	}
+	const closeStart = html.indexOf("</script>", openEnd + 1);
+	if (closeStart === -1) throw new Error("missing </script> tag");
+	const script = html.slice(openEnd + 1, closeStart);
 	const posted: unknown[] = [];
 	let closes = 0;
 	const win = {

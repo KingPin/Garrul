@@ -16,7 +16,7 @@ import { roleAuditAction } from "../src/routes/admin";
 import { renderUserDetail } from "../src/admin-ui/pages/user-detail";
 import { renderUsers } from "../src/admin-ui/pages/users";
 import { layout } from "../src/admin-ui/layout";
-import { countAdmins } from "../src/db/queries";
+import { countActiveAdmins } from "../src/db/queries";
 import type {
 	AdminUserDetail,
 	User,
@@ -258,8 +258,8 @@ describe("admin layout active-link highlighting", () => {
 	});
 });
 
-describe("countAdmins", () => {
-	it("counts users WHERE role = 'admin' (not is_admin)", async () => {
+describe("countActiveAdmins", () => {
+	it("counts only active, non-erased users WHERE role = 'admin'", async () => {
 		let captured: { sql: string; binds: unknown[] } | null = null;
 		const db = {
 			prepare(sql: string) {
@@ -275,10 +275,13 @@ describe("countAdmins", () => {
 				};
 			},
 		};
-		const n = await countAdmins(db as unknown as D1Database);
+		const n = await countActiveAdmins(db as unknown as D1Database);
 		expect(n).toBe(2);
 		expect(captured).not.toBeNull();
-		expect(captured!.sql).toContain("FROM users WHERE role = 'admin'");
+		expect(captured!.sql).toContain("FROM users");
+		expect(captured!.sql).toContain("role = 'admin'");
+		expect(captured!.sql).toContain("is_banned = 0");
+		expect(captured!.sql).toContain("erased_at IS NULL");
 	});
 
 	it("returns 0 when no row comes back (defensive default)", async () => {
@@ -294,7 +297,7 @@ describe("countAdmins", () => {
 				};
 			},
 		};
-		const n = await countAdmins(db as unknown as D1Database);
+		const n = await countActiveAdmins(db as unknown as D1Database);
 		expect(n).toBe(0);
 	});
 });

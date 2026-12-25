@@ -2630,17 +2630,6 @@ export const listPostSlugsForUser = async (
 	return (result.results ?? []).map((r) => r.post_slug);
 };
 
-// Used by the role-change endpoint to refuse a demotion that would leave
-// the instance with zero admins. Self-demotion is already blocked, so
-// this guards the parallel-demotion edge case (two admins each demoting
-// the other simultaneously).
-export const countAdmins = async (db: D1Database): Promise<number> => {
-	const row = await db
-		.prepare(`SELECT COUNT(*) AS n FROM users WHERE role = 'admin'`)
-		.first<{ n: number }>();
-	return row?.n ?? 0;
-};
-
 // Used by banUser to refuse a ban that would leave nobody able to sign in
 // to the admin UI. Counts the admins who can still act, so an already
 // banned admin does not make a second one look expendable.
