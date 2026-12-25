@@ -13,7 +13,7 @@ import {
 	commentIdLiteral,
 	replyComposer,
 } from "../components/reply-composer";
-import { escapeHtml, formatTs, jsLiteral } from "../escape";
+import { escapeHtml, formatTime, jsLiteral } from "../escape";
 import { replyHint } from "./queue";
 
 const authorBlock = (c: AdminComment, isAdmin = true): string => {
@@ -50,7 +50,7 @@ const commentCard = (
     <span class="pill ${c.status}">${c.status}</span>
   </div>
   <div class="muted" style="font-size:0.75rem">
-    ${formatTs(c.created_at)} · <code>${escapeHtml(c.post_slug)}</code>
+    ${formatTime(c.created_at)} · <code>${escapeHtml(c.post_slug)}</code>
     · <a href="/admin/comments/${escapeHtml(c.id)}">${escapeHtml(c.id)}</a>
   </div>
   <div class="md">${resanitizeBodyHtml(c.body_html, imageOrigin)}</div>
@@ -74,7 +74,7 @@ const verdictsSection = (verdicts: SpamVerdictRow[]): string => {
 			(v) => `
 <tr>
   <td>${verdictPill(v)}</td>
-  <td class="muted">${formatTs(v.created_at)}</td>
+  <td class="muted">${formatTime(v.created_at)}</td>
   <td class="row-body"><code style="font-size:0.7rem">${escapeHtml(v.raw ?? "")}</code></td>
 </tr>`,
 		)
@@ -82,10 +82,10 @@ const verdictsSection = (verdicts: SpamVerdictRow[]): string => {
 	return `
 <div class="card">
   <h3>Spam verdicts</h3>
-  <table>
+  <div class="table-wrap"><table>
     <thead><tr><th>Verdict</th><th>When</th><th>Raw</th></tr></thead>
     <tbody>${rows}</tbody>
-  </table>
+  </table></div>
 </div>`;
 };
 
@@ -104,7 +104,7 @@ const reportsSection = (commentId: string, reports: Report[]): string => {
 			(r) => `
 <tr>
   <td><span class="pill ${r.status === "open" ? "pending" : "approved"}">${r.status}</span></td>
-  <td class="muted">${formatTs(r.created_at)}</td>
+  <td class="muted">${formatTime(r.created_at)}</td>
   <td class="row-body">${r.reason ? escapeHtml(r.reason) : '<span class="muted">(no reason given)</span>'}</td>
 </tr>`,
 		)
@@ -121,6 +121,7 @@ const reportsSection = (commentId: string, reports: Report[]): string => {
              headers: { 'content-type': 'application/json' },
              body: '{}',
            }).then(r => {
+             this.checkAuth(r);
              if (!r.ok) throw new Error('action failed: ' + r.status);
              this.$dispatch('toast', { text: 'Reports dismissed' });
              setTimeout(() => location.reload(), 600);
@@ -135,10 +136,10 @@ const reportsSection = (commentId: string, reports: Report[]): string => {
 	return `
 <div class="card">
   <h3>Reader reports (${open.length} open / ${reports.length} total)</h3>
-  <table>
+  <div class="table-wrap"><table>
     <thead><tr><th>Status</th><th>When</th><th>Reason</th></tr></thead>
     <tbody>${rows}</tbody>
-  </table>
+  </table></div>
   ${dismiss}
 </div>`;
 };
@@ -149,7 +150,7 @@ const auditSection = (rows: AuditRowWithAdmin[], title: string): string => {
 		.map(
 			(r) => `
 <tr>
-  <td>${formatTs(r.created_at)}</td>
+  <td>${formatTime(r.created_at)}</td>
   <td><span class="pill">${escapeHtml(r.action)}</span></td>
   <td>${escapeHtml(r.admin_name ?? r.admin_id)}</td>
   <td class="muted">${escapeHtml(r.reason ?? "")}</td>
@@ -159,10 +160,10 @@ const auditSection = (rows: AuditRowWithAdmin[], title: string): string => {
 	return `
 <div class="card">
   <h3>${title}</h3>
-  <table>
+  <div class="table-wrap"><table>
     <thead><tr><th>When</th><th>Action</th><th>Admin</th><th>Reason</th></tr></thead>
     <tbody>${trs}</tbody>
-  </table>
+  </table></div>
 </div>`;
 };
 
@@ -196,6 +197,7 @@ const banAuthorAction = (
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ banned: true, from_comment: ${jsLiteral(c.id)} }),
     }).then(async r => {
+      this.checkAuth(r);
       const j = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(j.error || ('ban failed: ' + r.status));
       this.$dispatch('toast', { text: 'Author banned' });
@@ -313,6 +315,7 @@ export const renderCommentDetail = (
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ action }),
     }).then(r => {
+      this.checkAuth(r);
       if (!r.ok) return r.json().catch(() => ({})).then(j => {
         throw new Error(j.error === 'too_many'
           ? 'Thread too large (over 100 comments). Use bulk spam.'

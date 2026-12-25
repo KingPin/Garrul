@@ -1,6 +1,6 @@
 import type { Subscription } from "../../db/queries";
 import { renderHostFilter } from "../components/host-filter";
-import { escapeHtml, formatTs, jsLiteral } from "../escape";
+import { escapeHtml, formatTime, jsLiteral } from "../escape";
 
 export type SubscriptionsFilters = {
 	q: string;
@@ -74,10 +74,10 @@ export const renderSubscriptions = (
 					(s) => `
 <tr x-data="{ busy: false }">
   <td>${statusPill(s)}</td>
-  <td class="muted">${formatTs(s.created_at)}</td>
+  <td class="muted">${formatTime(s.created_at)}</td>
   <td><code>${escapeHtml(s.email)}</code></td>
   <td><code>${escapeHtml(s.post_slug)}</code></td>
-  <td class="muted">${formatTs(s.last_notified_at)}</td>
+  <td class="muted">${formatTime(s.last_notified_at)}</td>
   <td class="actions">${actionButtons(s)}</td>
 </tr>`,
 				)
@@ -111,6 +111,7 @@ export const renderSubscriptions = (
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ action }),
     }).then(async r => {
+      this.checkAuth(r);
       const j = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(j.error || ('failed: ' + r.status));
       this.$dispatch('toast', { text: action === 'unsubscribe' ? 'Unsubscribed' : 'Confirmation resent' });
@@ -120,12 +121,12 @@ export const renderSubscriptions = (
     });
   }
 }">
-  <table>
+  <div class="table-wrap"><table>
     <thead><tr>
       <th>Status</th><th>Subscribed</th><th>Email</th><th>Post</th><th>Last notified</th><th>Actions</th>
     </tr></thead>
     <tbody>${trs}</tbody>
-  </table>
+  </table></div>
   <div class="pager">${next}</div>
 </div>`;
 };

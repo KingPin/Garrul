@@ -353,6 +353,7 @@ export const renderQueue = (
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ slug: ${jsLiteral(post.slug)}, closed: !this.closed }),
       });
+      this.checkAuth(r);
       if (!r.ok) { const j = await r.json().catch(() => ({})); throw new Error(j.error || ('Failed: ' + r.status)); }
       const j = await r.json();
       this.closed = !!j.closed;
@@ -525,6 +526,7 @@ ${lifecycleBar}
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ action }),
     }).then(r => {
+      this.checkAuth(r);
       if (!r.ok) throw new Error('action failed: ' + r.status);
       return r.json();
     });
@@ -555,6 +557,7 @@ ${lifecycleBar}
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ ids, action }),
     }).then(r => {
+      this.checkAuth(r);
       if (!r.ok) throw new Error('bulk action failed: ' + r.status);
       return r.json();
     }).then(j => {

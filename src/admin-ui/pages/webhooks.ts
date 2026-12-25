@@ -1,5 +1,5 @@
 import type { WebhookDeliveryWithEndpoint, WebhookEndpoint } from "../../db/queries";
-import { escapeHtml, formatTs, jsLiteral, jsLiteralRaw } from "../escape";
+import { escapeHtml, formatTime, jsLiteral, jsLiteralRaw } from "../escape";
 
 const ALL_EVENTS = [
 	"comment.posted",
@@ -27,7 +27,7 @@ const endpointRow = (e: WebhookEndpoint): string => {
 		? '<span class="pill approved">enabled</span>'
 		: '<span class="pill spam">disabled</span>';
 	const autoDisableNote = e.disabled_at
-		? `<div class="muted" style="font-size:0.75rem">auto-paused ${formatTs(e.disabled_at)} after ${e.fail_count} fails</div>`
+		? `<div class="muted" style="font-size:0.75rem">auto-paused ${formatTime(e.disabled_at)} after ${e.fail_count} fails</div>`
 		: "";
 	return `
 <tr x-data="{ busy: false, enabled: ${e.enabled} }">
@@ -39,7 +39,7 @@ const endpointRow = (e: WebhookEndpoint): string => {
   <td>${signedPill}</td>
   <td><template x-if="enabled">${statusPill}</template>
       <template x-if="!enabled"><span class="pill spam">disabled</span></template></td>
-  <td class="muted">${formatTs(e.created_at)}</td>
+  <td class="muted">${formatTime(e.created_at)}</td>
   <td class="actions">
     <a href="/admin/webhooks/${escapeHtml(e.id)}" class="btn">Edit</a>
     <button type="button" :disabled="busy" class="btn" @click="busy=true; sendTest(${jsLiteral(e.id)}).finally(()=>busy=false)">Send test</button>
@@ -70,7 +70,7 @@ const deliveryStatusPill = (status: WebhookDeliveryWithEndpoint["status"]): stri
 
 const deliveryRow = (d: WebhookDeliveryWithEndpoint): string => `
 <tr>
-  <td class="muted">${formatTs(d.delivered_at ?? d.created_at)}</td>
+  <td class="muted">${formatTime(d.delivered_at ?? d.created_at)}</td>
   <td>
     <div><code>${escapeHtml(d.endpoint_url)}</code></div>
     <div class="muted" style="font-size:0.75rem">${escapeHtml(d.endpoint_adapter)}</div>
@@ -111,6 +111,7 @@ export const renderWebhooksList = (
       headers: { 'content-type': 'application/json' },
       body: '{}',
     }).then(async r => {
+      this.checkAuth(r);
       const j = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(j.error || ('test failed: ' + r.status));
       if (j.ok) {
@@ -125,6 +126,7 @@ export const renderWebhooksList = (
     if (!confirm('Delete this webhook endpoint? Pending retries will be cancelled.')) return Promise.resolve();
     return fetch('/admin/api/webhooks/' + id, { method: 'DELETE', headers: { 'content-type': 'application/json' } })
       .then(async r => {
+        this.checkAuth(r);
         if (!r.ok) {
           const j = await r.json().catch(() => ({}));
           throw new Error(j.error || ('delete failed: ' + r.status));
@@ -147,20 +149,20 @@ ${envBanner}
     row is auto-paused.
   </p>
   <p><a href="/admin/webhooks/new" class="btn">+ Add endpoint</a></p>
-  <table>
+  <div class="table-wrap"><table>
     <thead><tr><th>URL</th><th>Signed</th><th>Status</th><th>Created</th><th>Actions</th></tr></thead>
     <tbody>${rows}</tbody>
-  </table>
+  </table></div>
 </div>
 <div class="card">
   <h3 style="margin-top:0">Recent deliveries</h3>
   <p class="muted">
     Retry queue entries and completed/given-up attempts across configured endpoints (latest 50).
   </p>
-  <table>
+  <div class="table-wrap"><table>
     <thead><tr><th>When</th><th>Endpoint</th><th>Event</th><th>Status</th><th>Attempts</th><th>Last error</th></tr></thead>
     <tbody>${deliveryRows}</tbody>
-  </table>
+  </table></div>
 </div>
 </div>`;
 };
@@ -223,6 +225,7 @@ export const renderWebhookForm = (data: WebhookFormData): string => {
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify(body),
       });
+      this.checkAuth(r);
       const j = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(j.error || ('save failed: ' + r.status));
       this.$dispatch('toast', { text: 'Endpoint saved' });

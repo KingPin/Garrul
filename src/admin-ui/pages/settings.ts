@@ -628,11 +628,11 @@ export const renderSettings = (
   async save() {
     this.busy = true;
     try {
-      const r = await fetch('/admin/settings', {
+      const r = this.checkAuth(await fetch('/admin/settings', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ flags: this.flags, numbers: this.nums, strings: this.strs, texts: this.texts }),
-      });
+      }));
       if (!r.ok) {
         const j = await r.json().catch(() => ({}));
         throw new Error(j.error || ('Save failed: ' + r.status));
@@ -648,11 +648,11 @@ export const renderSettings = (
     if (!confirm('Clear all runtime overrides and fall back to env vars / defaults?')) return;
     this.busy = true;
     try {
-      const r = await fetch('/admin/settings', {
+      const r = this.checkAuth(await fetch('/admin/settings', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ reset: true }),
-      });
+      }));
       if (!r.ok) {
         const j = await r.json().catch(() => ({}));
         throw new Error(j.error || ('Reset failed: ' + r.status));
@@ -801,10 +801,10 @@ export const renderSettings = (
     <p class="muted">These remain environment variables. Change them with
     <code>wrangler secret put NAME</code> (or edit <code>wrangler.toml</code>
     <code>[vars]</code> for non-secrets) and redeploy.</p>
-    <table>
+    <div class="table-wrap"><table>
       <thead><tr><th>Variable</th><th>Value</th></tr></thead>
       <tbody>${body}</tbody>
-    </table>
+    </table></div>
     <h3>Bindings</h3>
     <ul>
       <li><code>DB</code> — D1 database (comments, users, reactions, posts)</li>

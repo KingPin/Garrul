@@ -1,6 +1,6 @@
 import { AUDIT_TARGET_KINDS, type AuditRowWithAdmin, type AdminAction } from "../../db/queries";
 import { renderHostFilter } from "../components/host-filter";
-import { escapeHtml, formatTs } from "../escape";
+import { escapeHtml, formatTime } from "../escape";
 
 export type AuditFilters = {
 	admin_id: string;
@@ -62,7 +62,7 @@ export const renderAudit = (
 						const meta = r.meta ? escapeHtml(r.meta) : "";
 						return `
 <tr>
-  <td class="muted">${formatTs(r.created_at)}</td>
+  <td class="muted">${formatTime(r.created_at)}</td>
   <td><span class="pill">${escapeHtml(r.action)}</span></td>
   <td>${escapeHtml(r.admin_name ?? r.admin_id)}</td>
   <td>${escapeHtml(r.target_kind)}</td>
@@ -103,12 +103,12 @@ export const renderAudit = (
 </form>
 
 <div class="card">
-  <table>
+  <div class="table-wrap"><table>
     <thead><tr>
       <th>When</th><th>Action</th><th>Admin</th><th>Kind</th><th>Target</th><th>Reason</th><th>Meta</th>
     </tr></thead>
     <tbody>${trs}</tbody>
-  </table>
+  </table></div>
   <div class="pager">${next}</div>
 </div>`;
 };

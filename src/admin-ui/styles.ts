@@ -108,11 +108,12 @@ a:hover { text-decoration: underline; }
 .nav-link:hover { background: var(--surface-2); text-decoration: none; }
 .nav-link.active { background: var(--accent-weak); color: var(--accent); font-weight: 600; }
 .nav-link.active .icon { color: var(--accent); }
-.sidebar-footer { display: flex; align-items: center; gap: 0.5rem;
-                  padding: 0.75rem 1.1rem; border-top: 1px solid var(--border); }
-.sidebar-footer .me { color: var(--muted); font-size: 0.85rem; flex: 1; min-width: 0;
+.sidebar-footer { display: flex; flex-direction: column; gap: 0.45rem;
+                  padding: 0.75rem 1rem; border-top: 1px solid var(--border); }
+.sidebar-footer .me { color: var(--muted); font-size: 0.85rem; min-width: 0;
                       display: flex; align-items: center; gap: 0.4rem; }
-.footer-actions { display: flex; gap: 0.3rem; flex: 0 0 auto; }
+.sidebar-footer .me-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.footer-actions { display: flex; gap: 0.3rem; align-items: center; }
 .icon-btn { display: inline-flex; align-items: center; justify-content: center;
             min-width: 30px; height: 30px; padding: 0 0.4rem; background: transparent;
             border: 1px solid transparent; border-radius: var(--radius-sm); color: var(--muted); }
@@ -152,6 +153,8 @@ main { width: 100%; margin: 1.5rem auto; padding: 0 1.25rem; }
 .stat.bad .v { color: var(--bad); }
 .stat.accent { background: var(--accent-weak); border-color: transparent; }
 .stat.accent .v { color: var(--accent); }
+.table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+.table-wrap th { position: static; }
 table { width: 100%; border-collapse: collapse; }
 th, td { padding: 0.55rem 0.5rem; border-bottom: 1px solid var(--border);
          text-align: left; vertical-align: top; }
@@ -374,6 +377,12 @@ kbd { background: var(--surface-2); border: 1px solid var(--border);
 .banner.update code { background: rgba(0,0,0,0.08); color: inherit; }
 .banner.update button { background: transparent; color: inherit; border-color: var(--border-strong); }
 .banner.update button:hover { border-color: var(--warn); }
+.banner.session-expired { position: sticky; top: 0; z-index: 1200;
+                          background: var(--bad-weak); color: var(--bad);
+                          border-bottom-color: var(--bad); }
+.banner.session-expired a { color: var(--bad); text-decoration: underline; font-weight: 600; }
+.banner.session-expired button { background: transparent; color: inherit; border-color: var(--border-strong); }
+.banner.session-expired button:hover { border-color: var(--bad); }
 .link-list { list-style: none; padding: 0; margin: 0.5rem 0; display: grid;
              gap: 0.25rem; }
 .link-list li { padding: 0.15rem 0; }

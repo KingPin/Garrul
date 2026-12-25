@@ -123,6 +123,7 @@ export const renderUsers = (
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ banned }),
     }).then(async r => {
+      this.checkAuth(r);
       const j = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(j.error || ('action failed: ' + r.status));
     });
@@ -136,10 +137,10 @@ export const renderUsers = (
     <button type="submit">Search</button>
     ${hasFilters ? '<a href="/admin/users">clear</a>' : ""}
   </form>
-  <table>
+  <div class="table-wrap"><table>
     <thead><tr><th>User</th><th>Provider</th><th>Joined</th><th>Actions</th></tr></thead>
     <tbody>${rowsHtml}</tbody>
-  </table>
+  </table></div>
   <div class="pager">${next}</div>
 </div>`;
 };

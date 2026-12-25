@@ -114,12 +114,12 @@ const byHostPanel = (rows: CommentsByHostRow[]): string => {
 	return `
 <div class="card">
   <h3>Comments by domain</h3>
-  <table>
+  <div class="table-wrap"><table>
     <thead><tr>
       <th>Host</th><th>Total</th><th>Pending</th><th>Spam</th><th>Spam %</th>
     </tr></thead>
     <tbody>${trs}</tbody>
-  </table>
+  </table></div>
   ${more}
 </div>`;
 };

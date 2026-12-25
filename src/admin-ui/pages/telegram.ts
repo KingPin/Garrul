@@ -1,4 +1,4 @@
-import { escapeHtml, formatTs, jsLiteralRaw } from "../escape";
+import { escapeHtml, formatTime, jsLiteralRaw } from "../escape";
 
 export type TelegramPageData = {
 	/** TELEGRAM_BOT_TOKEN is set — outbound + interactive both need it. */
@@ -61,6 +61,7 @@ const linkedCard = (data: TelegramPageData): string => {
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ digest: next }),
       });
+      this.checkAuth(r);
       const j = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(j.error || ('failed: ' + r.status));
       this.digest = next;
@@ -78,6 +79,7 @@ const linkedCard = (data: TelegramPageData): string => {
         method: 'DELETE',
         headers: { 'content-type': 'application/json' },
       });
+      this.checkAuth(r);
       const j = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(j.error || ('failed: ' + r.status));
       this.$dispatch('toast', { text: 'Telegram account unlinked' });
@@ -88,7 +90,7 @@ const linkedCard = (data: TelegramPageData): string => {
   }
 }`)}">
   <h3 style="margin-top:0">Your linked account</h3>
-  <p class="muted">Linked ${formatTs(link.linked_at)}. Notification buttons and
+  <p class="muted">Linked ${formatTime(link.linked_at)}. Notification buttons and
     slash commands run under your account, with your current role.</p>
   <p>
     <label style="display:inline-flex;gap:0.4rem;align-items:center">
@@ -121,6 +123,7 @@ const linkCard = (data: TelegramPageData): string => {
         headers: { 'content-type': 'application/json' },
         body: '{}',
       });
+      this.checkAuth(r);
       const j = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(j.error || ('failed: ' + r.status));
       this.code = j.code;

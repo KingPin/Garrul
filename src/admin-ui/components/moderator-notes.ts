@@ -13,7 +13,7 @@
  * carrying Alpine has a bad day.
  */
 import type { ModeratorNoteWithAuthor } from "../../db/queries";
-import { escapeHtml, formatTs, jsLiteral } from "../escape";
+import { escapeHtml, formatTime, jsLiteral } from "../escape";
 
 // Mirrors NOTE_BODY_MAX in routes/admin.ts, the same way reply-composer.ts
 // mirrors SAVED_REPLY_BODY_MAX: admin-ui is downstream of that module, so
@@ -38,7 +38,7 @@ const noteRow = (
 <li class="note">
   <div class="note-meta muted">
     <strong>${escapeHtml(n.author_name ?? n.author_id)}</strong>
-    · ${formatTs(n.created_at)}
+    · ${formatTime(n.created_at)}
     ${
 			canDelete
 				? `<button type="button" class="btn bad note-del"
@@ -74,6 +74,7 @@ export const moderatorNotes = (o: ModeratorNotesOptions): string => {
         body: this.body,
       }),
     }).then(r => {
+      this.checkAuth(r);
       if (!r.ok) throw new Error('Could not save the note: ' + r.status);
       this.$dispatch('toast', { text: 'Note added' });
       setTimeout(() => location.reload(), 600);
@@ -86,6 +87,7 @@ export const moderatorNotes = (o: ModeratorNotesOptions): string => {
     if (this.busy || !confirm('Delete this note?')) return;
     this.busy = true;
     return fetch('/admin/api/notes/' + id, { method: 'DELETE' }).then(r => {
+      this.checkAuth(r);
       if (!r.ok) throw new Error('Could not delete the note: ' + r.status);
       this.$dispatch('toast', { text: 'Note deleted' });
       setTimeout(() => location.reload(), 600);

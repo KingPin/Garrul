@@ -16,7 +16,7 @@
  * the UI honest.
  */
 import type { SavedReply, User } from "../../db/queries";
-import { escapeHtml, formatTs, jsLiteral } from "../escape";
+import { escapeHtml, formatTime, jsLiteral } from "../escape";
 import { REPLY_VARS_HINT } from "../components/reply-vars";
 
 const ownerCell = (
@@ -45,7 +45,7 @@ const replyRow = (
 <tr>
   <td>
     <div><strong>${escapeHtml(reply.title)}</strong></div>
-    <div class="muted" style="font-size:0.75rem">updated ${formatTs(reply.updated_at)}</div>
+    <div class="muted" style="font-size:0.75rem">updated ${formatTime(reply.updated_at)}</div>
   </td>
   <td>${scopePill(reply.scope)}</td>
   <td>${ownerCell(reply, viewer, ownerName)}</td>
@@ -76,12 +76,12 @@ export const renderSavedRepliesList = (
     bodies; raw HTML is stripped.
   </p>
   <p><a href="/admin/saved-replies/new" class="btn">+ New saved reply</a></p>
-  <table>
+  <div class="table-wrap"><table>
     <thead><tr>
       <th>Title</th><th>Scope</th><th>Owner</th><th>Actions</th>
     </tr></thead>
     <tbody>${rows}</tbody>
-  </table>
+  </table></div>
 </div>`;
 };
 
@@ -128,6 +128,7 @@ ${errorBanner}
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify(body),
       });
+      this.checkAuth(r);
       if (!r.ok) {
         const j = await r.json().catch(() => ({}));
         throw new Error(j.error || ('Save failed: ' + r.status));
@@ -147,6 +148,7 @@ ${errorBanner}
         method: 'DELETE',
         headers: { 'content-type': 'application/json' },
       });
+      this.checkAuth(r);
       if (!r.ok) {
         const j = await r.json().catch(() => ({}));
         throw new Error(j.error || ('Delete failed: ' + r.status));

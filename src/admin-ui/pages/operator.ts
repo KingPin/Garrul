@@ -68,6 +68,7 @@ const retentionCard = (r: RetentionStats): string => {
       headers: { 'content-type': 'application/json' },
       body: '{}',
     }).then(async r => {
+      this.checkAuth(r);
       const j = await r.json();
       if (!r.ok) throw new Error(j.error || 'failed');
       this.comments += j.comments;
@@ -149,6 +150,7 @@ const auditRetentionCard = (r: AuditRetentionStats): string => {
       headers: { 'content-type': 'application/json' },
       body: '{}',
     }).then(async r => {
+      this.checkAuth(r);
       const j = await r.json();
       if (!r.ok) throw new Error(j.error || 'failed');
       this.deleted += j.deleted;
@@ -216,6 +218,7 @@ export const renderOperator = (data: OperatorData): string => {
       headers: { 'content-type': 'application/json' },
       body: '{}',
     }).then(async r => {
+      this.checkAuth(r);
       const j = await r.json();
       if (!r.ok) throw new Error(j.error || 'failed');
       this.result = j;
@@ -261,6 +264,7 @@ export const renderOperator = (data: OperatorData): string => {
       headers: { 'content-type': 'application/json' },
       body,
     }).then(async r => {
+      this.checkAuth(r);
       const j = await r.json();
       if (!r.ok) throw new Error(j.error || 'failed');
       this.processed += j.processed;
@@ -394,6 +398,7 @@ ${seedCard}
         },
         body,
       });
+      this.checkAuth(r);
       const j = await r.json();
       if (!r.ok) throw new Error(j.error || 'import failed');
       this.result = j;
