@@ -51,9 +51,15 @@ describe("Referrer-Policy on the emailed subscription pages", () => {
 	it.each([
 		`/api/v1/subscribe/confirm/${TOKEN}`,
 		`/api/v1/subscribe/unsubscribe/${TOKEN}`,
-	])("serves %s as same-origin so its form POST keeps a real Origin", async (path) => {
+	])("serves %s as same-origin with no-store and strict CSP", async (path) => {
 		const res = await get(path);
 		expect(res.headers.get("referrer-policy")).toBe("same-origin");
+		expect(res.headers.get("cache-control")).toBe("no-store");
+		const csp = res.headers.get("content-security-policy") ?? "";
+		expect(csp).toContain("default-src 'none'");
+		expect(csp).toContain("form-action 'self'");
+		expect(csp).toContain("base-uri 'none'");
+		expect(csp).toContain("frame-ancestors 'none'");
 	});
 
 	it.each([
