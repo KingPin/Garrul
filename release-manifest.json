@@ -87,6 +87,11 @@
       "addedIn": "2.51.0"
     },
     {
+      "name": "MAILKUBE_API_KEY",
+      "required": false,
+      "addedIn": "2.54.0"
+    },
+    {
       "name": "WEBHOOK_URL",
       "required": false,
       "addedIn": "1.0.0"

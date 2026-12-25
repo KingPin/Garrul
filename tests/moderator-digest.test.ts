@@ -181,6 +181,14 @@ describe("runModeratorDigest — degrades, never fails", () => {
 		expect(urls).toEqual(["https://api.brevo.com/v3/smtp/email"]);
 	});
 
+	it("sends through Mailkube when EMAIL_PROVIDER is mailkube", async () => {
+		Object.assign(env, { EMAIL_PROVIDER: "mailkube", MAILKUBE_API_KEY: "mk_test", RESEND_API_KEY: "" });
+		await enqueueModeratorNotification(env.DB, addComment("c1", "pending"), "pending");
+		await runModeratorDigest(env, AFTER_DEBOUNCE);
+		expect(urls).toEqual(["https://api.mailkube.com/mta/v1/emails"]);
+		expect(sent[0]?.to).toEqual(["ops@example.com"]);
+	});
+
 	it("is a silent no-op without an email provider", async () => {
 		env.EMAIL_PROVIDER = "";
 		await enqueueModeratorNotification(env.DB, addComment("c1", "pending"), "pending");

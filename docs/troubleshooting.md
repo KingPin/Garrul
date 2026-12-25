@@ -408,9 +408,9 @@ now.
 
 Check, in order:
 
-1. `EMAIL_PROVIDER` is `resend` or `brevo` in `wrangler.toml`.
-2. The matching key, `RESEND_API_KEY` or `BREVO_API_KEY`, is set as a
-   secret (`wrangler secret list`).
+1. `EMAIL_PROVIDER` is `resend`, `brevo` or `mailkube` in `wrangler.toml`.
+2. The matching key, `RESEND_API_KEY`, `BREVO_API_KEY` or
+   `MAILKUBE_API_KEY`, is set as a secret (`wrangler secret list`).
 3. `EMAIL_FROM` is set, and the from-address domain is verified in
    the provider's dashboard.
 4. `PUBLIC_BASE_URL` is set — the email needs it for permalinks and for
@@ -423,6 +423,16 @@ On Brevo, `wrangler tail` showing `email.send_failed` with
 `BREVO_API_KEY` **or** Brevo's Authorised IPs setting still on. Brevo
 returns the same code for both. Turn Authorised IPs off (*Security →
 Authorised IPs*): Workers send from changing addresses.
+
+On Mailkube, `wrangler tail` showing `email.send_failed` with
+`provider: "mailkube"` names the cause in `code`: `invalid_api_key` (a wrong
+key, a key from another account, or a source-IP allowlist on the key),
+`from_domain_not_allowed` (`EMAIL_FROM` is not on the key's domain),
+`link_reputation_blocked` or `body_content_rejected` (a link in a comment the
+digest carries; see `notifications.md` for what stays pending and how to clear
+it), `quota_exceeded` or `rate_limit_exceeded` (the plan or the send rate). For
+the moderator email the log line is `moderator digest sent nothing`, after the
+`email.send_failed` line with the same `code`.
 
 ### Notification emails arrive but links go to the wrong URL
 

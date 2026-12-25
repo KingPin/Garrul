@@ -62,6 +62,7 @@ const T0 = 1_700_000_000_000;
 const NOW = T0 + 60 * 60 * 1000;
 
 type SentMail = {
+	to: string[];
 	subject: string;
 	html: string;
 	headers?: Record<string, string>;
@@ -188,6 +189,37 @@ describe("runDigest — List-Unsubscribe on Brevo", () => {
 		);
 
 		expect(urls).toEqual(["https://api.brevo.com/v3/smtp/email"]);
+		expect(mail().headers).toEqual({
+			"List-Unsubscribe": `<${BASE}/api/v1/subscribe/unsubscribe/${TOKEN}/one-click>`,
+			"List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
+		});
+	});
+});
+
+describe("runDigest — List-Unsubscribe on Mailkube", () => {
+	it("posts the digest to Mailkube with the same headers in the body", async () => {
+		const calls: { url: string; init: RequestInit }[] = [];
+		vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+			calls.push({ url: String(url), init });
+			sent.push(JSON.parse(String(init.body)) as SentMail);
+			return new Response(JSON.stringify({ id: "id_1", message_id: "<x@msg.example.com>" }), {
+				status: 200,
+			});
+		});
+		await runDigest(
+			{
+				...(env() as object),
+				EMAIL_PROVIDER: "mailkube",
+				RESEND_API_KEY: "",
+				MAILKUBE_API_KEY: "mk_test",
+			} as never,
+			NOW,
+		);
+
+		expect(calls).toHaveLength(1);
+		expect(calls[0]?.url).toBe("https://api.mailkube.com/mta/v1/emails");
+		expect(calls[0]?.init.headers).toMatchObject({ authorization: "Bearer mk_test" });
+		expect(mail().to).toEqual(["reader@example.com"]);
 		expect(mail().headers).toEqual({
 			"List-Unsubscribe": `<${BASE}/api/v1/subscribe/unsubscribe/${TOKEN}/one-click>`,
 			"List-Unsubscribe-Post": "List-Unsubscribe=One-Click",

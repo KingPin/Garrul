@@ -1,17 +1,19 @@
 /**
- * Minimal transactional-mail client. Two providers, one fetch each:
- * Resend (POST /emails) and Brevo (POST /v3/smtp/email).
+ * Minimal transactional-mail client. Three providers, one fetch each:
+ * Resend (POST /emails), Brevo (POST /v3/smtp/email) and Mailkube
+ * (POST /mta/v1/emails).
  *
- * We deliberately don't bring in either SDK — each API is one fetch call
- * and we keep the bundle lean.
+ * We deliberately don't bring in any provider's SDK — each API is one fetch
+ * call and we keep the bundle lean.
  *
- * EMAIL_PROVIDER must be "resend" or "brevo", with that provider's key
- * (RESEND_API_KEY / BREVO_API_KEY). Without both, the helper returns false
- * and the caller logs + continues. This way self-hosters who don't want
- * notifications can leave the env vars unset.
+ * EMAIL_PROVIDER must be "resend", "brevo" or "mailkube", with that provider's
+ * key (RESEND_API_KEY / BREVO_API_KEY / MAILKUBE_API_KEY). Without both, the
+ * helper returns false and the caller logs + continues. This way self-hosters
+ * who don't want notifications can leave the env vars unset.
  */
 
 import { log } from "./log";
+import { CURRENT_VERSION } from "./version.gen";
 
 export type SendEmailInput = {
 	to: string;
@@ -21,8 +23,8 @@ export type SendEmailInput = {
 	text?: string;
 	/**
 	 * Extra headers to set on the *outgoing message* — not on the request to
-	 * the provider. Both providers take these as a `headers` field in the POST
-	 * body; the `headers` on the fetch call below are a different thing
+	 * the provider. All three providers take these as a `headers` field in the
+	 * POST body; the `headers` on the fetch call below are a different thing
 	 * entirely and the two must not be conflated.
 	 *
 	 * Only used for `List-Unsubscribe` / `List-Unsubscribe-Post` today. Header
@@ -37,14 +39,16 @@ export type EmailEnv = {
 	EMAIL_PROVIDER?: string;
 	RESEND_API_KEY?: string;
 	BREVO_API_KEY?: string;
+	MAILKUBE_API_KEY?: string;
 };
 
 /** The one "can this install send mail" gate: the provider *and* its key. */
 export const emailConfigured = (env: EmailEnv): boolean =>
 	(env.EMAIL_PROVIDER === "resend" && !!env.RESEND_API_KEY) ||
-	(env.EMAIL_PROVIDER === "brevo" && !!env.BREVO_API_KEY);
+	(env.EMAIL_PROVIDER === "brevo" && !!env.BREVO_API_KEY) ||
+	(env.EMAIL_PROVIDER === "mailkube" && !!env.MAILKUBE_API_KEY);
 
-// Both providers' error codes are snake_case enums (`validation_error`,
+// The providers' error codes are snake_case enums (`validation_error`,
 // `unauthorized`, …). Clamping to that shape keeps an unexpected body from
 // putting arbitrary remote text into a log line.
 const ERROR_CODE_RE = /^[a-z][a-z0-9_]{0,63}$/;
@@ -61,10 +65,12 @@ const BREVO_SPACED_CODES = new Set(["api-key not found", "DNS records not proper
  *     { "statusCode": 422, "name": "validation_error",
  *       "message": "Invalid `to` field. …someone@example.com…" }
  *
- * and Brevo's like `{ "code": "unauthorized", "message": "…" }`. In both the
- * free-text `message` can interpolate the offending field, so on the digest
- * and confirmation paths it echoes a subscriber's address straight into the
- * log — and "no PII in logs" is a project rule, not a preference (CLAUDE.md,
+ * Mailkube's use the same envelope (`{ "name": "invalid_api_key", "message":
+ * "…", "statusCode": 403 }`), and Brevo's look like
+ * `{ "code": "unauthorized", "message": "…" }`. In all three the free-text
+ * `message` can interpolate the offending field, so on the digest and
+ * confirmation paths it echoes a subscriber's address straight into the log
+ * — and "no PII in logs" is a project rule, not a preference (CLAUDE.md,
  * Logging). The code is an enum with no caller data in it, which is all an
  * operator needs to tell a bad address from a throttle from a bad key.
  */
@@ -101,6 +107,8 @@ const brevoSender = (from: string): { name?: string; email: string } => {
 	return name ? { name, email } : { email };
 };
 
+const MAILKUBE_USER_AGENT = `garrul/${CURRENT_VERSION}`;
+
 const request = (env: EmailEnv, input: SendEmailInput) => {
 	const extras = input.headers ? { headers: input.headers } : {};
 	if (env.EMAIL_PROVIDER === "brevo") {
@@ -118,20 +126,35 @@ const request = (env: EmailEnv, input: SendEmailInput) => {
 			errorField: "code" as const,
 		};
 	}
+	// Resend and Mailkube take the same body: the raw `From`, a `to` array.
+	const body = {
+		from: input.from,
+		to: [input.to],
+		subject: input.subject,
+		html: input.html,
+		...(input.text ? { text: input.text } : {}),
+		...extras,
+	};
+	if (env.EMAIL_PROVIDER === "mailkube") {
+		return {
+			url: "https://api.mailkube.com/mta/v1/emails",
+			headers: {
+				authorization: `Bearer ${env.MAILKUBE_API_KEY}`,
+				"content-type": "application/json",
+				// Mailkube answers 400 `missing_user_agent` without one.
+				"user-agent": MAILKUBE_USER_AGENT,
+			},
+			body,
+			errorField: "name" as const,
+		};
+	}
 	return {
 		url: "https://api.resend.com/emails",
 		headers: {
 			authorization: `Bearer ${env.RESEND_API_KEY}`,
 			"content-type": "application/json",
 		},
-		body: {
-			from: input.from,
-			to: [input.to],
-			subject: input.subject,
-			html: input.html,
-			...(input.text ? { text: input.text } : {}),
-			...extras,
-		},
+		body,
 		errorField: "name" as const,
 	};
 };

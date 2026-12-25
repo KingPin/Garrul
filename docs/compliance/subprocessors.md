@@ -64,7 +64,7 @@ on the SCCs in the DPA for the transfer itself either way.
 | **Receives** | The recipient's **email address**, and the message body — which contains **comment excerpts and author display names** for a reply digest, and an unsubscribe link containing the subscription token |
 | **Not sent** | IP hashes, user agents, account ids |
 | **Contract** | Resend's DPA. US-based; check its current subprocessor list and transfer mechanism. |
-| **Code** | `src/lib/email.ts`, shared with the Brevo adapter below. `EMAIL_PROVIDER` picks one. |
+| **Code** | `src/lib/email.ts`, shared with the Brevo and Mailkube adapters below. `EMAIL_PROVIDER` picks one. |
 
 ### Brevo — transactional email
 
@@ -76,6 +76,20 @@ on the SCCs in the DPA for the transfer itself either way.
 | **Not sent** | IP hashes, user agents, account ids |
 | **Tracking** | Brevo adds open and click tracking to every message by default; standard plans cannot turn it off. *Anonymous email tracking* (Settings → Automations → Transactional emails → Tracking) still counts opens and clicks but stops tying them to the recipient. Enable it, and disclose the tracking to your readers. |
 | **Contract** | Brevo's DPA. EU-based (France); check its current subprocessor list. |
+| **Code** | `src/lib/email.ts` |
+
+### Mailkube: transactional email
+
+| | |
+| --- | --- |
+| **Role** | Email delivery processor (an alternative to Resend and Brevo) |
+| **When** | `EMAIL_PROVIDER=mailkube` with `MAILKUBE_API_KEY` + `EMAIL_FROM` set. Off by default. |
+| **Receives** | The same as Resend: the recipient's **email address** and the message body, with **comment excerpts, author display names** and the unsubscribe link |
+| **Not sent** | IP hashes, user agents, account ids |
+| **Tracking** | Open and click tracking are per-domain settings on Mailkube, off by default. The recipient's IP address and device are recorded only with two further settings, also off by default. Enable none of them, or disclose what you enable. |
+| **Retention** | Mailkube keeps no message body after sending. Currently, delivery logs, recipient address and subject are deleted after 7 to 90 days depending on the plan, and event data in its analytics store after at most 12 months. |
+| **Location** | Data is stored in the EU and the mail servers are in Germany. Requests pass through Cloudflare's network, a Mailkube sub-processor, and are processed in transit there. Mailkube's operator, Mail Tactic Corporation, is a US (Delaware) company, so the transfer rests on the SCCs in its DPA. |
+| **Contract** | Mailkube's DPA, which applies when the organisation accepts the terms, with no separate signature: <https://mailkube.com/legal/dpa/>. Its sub-processors: <https://mailkube.com/legal/sub-processors/>. |
 | **Code** | `src/lib/email.ts` |
 
 ### Akismet — spam classification
@@ -164,7 +178,7 @@ posture the software supports:
 | --- | --- | --- |
 | OAuth client ids/secrets | none | Anonymous commenting with Turnstile only. No provider learns anything. |
 | `SPAM_PROVIDER` | unset, or `workers-ai` | Built-in heuristics only, or classification that stays inside Cloudflare. **Never `akismet` or `decisions`** — those are the transfers that ship comment text off-platform. |
-| `EMAIL_PROVIDER` / `RESEND_API_KEY` / `BREVO_API_KEY` | unset | No email subprocessor. Subscriptions can't be confirmed, so nobody's address is collected at all. |
+| `EMAIL_PROVIDER` / `RESEND_API_KEY` / `BREVO_API_KEY` / `MAILKUBE_API_KEY` | unset | No email subprocessor. Subscriptions can't be confirmed, so nobody's address is collected at all. |
 | Telegram bot token | unset | No messaging subprocessor. |
 | Webhooks | none configured | No operator-chosen recipients. |
 | `IP_HASH_RETENTION_DAYS` | e.g. `90` | A defined retention period instead of "forever". |

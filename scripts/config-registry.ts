@@ -449,9 +449,9 @@ export const CONFIG_REGISTRY: ConfigEntry[] = [
 		kind: "var",
 		required: false,
 		group: "Email",
-		hint: '"resend" or "brevo"; unset disables sends',
+		hint: '"resend", "brevo" or "mailkube"; unset disables sends',
 		description:
-			"Adapter selector: `resend` or `brevo`. Unset disables sends.",
+			"Adapter selector: `resend`, `brevo` or `mailkube`. Unset disables sends.",
 		example: "resend",
 		addedIn: "1.0.0",
 	},
@@ -489,6 +489,17 @@ export const CONFIG_REGISTRY: ConfigEntry[] = [
 		addedIn: "2.51.0",
 	},
 	{
+		name: "MAILKUBE_API_KEY",
+		kind: "secret",
+		required: false,
+		group: "Email",
+		hint: "from app.mailkube.com → API keys",
+		description:
+			"Mailkube API key. Required when `EMAIL_PROVIDER=mailkube`. Create it for the `EMAIL_FROM` domain and leave its source-IP allowlist empty: Workers send from changing addresses.",
+		example: "mk_...",
+		addedIn: "2.54.0",
+	},
+	{
 		name: "CONFIRM_SEND_BURST_MAX",
 		kind: "var",
 		required: false,
@@ -508,7 +519,7 @@ export const CONFIG_REGISTRY: ConfigEntry[] = [
 		adminEditable: true,
 		hint: "confirmation emails allowed per day (global)",
 		description:
-			"Ceiling on outbound subscription-confirmation email per 24-hour window, same global D1 counter as `CONFIRM_SEND_BURST_MAX`. Default `200`, range `[1, 100000]`. The default sits deliberately *above* Resend's free-tier 100/day (and below Brevo's 300/day) so on Resend the provider's limit is what a normal instance meets first; lower it to `100` (or below) if you would rather Garrul stop sending before your mail plan does. See `docs/ANTISPAM.md`.",
+			"Ceiling on outbound subscription-confirmation email per 24-hour window, same global D1 counter as `CONFIRM_SEND_BURST_MAX`. Default `200`, range `[1, 100000]`. The default sits deliberately *above* Resend's free-tier 100/day and Mailkube's 140/day (and below Brevo's 300/day) so on Resend and Mailkube the provider's limit is what a normal instance meets first; lower it to `100` (or below) if you would rather Garrul stop sending before your mail plan does. See `docs/ANTISPAM.md`.",
 		example: "200",
 		addedIn: "2.8.0",
 	},
@@ -828,7 +839,7 @@ export const CONFIG_REGISTRY: ConfigEntry[] = [
 		group: "Feature flags",
 		hint: "email the operator about the moderation queue; defaults OFF",
 		description:
-			"Email `ADMIN_EMAILS` (or `MODERATOR_NOTIFY_EMAILS`) a digest when comments land in the moderation queue or get reported. Defaults **off** — outbound mail is not something an upgrade should start doing unasked. Needs `EMAIL_PROVIDER`, a provider API key (`RESEND_API_KEY` or `BREVO_API_KEY`), `EMAIL_FROM` and `PUBLIC_BASE_URL`; without them the pass is a silent no-op. Also settable from `/admin/settings`.",
+			"Email `ADMIN_EMAILS` (or `MODERATOR_NOTIFY_EMAILS`) a digest when comments land in the moderation queue or get reported. Defaults **off** — outbound mail is not something an upgrade should start doing unasked. Needs `EMAIL_PROVIDER`, a provider API key (`RESEND_API_KEY`, `BREVO_API_KEY` or `MAILKUBE_API_KEY`), `EMAIL_FROM` and `PUBLIC_BASE_URL`; without them the pass is a silent no-op. Also settable from `/admin/settings`.",
 		example: "false",
 		addedIn: "2.9.0",
 	},
