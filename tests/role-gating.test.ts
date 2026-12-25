@@ -109,20 +109,20 @@ describe("renderUserDetail role controls", () => {
 
 	it("renders the mod pill in the user header for role='mod'", () => {
 		const html = renderUserDetail(makeDetail(mod), admin);
-		expect(html).toContain('pill mod">mod</span>');
-		expect(html).not.toContain('pill admin">admin</span>');
+		expect(html).toContain('<span class="pill mod" x-show="role === \'mod\'">mod</span>');
+		expect(html).toContain('<span class="pill admin" x-show="role === \'admin\'" x-cloak>admin</span>');
 	});
 
 	it("renders the admin pill in the user header for role='admin'", () => {
 		const html = renderUserDetail(makeDetail(admin), admin);
-		expect(html).toContain('pill admin">admin</span>');
-		expect(html).not.toContain('pill mod">mod</span>');
+		expect(html).toContain('<span class="pill admin" x-show="role === \'admin\'">admin</span>');
+		expect(html).toContain('<span class="pill mod" x-show="role === \'mod\'" x-cloak>mod</span>');
 	});
 
 	it("renders no role pill for role='user'", () => {
 		const html = renderUserDetail(makeDetail(plainUser), admin);
-		expect(html).not.toContain('pill admin">admin</span>');
-		expect(html).not.toContain('pill mod">mod</span>');
+		expect(html).toContain('<span class="pill admin" x-show="role === \'admin\'" x-cloak>admin</span>');
+		expect(html).toContain('<span class="pill mod" x-show="role === \'mod\'" x-cloak>mod</span>');
 	});
 
 	// Regression: u.role was JSON.stringified directly into x-data="...",

@@ -452,7 +452,8 @@
     "0034_uploads.sql",
     "0035_uploads_release_on_delete.sql",
     "0036_cron_indexes.sql",
-    "0037_scale_indexes.sql"
+    "0037_scale_indexes.sql",
+    "0038_posts_list_index.sql"
   ],
   "breakingChanges": [
     {
