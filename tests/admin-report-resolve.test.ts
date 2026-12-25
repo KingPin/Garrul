@@ -269,4 +269,59 @@ describe("POST /admin/api/comments/:id/reports/resolve", () => {
 		const res = await resolve("01HNOPE0000000000000000000");
 		expect(res.status).toBe(404);
 	});
+
+	it("approves a pending comment and resolves open reports in one call with reason", async () => {
+		const c = await insertComment(db, {
+			post_slug: "hello",
+			parent_id: null,
+			user_id: AUTHOR_ID,
+			body_md: "held comment",
+			body_html: "<p>held comment</p>",
+			renderer_version: 1,
+			status: "pending",
+			ip_hash: null,
+			user_agent: null,
+			depth: 1,
+		});
+		seedReport(c.id, "ip-a");
+		seedReport(c.id, "ip-b");
+		const res = await app().request(
+			`/admin/api/comments/${c.id}`,
+			{
+				method: "POST",
+				headers: {
+					origin: "http://localhost",
+					cookie: `__Host-garrul_sess=${SID}`,
+					"content-type": "application/json",
+				},
+				body: JSON.stringify({
+					action: "approve_and_dismiss",
+					reason: "false positive",
+				}),
+			},
+			env as unknown as Record<string, unknown>,
+			execCtx,
+		);
+		expect(res.status).toBe(200);
+		expect(await res.json()).toEqual({
+			ok: true,
+			id: c.id,
+			status: "approved",
+			resolved: 2,
+		});
+		expect(reportStatuses(c.id)).toEqual(["resolved", "resolved"]);
+		const status = sqlite
+			.prepare("SELECT status FROM comments WHERE id = ?")
+			.get(c.id) as { status: string };
+		expect(status.status).toBe("approved");
+		const audits = sqlite
+			.prepare(
+				"SELECT action, reason FROM audit_log WHERE target_id = ? ORDER BY action",
+			)
+			.all(c.id) as { action: string; reason: string | null }[];
+		expect(audits).toEqual([
+			{ action: "approve", reason: "false positive" },
+			{ action: "report.resolve", reason: "false positive" },
+		]);
+	});
 });

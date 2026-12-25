@@ -225,12 +225,20 @@ export const rowActionToasts = (): Record<string, Record<string, string>> =>
 		]),
 	);
 
-const actionButtons = (c: AdminComment): string => {
+const actionButtons = (
+	c: AdminComment,
+	opts: { reportedView?: boolean; openReports?: number } = {},
+): string => {
 	const moderate = ROW_ACTIONS[c.status].map(
 		({ action, label, toast }) =>
 			`<button :disabled="busy" class="${action === "approve" ? "good" : "bad"}" data-id="${escapeHtml(c.id)}" data-action="${action}" data-toast="${escapeHtml(toast)}" @click="runRowAct($el.dataset, v => { busy = v; })">${label}</button>`,
 	);
 	const parts: string[] = [];
+	if (opts.reportedView && (opts.openReports ?? 0) > 0) {
+		parts.push(
+			`<button :disabled="busy" class="good" data-id="${escapeHtml(c.id)}" data-action="approve_and_dismiss" data-toast="Kept &amp; reports dismissed" @click="runRowAct($el.dataset, v => { busy = v; })">Keep &amp; dismiss</button>`,
+		);
+	}
 	// Reply opens the free-text composer — mods only see it on
 	// approved/pending comments. No point replying to deleted/spam.
 	if (c.status !== "deleted" && c.status !== "spam") {
@@ -386,7 +394,7 @@ export const renderQueue = (
     <div class="md queue-body">${resanitizeBodyHtml(c.body_html, imageOrigin)}</div>
     <div class="muted queue-foot">${rowFoot(c, latestAudit.get(c.id))}</div>
   </div>
-  <div class="queue-actions">${actionButtons(c)}</div>
+  <div class="queue-actions">${actionButtons(c, { reportedView: filters.reported, openReports: reportCounts[c.id] ?? 0 })}</div>
 </li>`,
 				)
 				.join("")

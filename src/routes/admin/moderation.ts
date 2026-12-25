@@ -46,6 +46,7 @@ import {
 import { releaseDeletedImages } from "../../lib/image-sweep";
 import { renderMarkdown, validateBody } from "../../lib/markdown";
 import {
+	keepAndResolveReports,
 	moderateComment,
 	moderateThread,
 	pinComment,
@@ -691,6 +692,23 @@ moderationRoutes.post("/api/comments/:id", async (c) => {
 			return c.json({ error: result.error }, result.error === "not_found" ? 404 : 400);
 		}
 		return c.json({ ok: true, id: result.id, touched: result.touched });
+	}
+	if (body?.action === "approve_and_dismiss") {
+		const result = await keepAndResolveReports({
+			env: c.env,
+			executionCtx: execCtx,
+			reqUrl: c.req.url,
+			adminId: user.id,
+			commentId: id,
+			reason: typeof body.reason === "string" ? body.reason.trim().slice(0, 300) || null : null,
+		});
+		if (!result.ok) return c.json({ error: result.error }, 404);
+		return c.json({
+			ok: true,
+			id: result.id,
+			status: result.status,
+			resolved: result.resolved,
+		});
 	}
 	const action = body?.action as CommentAction | undefined;
 	if (

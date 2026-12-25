@@ -53,12 +53,15 @@ const userHeader = (d: AdminUserDetail, viewer: User): string => {
     <div class="muted"><code>${escapeHtml(u.id)}</code></div>
     ${u.erased_at ? `<div class="muted">Personal data erased ${formatTime(u.erased_at)}.</div>` : ""}
   </div>
-  <div class="actions" x-data="{ busy: false }">
+  <div class="actions" x-data="{ busy: false, banReason: '' }" style="max-width:none;align-items:center">
     ${
 			viewer.id === u.id
 				? ""
 				: `<template x-if="!banned">
-      <button :disabled="busy" class="bad" @click="if (confirm(${jsLiteral(u.provider === "anon" ? "Ban this anonymous user? This blocks their hashed IP (the whole network egress) — behind shared IPs/CGNAT it can also block bystanders. Continue?" : "Ban this user? They will no longer be able to comment. Continue?")})) { busy=true; setBanned(true).then(()=>{banned=true}).finally(()=>busy=false) }">Ban</button>
+      <span style="display:inline-flex;gap:0.4rem;align-items:center;flex-wrap:wrap">
+        <input type="text" x-model="banReason" maxlength="300" placeholder="Ban reason (optional)" style="padding:0.28rem 0.5rem;font-size:0.8rem;width:12rem">
+        <button :disabled="busy" class="bad" @click="if (confirm(${jsLiteral(u.provider === "anon" ? "Ban this anonymous user? This blocks their hashed IP (the whole network egress) — behind shared IPs/CGNAT it can also block bystanders. Continue?" : "Ban this user? They will no longer be able to comment. Continue?")})) { busy=true; setBanned(true, banReason.trim()).then(()=>{banned=true; banReason=''}).finally(()=>busy=false) }">Ban</button>
+      </span>
     </template>`
 		}
     <template x-if="banned">
@@ -209,11 +212,11 @@ export const renderUserDetail = (
 <div class="card" x-data="{
   banned: ${u.is_banned},
   role: ${jsLiteral(u.role)},
-  setBanned(banned) {
+  setBanned(banned, reason) {
     return fetch('/admin/api/users/${escapeHtml(u.id)}', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ banned }),
+      body: JSON.stringify(reason ? { banned, reason } : { banned }),
     }).then(async r => {
       this.checkAuth(r);
       const j = await r.json().catch(() => ({}));
@@ -287,7 +290,10 @@ ${moderatorNotes({
 })}
 
 <div class="card">
-  <h3>Comments by ${escapeHtml(u.name)}</h3>
+  <div class="card-head">
+    <h3>Comments by ${escapeHtml(u.name)}</h3>
+    <a class="btn" href="/admin/queue?status=all&user_id=${encodeURIComponent(u.id)}">Open in queue →</a>
+  </div>
   <p class="muted">All statuses, newest first.</p>
   <div class="table-wrap"><table>
     <thead><tr><th>Status</th><th>When</th><th>Post</th><th>Body</th><th></th></tr></thead>

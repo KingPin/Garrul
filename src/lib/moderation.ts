@@ -193,6 +193,7 @@ export const resolveReports = async (args: {
 	env: Bindings;
 	adminId: string;
 	commentId: string;
+	reason?: string | null;
 }): Promise<
 	| { ok: true; id: string; resolved: number }
 	| { ok: false; error: "not_found" }
@@ -206,9 +207,62 @@ export const resolveReports = async (args: {
 		action: "report.resolve",
 		target_kind: "comment",
 		target_id: commentId,
+		reason: args.reason ?? null,
 		meta: { resolved_count: resolved, post_slug: existing.post_slug },
 	});
 	return { ok: true, id: commentId, resolved };
+};
+
+/**
+ * Approve/keep a comment AND dismiss all of its open reader reports in one
+ * action. When the comment is already approved, only the open reports are
+ * resolved (no duplicate approve audit or webhook).
+ */
+export const keepAndResolveReports = async (args: {
+	env: Bindings;
+	executionCtx: WaitUntilCtx;
+	reqUrl: string;
+	adminId: string;
+	commentId: string;
+	reason?: string | null;
+}): Promise<
+	| { ok: true; id: string; status: CommentStatus; resolved: number }
+	| { ok: false; error: "not_found" }
+> => {
+	const { env, commentId } = args;
+	const existing = await getComment(env.DB, commentId);
+	if (!existing) return { ok: false, error: "not_found" };
+	if (existing.status !== "approved") {
+		await updateCommentStatus(env.DB, commentId, "approved");
+		await adminInsertAudit(env.DB, {
+			admin_id: args.adminId,
+			action: "approve",
+			target_kind: "comment",
+			target_id: commentId,
+			reason: args.reason ?? null,
+			meta: { prev_status: existing.status, new_status: "approved" },
+		});
+		await bustTreeCache(env, args.reqUrl, existing.post_slug);
+		fireWebhook(env, args.executionCtx, {
+			event: "comment.approved",
+			comment_id: commentId,
+			post_slug: existing.post_slug,
+			user_id: existing.user_id,
+			ts: Date.now(),
+		});
+	}
+	const resolved = await resolveReportsForComment(env.DB, commentId);
+	if (resolved > 0) {
+		await adminInsertAudit(env.DB, {
+			admin_id: args.adminId,
+			action: "report.resolve",
+			target_kind: "comment",
+			target_id: commentId,
+			reason: args.reason ?? null,
+			meta: { resolved_count: resolved, post_slug: existing.post_slug },
+		});
+	}
+	return { ok: true, id: commentId, status: "approved", resolved };
 };
 
 /**
