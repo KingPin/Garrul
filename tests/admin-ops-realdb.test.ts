@@ -142,7 +142,7 @@ describe("POST /admin/api/comments/:id", () => {
 });
 
 describe("admin routes without ExecutionContext", () => {
-	it("handles POST /admin/api/comments/bulk (delete) and GET /admin/api/export when executionCtx is absent", async () => {
+	it("handles POST /admin/api/comments/bulk (delete) and POST /admin/api/export when executionCtx is absent", async () => {
 		const h = adminHarness();
 		seed(h, 2, CURRENT_RENDERER_VERSION);
 		const app = new Hono().route("/admin", admin);
@@ -161,7 +161,7 @@ describe("admin routes without ExecutionContext", () => {
 
 		const exportRes = await app.request(
 			"/admin/api/export?format=json",
-			{ headers: { cookie: `__Host-garrul_sess=${ADMIN_SID}` } },
+			{ method: "POST", headers, body: "{}" },
 			h.env as unknown as Record<string, unknown>,
 		);
 		expect(exportRes.status).toBe(200);

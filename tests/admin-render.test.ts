@@ -590,7 +590,7 @@ describe("renderOperator", () => {
 		expect(html).toContain(`file too large (max ${mb} MB)`);
 	});
 
-	it("offers the site export as plain links with the read-quota warning", () => {
+	it("offers the site export as POST fetch buttons with the read-quota warning", () => {
 		const html = renderOperator({
 			rerender: { current_version: 1, up_to_date: 0, stale: 0, oldest_version: null },
 			retention: retentionOff,
@@ -598,8 +598,11 @@ describe("renderOperator", () => {
 			seed_demo_allowed: false,
 		});
 		expect(html).toContain("Export site data");
-		expect(html).toContain(`<a href="/admin/api/export?format=json">Download JSON</a>`);
-		expect(html).toContain(`<a href="/admin/api/export?format=csv">Download CSV</a>`);
+		expect(html).toContain("download('json')");
+		expect(html).toContain("download('csv')");
+		expect(html).toContain("/admin/api/export?format=");
+		expect(html).toContain("method: 'POST'");
+		expect(html).not.toContain(`href="/admin/api/export`);
 		expect(html).toContain("daily read quota");
 	});
 });

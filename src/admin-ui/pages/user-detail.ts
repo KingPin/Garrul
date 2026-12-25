@@ -105,7 +105,34 @@ const exportPanel = (id: string): string => `
     The file is a personal-data export in the clear. Treat the download like a
     database dump, and confirm the requester's identity before sending it.
   </p>
-  <p><a href="/admin/api/users/${encodeURIComponent(id)}/export">Download JSON</a></p>
+  <p><button type="button" class="btn" x-data="{
+    busy: false,
+    async download() {
+      if (this.busy) return;
+      this.busy = true;
+      try {
+        const r = await fetch('/admin/api/users/' + encodeURIComponent(${jsLiteral(id)}) + '/export', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: '{}',
+        });
+        this.checkAuth(r);
+        if (!r.ok) {
+          const j = await r.json().catch(() => ({}));
+          throw new Error(j.error || ('Export failed: ' + r.status));
+        }
+        const blob = await r.blob();
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = 'garrul-export-' + ${jsLiteral(id.replace(/[^A-Za-z0-9_-]/g, "") || "user")} + '.json';
+        document.body.appendChild(a); a.click(); a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+      } catch (e) {
+        this.$dispatch('toast', { text: e.message || 'Export failed', kind: 'bad' });
+      } finally { this.busy = false; }
+    }
+  }" :disabled="busy" @click="download()">Download JSON</button></p>
 </details>`;
 
 /**

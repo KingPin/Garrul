@@ -266,18 +266,7 @@ usersRoutes.post("/api/users/:id/revoke-sessions", async (c) => {
  * It is a personal-data export by construction — handle the download itself as
  * carefully as a D1 dump.
  */
-usersRoutes.get("/api/users/:id/export", async (c) => {
-	// Unlike every other admin GET this one *writes* (the audit row below), and
-	// admin GETs carry no `Origin` gate. Session cookies are `SameSite=None`, so
-	// a page on another origin can fire this with the operator's credentials —
-	// it can't read the response, but it can spend D1 writes and forge audit
-	// rows. `Sec-Fetch-Site` is the cheap gate: the admin UI reaches this by a
-	// same-origin `<a>`, and a saved bookmark sends `none`. Absent header means
-	// a browser too old to send it (or a CLI), which the `Origin` gate elsewhere
-	// can't see either — fail open there rather than lock out curl.
-	if (c.req.header("sec-fetch-site") === "cross-site") {
-		return c.json({ error: "cross_site_forbidden" }, 403);
-	}
+usersRoutes.post("/api/users/:id/export", async (c) => {
 	const user = await requireAdmin(c);
 	if (user instanceof Response) return user;
 	const id = c.req.param("id");
@@ -323,13 +312,15 @@ usersRoutes.get("/api/users/:id/export", async (c) => {
  * `Sec-Fetch-Site` gate. It reads every row of eight tables — one click
  * spends a visible slice of the D1 free-tier daily read quota.
  */
-usersRoutes.get("/api/export", async (c) => {
-	if (c.req.header("sec-fetch-site") === "cross-site") {
-		return c.json({ error: "cross_site_forbidden" }, 403);
-	}
+usersRoutes.post("/api/export", async (c) => {
 	const user = await requireAdmin(c);
 	if (user instanceof Response) return user;
-	const format = c.req.query("format") ?? "json";
+	let format = c.req.query("format");
+	if (format === undefined) {
+		const body = await c.req.json<{ format?: unknown }>().catch(() => null);
+		if (body && typeof body.format === "string") format = body.format;
+	}
+	format ??= "json";
 	if (format !== "json" && format !== "csv") {
 		return c.json({ error: "invalid_format" }, 400);
 	}
