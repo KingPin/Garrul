@@ -10,6 +10,7 @@ import {
 import {
 	ADMIN_ACTIONS,
 	AUDIT_TARGET_KINDS,
+	adminBoundedQueueCounts,
 	adminBulkUpdateCommentStatus,
 	adminCommentsByHost,
 	adminGetCommentDetail,
@@ -94,8 +95,18 @@ const loadDashboardData = (db: D1Database): Promise<DashboardData> => {
 		adminOldestPending(db),
 		adminSpamRate(db, 30),
 		adminCommentsByHost(db),
+		adminBoundedQueueCounts(db),
 	]).then(
-		([stats, timeline, topPosts, topCommenters, oldestPending, spamRate, byHost]) => ({
+		([
+			stats,
+			timeline,
+			topPosts,
+			topCommenters,
+			oldestPending,
+			spamRate,
+			byHost,
+			queueCounts,
+		]) => ({
 			stats,
 			timeline,
 			top_posts: topPosts,
@@ -103,6 +114,7 @@ const loadDashboardData = (db: D1Database): Promise<DashboardData> => {
 			oldest_pending: oldestPending,
 			spam_rate: spamRate,
 			by_host: byHost,
+			open_reported_comments: queueCounts.reported,
 		}),
 	);
 	// A failed read must not stay memoized, nor evict a newer entry.
@@ -205,6 +217,7 @@ moderationRoutes.get("/queue", async (c) => {
 		userNoteCounts,
 		hosts,
 		updateInfo,
+		tabCounts,
 		// Surface the per-post close toggle only when the queue is scoped to a
 		// single post. A post row may not exist yet (no comments) — treat absent
 		// as open so the operator can still pre-close it.
@@ -218,6 +231,7 @@ moderationRoutes.get("/queue", async (c) => {
 		]),
 		adminListHosts(c.env.DB),
 		peekCachedLatestVersion(c.env),
+		adminBoundedQueueCounts(c.env.DB),
 		postSlug
 			? getPost(c.env.DB, postSlug).then((p) => ({
 					slug: postSlug,
@@ -252,6 +266,7 @@ moderationRoutes.get("/queue", async (c) => {
 				imageOriginFor(c.env),
 				user.role === "admin",
 				cursorTs != null && cursorId != null,
+				tabCounts,
 			),
 			user,
 			updateInfo,
@@ -715,7 +730,8 @@ moderationRoutes.post("/api/comments/:id", async (c) => {
 		action !== "approve" &&
 		action !== "spam" &&
 		action !== "delete" &&
-		action !== "restore"
+		action !== "restore" &&
+		action !== "requeue"
 	) {
 		return c.json({ error: "invalid_action" }, 400);
 	}

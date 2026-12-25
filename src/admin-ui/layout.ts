@@ -303,10 +303,29 @@ ${body}
   </div>
 </div>
 <div class="toast-tray" role="status" aria-live="polite" aria-atomic="true"
-     x-data="{ items: [] }"
-     @toast.window="items.push({ id: Date.now() + Math.random(), text: $event.detail.text, kind: $event.detail.kind || 'ok' }); setTimeout(() => { items.shift(); }, 4000)">
+     x-data="{
+       items: [],
+       push(d) {
+         const id = Date.now() + Math.random();
+         const item = { id, text: d.text, kind: d.kind || 'ok', undo: d.undo || null };
+         this.items.push(item);
+         const ttl = item.undo ? 5000 : 4000;
+         setTimeout(() => { this.items = this.items.filter(x => x.id !== id); }, ttl);
+       },
+       runUndo(t) {
+         if (!t.undo) return;
+         this.$dispatch(t.undo.event, t.undo.detail);
+         this.items = this.items.filter(x => x.id !== t.id);
+       }
+     }"
+     @toast.window="push($event.detail)">
   <template x-for="t in items" :key="t.id">
-    <div :class="'toast ' + t.kind" x-text="t.text"></div>
+    <div :class="'toast ' + t.kind + (t.undo ? ' toast-has-undo' : '')">
+      <span x-text="t.text"></span>
+      <template x-if="t.undo">
+        <button type="button" class="toast-undo" @click="runUndo(t)" x-text="t.undo.label || 'Undo'"></button>
+      </template>
+    </div>
   </template>
 </div>
 <div class="help-popover" x-show="helpOpen" x-cloak @click.away="helpOpen = false" role="dialog" aria-label="Keyboard shortcuts">

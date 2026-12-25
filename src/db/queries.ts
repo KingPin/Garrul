@@ -2514,6 +2514,35 @@ export const adminStats = async (db: D1Database): Promise<AdminStats> => {
 	);
 };
 
+/**
+ * Bounded counts for the Queue's Pending and Reported tabs (plus Dashboard).
+ * Uses `comments_status_created_idx` (covering) and `reports_status_idx` with
+ * a LIMIT cap (default 100 so UI shows `99+`).
+ */
+export const adminBoundedQueueCounts = async (
+	db: D1Database,
+	cap = 100,
+): Promise<{ pending: number; reported: number }> => {
+	const [pendingRow, reportedRow] = await Promise.all([
+		db
+			.prepare(
+				`SELECT COUNT(*) AS n FROM (SELECT 1 FROM comments WHERE status = 'pending' LIMIT ?)`,
+			)
+			.bind(cap)
+			.first<{ n: number }>(),
+		db
+			.prepare(
+				`SELECT COUNT(*) AS n FROM (SELECT DISTINCT comment_id FROM reports WHERE status = 'open' LIMIT ?)`,
+			)
+			.bind(cap)
+			.first<{ n: number }>(),
+	]);
+	return {
+		pending: pendingRow?.n ?? 0,
+		reported: reportedRow?.n ?? 0,
+	};
+};
+
 export const softDeleteComment = async (
 	db: D1Database,
 	id: string,
@@ -3309,6 +3338,7 @@ export const ADMIN_ACTIONS = [
 	"spam",
 	"delete",
 	"restore",
+	"requeue",
 	"edit",
 	"ban",
 	"unban",

@@ -80,6 +80,8 @@ export type QueueNoteCounts = {
  */
 const QUEUE_KEYS: ReadonlyArray<readonly [string, string, string]> = [
 	["j / k", "Move the row cursor", "move"],
+	["x", "Select / deselect the row", "select"],
+	["o", "Open comment details", "open"],
 	["a", "Approve the row under the cursor", "approve"],
 	["s", "Mark it as spam", "spam"],
 	["d", "Delete it (asks first)", "delete"],
@@ -269,8 +271,18 @@ const actionButtons = (
  */
 export type PostLifecycle = { slug: string; closed: boolean };
 
-const tabLink = (href: string, status: string, active: boolean): string =>
-	`<a class="tab${active ? " active" : ""}" href="${href}"${active ? ' aria-current="page"' : ""}>${status}</a>`;
+const tabCountBadge = (n: number | undefined): string => {
+	if (!n || n <= 0) return "";
+	return ` <span class="tab-count">${n >= 100 ? "99+" : n}</span>`;
+};
+
+const tabLink = (
+	href: string,
+	status: string,
+	active: boolean,
+	count?: number,
+): string =>
+	`<a class="tab${active ? " active" : ""}" href="${href}"${active ? ' aria-current="page"' : ""}>${status}${tabCountBadge(count)}</a>`;
 
 export const renderQueue = (
 	rows: AdminComment[],
@@ -287,6 +299,7 @@ export const renderQueue = (
 	imageOrigin?: string,
 	isAdmin = true,
 	hasCursor = false,
+	tabCounts?: { pending: number; reported: number },
 ): string => {
 	const statusTabs = ["all", "approved", "pending", "spam", "deleted"]
 		.map((s) => {
@@ -299,12 +312,13 @@ export const renderQueue = (
 			};
 			const href = `/admin/queue${queryString(tabFilters)}`;
 			const active = !filters.reported && s === filters.status;
-			return tabLink(href, s, active);
+			return tabLink(href, s, active, s === "pending" ? tabCounts?.pending : undefined);
 		})
 		.join("");
 	// Cross-status "reported" tab — its own filter dimension, not a status.
 	const reportedHref = `/admin/queue${queryString({ ...filters, reported: true })}`;
-	const tabs = statusTabs + tabLink(reportedHref, "reported", filters.reported);
+	const tabs =
+		statusTabs + tabLink(reportedHref, "reported", filters.reported, tabCounts?.reported);
 
 	// Everything but the search box folds behind a button on phones, and starts
 	// unfolded when one of those filters is what's narrowing the list.
@@ -384,7 +398,8 @@ export const renderQueue = (
 <li class="queue-row" x-data="{ busy: false, gone: false }"
     x-show="!gone" x-transition.opacity
     :class="allIds[cursor] === ${jsLiteral(c.id)} ? 'row-cursor' : ''"
-    @bulk-done.window="if ($event.detail.ids.includes(${jsLiteral(c.id)})) gone = true">
+    @bulk-done.window="if ($event.detail.ids.includes(${jsLiteral(c.id)})) gone = true"
+    @restore-row.window="if ($event.detail.id === ${jsLiteral(c.id)}) gone = false">
   <label class="queue-check"><input type="checkbox" aria-label="Select comment by ${escapeHtml(c.author_name ?? "(deleted user)")}" :value="${jsLiteral(c.id)}" x-model="selected" :disabled="busy"></label>
   <div>
     <div class="queue-head">
@@ -469,10 +484,36 @@ export const renderQueue = (
 <nav class="tabs" aria-label="Comment status">${tabs}</nav>
 ${filterBar}
 ${lifecycleBar}
-<div x-data="{ open: false, commentId: null, authorName: '', postTitle: '' }"
-@open-reply.window="open = true; commentId = $event.detail.id; authorName = $event.detail.name || ''; postTitle = $event.detail.post || '';"
-@reply-posted="open = false"
-@keydown.escape.window="open = false">
+<div x-data="{
+  open: false,
+  commentId: null,
+  authorName: '',
+  postTitle: '',
+  lastTrigger: null,
+  showReply(d) {
+    this.lastTrigger = document.activeElement;
+    this.commentId = d.id;
+    this.authorName = d.name || '';
+    this.postTitle = d.post || '';
+    this.open = true;
+    this.$nextTick(() => {
+      const dlg = this.$refs.replyDialog;
+      if (dlg && !dlg.open && typeof dlg.showModal === 'function') dlg.showModal();
+      const ta = dlg && dlg.querySelector('textarea');
+      if (ta) ta.focus();
+    });
+  },
+  closeReply() {
+    const dlg = this.$refs.replyDialog;
+    if (dlg && dlg.open && typeof dlg.close === 'function') dlg.close();
+    this.open = false;
+    const prev = this.lastTrigger;
+    this.lastTrigger = null;
+    if (prev && prev.isConnected && typeof prev.focus === 'function') prev.focus();
+  }
+}"
+@open-reply.window="showReply($event.detail)"
+@reply-posted="closeReply()">
 <div class="card queue-card" x-data="{
   selected: [],
   bulkBusy: false,
@@ -525,13 +566,40 @@ ${lifecycleBar}
     // back the way it was.
     this.done[id] = true;
     this.act(id, action).then(() => {
-      this.$dispatch('toast', { text: label });
+      this.$dispatch('toast', {
+        text: label,
+        undo: { label: 'Undo', event: 'undo-row', detail: { id, prevStatus: ctx.status } },
+      });
       this.$dispatch('bulk-done', { ids: [id] });
       this.advance();
     }).catch(e => {
       this.done[id] = false;
       this.$dispatch('toast', { text: e.message || 'Action failed', kind: 'bad' });
     });
+  },
+  undoRow(d) {
+    const map = { pending: 'requeue', approved: 'restore', spam: 'spam', deleted: 'delete' };
+    const rev = map[d && d.prevStatus];
+    if (!rev || !d.id) return;
+    this.act(d.id, rev).then(() => {
+      delete this.done[d.id];
+      this.$dispatch('restore-row', { id: d.id });
+      this.$dispatch('toast', { text: 'Undone' });
+    }).catch(e => {
+      this.$dispatch('toast', { text: e.message || 'Undo failed', kind: 'bad' });
+    });
+  },
+  keySelect() {
+    const id = this.allIds[this.cursor];
+    if (!id || this.done[id]) return;
+    const i = this.selected.indexOf(id);
+    if (i >= 0) this.selected.splice(i, 1);
+    else this.selected.push(id);
+  },
+  keyOpen() {
+    const id = this.allIds[this.cursor];
+    if (!id) return;
+    location.href = '/admin/comments/' + encodeURIComponent(id);
   },
   keyReply() {
     const id = this.allIds[this.cursor];
@@ -560,6 +628,8 @@ ${lifecycleBar}
     else if (e.key === 's') { e.preventDefault(); this.keyAct('spam'); }
     else if (e.key === 'd') { e.preventDefault(); this.keyAct('delete'); }
     else if (e.key === 'r') { e.preventDefault(); this.keyReply(); }
+    else if (e.key === 'x') { e.preventDefault(); this.keySelect(); }
+    else if (e.key === 'o') { e.preventDefault(); this.keyOpen(); }
   },
   toggleAll(e) {
     this.selected = e.target.checked ? this.liveIds() : [];
@@ -588,7 +658,11 @@ ${lifecycleBar}
     if (action === 'delete' && !confirm('Delete this comment?')) return;
     setBusy(true);
     return this.act(id, action).then(() => {
-      this.$dispatch('toast', { text });
+      const ctx = this.rowCtx[id] || {};
+      const undo = action === 'approve_and_dismiss'
+        ? undefined
+        : { label: 'Undo', event: 'undo-row', detail: { id, prevStatus: ctx.status } };
+      this.$dispatch('toast', undo ? { text, undo } : { text });
       this.$dispatch('bulk-done',{ids:[id]});
     }).catch(e => {
       this.$dispatch('toast', { text: e.message || 'Action failed', kind: 'bad' });
@@ -621,6 +695,7 @@ ${lifecycleBar}
     }).finally(() => { this.bulkBusy = false; });
   }
 }" @keydown.window="onKey($event)"
+   @undo-row.window="undoRow($event.detail)"
    @bulk-done.window="$event.detail.ids.forEach(i => { done[i] = true; }); selected = selected.filter(i => !done[i]);">
   <div class="queue-bar">
     <label><input type="checkbox" @change="toggleAll($event)" :checked="liveIds().length > 0 && selected.length === liveIds().length">
@@ -634,8 +709,9 @@ ${lifecycleBar}
   <ul class="queue-list" role="list">${rowsHtml}${pageClearedRow}</ul>
   <div class="pager">${next}</div>
 </div>
-<div class="reply-modal" x-show="open" x-cloak role="dialog" aria-label="Reply to this comment"
-     @click.self="open=false">
+<dialog class="reply-modal" x-ref="replyDialog" aria-label="Reply to this comment"
+        @cancel.prevent="closeReply()"
+        @click="if ($event.target === $el) closeReply()">
   <div class="reply-modal-inner">
     <h3 style="margin-top:0">Reply to this comment</h3>
     <!-- x-if rather than x-show so each open mounts a fresh composer: closing
@@ -654,8 +730,8 @@ ${replyComposer({
 	onPosted: "this.$dispatch('reply-posted');",
 })}
     </template>
-    <p><button class="btn" @click="open=false">Cancel</button></p>
+    <p><button type="button" class="btn" @click="closeReply()">Cancel</button></p>
   </div>
-</div>
+</dialog>
 </div>`;
 };

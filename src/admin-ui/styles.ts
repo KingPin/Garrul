@@ -314,11 +314,12 @@ td.actions > button, td.actions > .btn { margin: 0 0.25rem 0.3rem 0; }
 .note-badge { background: var(--surface-2); color: var(--text);
               border: 1px solid var(--border-strong); }
 [x-cloak] { display: none !important; }
-.reply-modal { position: fixed; inset: 0; background: rgba(0,0,0,0.55);
-               display: flex; align-items: flex-start; justify-content: center;
-               padding-top: 6vh; z-index: 1100; }
+.reply-modal { border: 0; padding: 0; background: transparent;
+               max-width: min(560px, 92vw); width: min(560px, 92vw);
+               max-height: 85vh; margin: 6vh auto auto; overflow: visible; }
+.reply-modal::backdrop { background: rgba(0,0,0,0.55); }
 .reply-modal-inner { background: var(--surface); border: 1px solid var(--border);
-                     border-radius: var(--radius); padding: 1.25rem; width: min(560px, 92vw);
+                     border-radius: var(--radius); padding: 1.25rem; width: 100%;
                      max-height: 85vh; overflow: auto; box-shadow: var(--shadow-lg); }
 .reply-list { list-style: none; padding: 0; margin: 0 0 0.75rem; max-height: 30vh;
               overflow: auto; border: 1px solid var(--border); border-radius: 6px; }
@@ -353,7 +354,16 @@ code { background: var(--surface-2); padding: 0.1rem 0.3rem; border-radius: 3px;
 .toast { background: var(--surface); border: 1px solid var(--border);
          border-left: 3px solid var(--ok); border-radius: var(--radius-sm);
          padding: 0.6rem 0.9rem; box-shadow: var(--shadow-lg);
-         max-width: 320px; font-size: 0.85rem; }
+         max-width: 340px; font-size: 0.85rem;
+         display: flex; align-items: center; gap: 0.6rem; justify-content: space-between; }
+.toast-has-undo { pointer-events: auto; }
+.toast-undo { padding: 0.15rem 0.5rem; font-size: 0.78rem; font-weight: 600;
+              color: var(--accent); background: var(--accent-weak); border-color: transparent; }
+.toast-undo:hover { border-color: var(--accent); }
+.tab-count { display: inline-block; margin-left: 0.3rem; padding: 0 0.38rem;
+             border-radius: 999px; font-size: 0.68rem; font-weight: 600;
+             font-variant-numeric: tabular-nums; background: var(--warn-weak); color: var(--warn);
+             vertical-align: 1px; }
 .toast.bad { border-left-color: var(--bad); }
 .help-popover { position: fixed; bottom: 1rem; left: 1rem;
                 background: var(--surface); border: 1px solid var(--border);

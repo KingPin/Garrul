@@ -36,11 +36,12 @@ import { fireWebhook, type WebhookEvent } from "./webhook";
 /** waitUntil-capable context (Hono's c.executionCtx). */
 export type WaitUntilCtx = { waitUntil(p: Promise<unknown>): void } | undefined;
 
-export type CommentAction = "approve" | "spam" | "delete" | "restore";
+export type CommentAction = "approve" | "spam" | "delete" | "restore" | "requeue";
 
 const STATUS_FOR: Record<CommentAction, CommentStatus> = {
 	approve: "approved",
 	restore: "approved",
+	requeue: "pending",
 	spam: "spam",
 	delete: "deleted",
 };

@@ -27,6 +27,7 @@ export type DashboardData = {
 	oldest_pending: { id: string; created_at: number } | null;
 	spam_rate: SpamRate;
 	by_host: CommentsByHostRow[];
+	open_reported_comments?: number;
 };
 
 const relAge = (ts: number, now: number = Date.now()): string => {
@@ -165,6 +166,8 @@ export const renderDashboard = (
 	isAdmin = true,
 ): string => {
 	const { stats, timeline, top_posts, top_commenters, oldest_pending, spam_rate, by_host } = data;
+	const openReported = data.open_reported_comments ?? 0;
+	const openReportedLabel = openReported >= 100 ? "99+" : String(openReported);
 	const settingsHint = isAdmin ? ` See <a href="/admin/settings#moderation">Settings</a> to change.` : "";
 	return `
 <div class="card">
@@ -172,6 +175,7 @@ export const renderDashboard = (
   <div class="stat-grid">
     <div class="stat accent"><div class="v">${stats.total_comments}</div><div class="l">total comments</div></div>
     <div class="stat${stats.pending_comments > 0 ? " warn" : ""}"><div class="v">${stats.pending_comments}</div><div class="l">pending</div></div>
+    <div class="stat${openReported > 0 ? " warn" : ""}"><div class="v">${openReportedLabel}</div><div class="l">open reports</div></div>
     <div class="stat${stats.spam_comments > 0 ? " bad" : ""}"><div class="v">${stats.spam_comments}</div><div class="l">spam</div></div>
     <div class="stat"><div class="v">${stats.total_users}</div><div class="l">users</div></div>
     <div class="stat${stats.banned_users > 0 ? " bad" : ""}"><div class="v">${stats.banned_users}</div><div class="l">banned</div></div>
@@ -212,6 +216,7 @@ ${byHostPanel(by_host)}
   <h3>Quick actions</h3>
   <ul>
     <li><a href="/admin/queue?status=pending">Review ${stats.pending_comments} pending comment(s)</a></li>
+    ${openReported > 0 ? `<li><a href="/admin/queue?reported=1">Review ${openReportedLabel} reported comment(s)</a></li>` : ""}
     <li><a href="/admin/queue?status=spam">Inspect spam folder</a></li>
     ${isAdmin ? '<li><a href="/admin/audit">Audit log</a></li>\n    <li><a href="/admin/users">Manage users</a></li>' : ""}
   </ul>

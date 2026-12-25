@@ -1196,8 +1196,17 @@ describe("saved-reply variables in the queue reply modal", () => {
 
 	it("feeds the modal's scope into the composer's substitution", () => {
 		const html = renderQueue([makeComment()], emptyQueueFilters, null);
-		expect(html).toContain("authorName = $event.detail.name || ''");
+		expect(html).toContain("this.authorName = d.name || ''");
 		expect(html).toContain("name: authorName, post: postTitle");
+		expect(html).toContain('<dialog class="reply-modal"');
+		expect(html).toContain("undoRow(");
+	});
+
+	it("renders bounded 99+ badges on pending and reported tabs only", () => {
+		const html = renderQueue([], emptyQueueFilters, null, new Map(), [], null, {}, "", { comment: {}, user: {} }, undefined, true, false, { pending: 5, reported: 100 });
+		expect(html).toContain('pending <span class="tab-count">5</span>');
+		expect(html).toContain('reported <span class="tab-count">99+</span>');
+		expect(html).not.toContain('approved <span class="tab-count">');
 	});
 });
 
