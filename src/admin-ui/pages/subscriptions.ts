@@ -93,15 +93,28 @@ export const renderSubscriptions = (
 		? `${firstLink}<a href="${nextHref}">Next →</a>`
 		: `${firstLink}<span class="muted">end</span>`;
 
+	const hasFilters = Boolean(
+		filters.q ||
+			filters.post_slug ||
+			filters.confirmed ||
+			filters.unsubscribed ||
+			filters.host,
+	);
+
 	return `
-<form class="filter-bar queue-filter" method="get" action="/admin/subscriptions">
-  <input type="text" name="q" placeholder="email search" value="${escapeHtml(filters.q)}">
-  <input type="text" name="post_slug" placeholder="post slug" value="${escapeHtml(filters.post_slug)}">
-  <select name="confirmed">${selOpts("confirmed", filters.confirmed)}</select>
-  <select name="unsubscribed">${selOpts("unsubscribed", filters.unsubscribed)}</select>
-  ${renderHostFilter({ hosts, selected: filters.host })}
+<form class="filter-bar queue-filters" method="get" action="/admin/subscriptions">
+  <label>Email
+    <input type="text" name="q" placeholder="email search" value="${escapeHtml(filters.q)}"></label>
+  <label>Post
+    <input type="text" name="post_slug" placeholder="post slug" value="${escapeHtml(filters.post_slug)}"></label>
+  <label>Confirmation
+    <select name="confirmed">${selOpts("confirmed", filters.confirmed)}</select></label>
+  <label>State
+    <select name="unsubscribed">${selOpts("unsubscribed", filters.unsubscribed)}</select></label>
+  <label>Domain
+    ${renderHostFilter({ hosts, selected: filters.host })}</label>
   <button type="submit">Filter</button>
-  <a href="/admin/subscriptions" class="muted">clear</a>
+  ${hasFilters ? '<a href="/admin/subscriptions" class="muted">clear</a>' : ""}
 </form>
 
 <div class="card" x-data="{

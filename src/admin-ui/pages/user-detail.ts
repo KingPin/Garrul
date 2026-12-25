@@ -4,33 +4,22 @@ import type {
 	AuditRowWithAdmin,
 	ModeratorNoteWithAuthor,
 	User,
-	UserRole,
 } from "../../db/queries";
 import { identiconSvg } from "../../lib/identicon";
 import { sanitizeForEmail as resanitizeBodyHtml } from "../../lib/markdown";
 import { moderatorNotes } from "../components/moderator-notes";
 import { escapeHtml, formatTime, jsLiteral } from "../escape";
 
-const rolePill = (role: UserRole): string => {
-	if (role === "admin") return '<span class="pill admin">admin</span>';
-	if (role === "mod") return '<span class="pill mod">mod</span>';
-	return "";
-};
-
 const userHeader = (d: AdminUserDetail, viewer: User): string => {
 	const u = d.user;
 	const avatar = u.avatar_url
 		? `<img class="author-avatar" src="${escapeHtml(u.avatar_url)}" alt="" width="64" height="64">`
 		: `<span class="author-avatar" style="width:64px;height:64px">${identiconSvg(u.id, 64)}</span>`;
-	const badges: string[] = [];
-	const pill = rolePill(u.role);
-	if (pill) badges.push(pill);
-	if (u.is_banned) badges.push('<span class="pill banned">banned</span>');
-	if (u.erased_at) badges.push('<span class="pill">erased</span>');
+	const erasedBadge = u.erased_at ? '<span class="pill">erased</span>' : "";
 	const canManageRole = viewer.role === "admin" && viewer.id !== u.id;
 	const roleControls = canManageRole
 		? `
-  <div class="actions" x-data="{ busy: false, role: ${jsLiteral(u.role)} }">
+  <div class="actions" x-data="{ busy: false }">
     <template x-if="role !== 'user'">
       <button :disabled="busy" @click="busy=true; setRole('user').then(r=>{role=r}).finally(()=>busy=false)">Demote to user</button>
     </template>
@@ -55,12 +44,16 @@ const userHeader = (d: AdminUserDetail, viewer: User): string => {
 <div class="user-head">
   ${avatar}
   <div class="user-meta">
-    <h2 style="margin:0">${escapeHtml(u.name)} ${badges.join(" ")}</h2>
+    <h2 style="margin:0">${escapeHtml(u.name)}
+      <span class="pill admin" x-show="role === 'admin'"${u.role === "admin" ? "" : " x-cloak"}>admin</span>
+      <span class="pill mod" x-show="role === 'mod'"${u.role === "mod" ? "" : " x-cloak"}>mod</span>
+      <span class="pill banned" x-show="banned"${u.is_banned ? "" : " x-cloak"}>banned</span>
+      ${erasedBadge}</h2>
     <div class="muted">${escapeHtml(u.email ?? "—")} · ${escapeHtml(u.provider)} · joined ${formatTime(u.created_at)}</div>
     <div class="muted"><code>${escapeHtml(u.id)}</code></div>
     ${u.erased_at ? `<div class="muted">Personal data erased ${formatTime(u.erased_at)}.</div>` : ""}
   </div>
-  <div class="actions" x-data="{ busy: false, banned: ${u.is_banned} }">
+  <div class="actions" x-data="{ busy: false }">
     ${
 			viewer.id === u.id
 				? ""
@@ -214,6 +207,8 @@ export const renderUserDetail = (
 	return `
 <a href="/admin/users" class="muted">← back to users</a>
 <div class="card" x-data="{
+  banned: ${u.is_banned},
+  role: ${jsLiteral(u.role)},
   setBanned(banned) {
     return fetch('/admin/api/users/${escapeHtml(u.id)}', {
       method: 'POST',

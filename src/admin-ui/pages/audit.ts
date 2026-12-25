@@ -88,18 +88,35 @@ export const renderAudit = (
 		? `<span class="muted" style="font-size:0.85em">narrows to comment actions on this domain</span>`
 		: "";
 
+	const hasFilters = Boolean(
+		filters.admin_id ||
+			filters.action ||
+			filters.target_kind ||
+			filters.target_id ||
+			filters.from ||
+			filters.to ||
+			filters.host,
+	);
+
 	return `
-<form class="filter-bar queue-filter" method="get" action="/admin/audit">
-  <input type="text" name="admin_id" placeholder="admin id" value="${escapeHtml(filters.admin_id)}">
-  <select name="action">${actionOptions}</select>
-  <select name="target_kind">${kindOptions}</select>
-  <input type="text" name="target_id" placeholder="target id" value="${escapeHtml(filters.target_id)}">
-  ${renderHostFilter({ hosts, selected: filters.host })}
-  ${hostHelper}
-  <input type="date" name="from" value="${escapeHtml(filters.from)}" title="from (UTC)">
-  <input type="date" name="to" value="${escapeHtml(filters.to)}" title="to (UTC, inclusive)">
+<form class="filter-bar queue-filters" method="get" action="/admin/audit">
+  <label>Admin ID
+    <input type="text" name="admin_id" placeholder="admin id" value="${escapeHtml(filters.admin_id)}"></label>
+  <label>Action
+    <select name="action">${actionOptions}</select></label>
+  <label>Kind
+    <select name="target_kind">${kindOptions}</select></label>
+  <label>Target ID
+    <input type="text" name="target_id" placeholder="target id" value="${escapeHtml(filters.target_id)}"></label>
+  <label>Domain
+    ${renderHostFilter({ hosts, selected: filters.host })}</label>
+  <label>From (UTC)
+    <input type="date" name="from" value="${escapeHtml(filters.from)}" title="from (UTC)"></label>
+  <label>To (UTC, inclusive)
+    <input type="date" name="to" value="${escapeHtml(filters.to)}" title="to (UTC, inclusive)"></label>
   <button type="submit">Filter</button>
-  <a href="/admin/audit" class="muted">clear</a>
+  ${hasFilters ? '<a href="/admin/audit" class="muted">clear</a>' : ""}
+  ${hostHelper}
 </form>
 
 <div class="card">

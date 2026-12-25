@@ -307,7 +307,7 @@ export const renderQueue = (
 			filters.to ||
 			filters.host,
 	);
-	const hasFilters = filters.q || hasMoreFilters || filters.reported;
+	const hasFilters = Boolean(filters.q || hasMoreFilters);
 	// Submitting the filter form (or clearing) must keep the active tab. The
 	// reported view is its own dimension, so carry it through as a hidden field
 	// and point "clear" back at it; otherwise the form would silently drop the
@@ -417,6 +417,45 @@ export const renderQueue = (
 	const next = nextHref
 		? `${firstLink}<a href="${nextHref}">Next →</a>`
 		: `${firstLink}<span class="muted">end</span>`;
+
+	const bulkButtons = (() => {
+		if (filters.reported) {
+			return [
+				`<button :disabled="bulkBusy" class="good" @click="bulk('approve')">Approve</button>`,
+				`<button :disabled="bulkBusy" class="bad" @click="bulk('spam')">Spam</button>`,
+				`<button :disabled="bulkBusy" class="bad" @click="bulk('delete')">Delete</button>`,
+			];
+		}
+		switch (filters.status) {
+			case "approved":
+				return [
+					`<button :disabled="bulkBusy" class="bad" @click="bulk('spam')">Spam</button>`,
+					`<button :disabled="bulkBusy" class="bad" @click="bulk('delete')">Delete</button>`,
+				];
+			case "spam":
+				return [
+					`<button :disabled="bulkBusy" class="good" @click="bulk('restore')">Restore</button>`,
+					`<button :disabled="bulkBusy" class="bad" @click="bulk('delete')">Delete</button>`,
+				];
+			case "deleted":
+				return [
+					`<button :disabled="bulkBusy" class="good" @click="bulk('restore')">Restore</button>`,
+				];
+			default:
+				return [
+					`<button :disabled="bulkBusy" class="good" @click="bulk('approve')">Approve</button>`,
+					`<button :disabled="bulkBusy" class="bad" @click="bulk('spam')">Spam</button>`,
+					`<button :disabled="bulkBusy" class="bad" @click="bulk('delete')">Delete</button>`,
+				];
+		}
+	})().join("\n      ");
+	const refreshHref = `/admin/queue${qs}`;
+	const pageClearedRow = rows.length
+		? `<li class="muted queue-empty" x-show="allIds.length > 0 && liveIds().length === 0" x-cloak>
+  Page cleared.
+  <a href="${refreshHref}">Refresh</a>${nextHref ? ` · <a href="${nextHref}">Next page →</a>` : ""}
+</li>`
+		: "";
 
 	return `
 <nav class="tabs" aria-label="Comment status">${tabs}</nav>
@@ -562,9 +601,13 @@ ${lifecycleBar}
       return r.json();
     }).then(j => {
       const doneIds = (j && Array.isArray(j.touched)) ? j.touched : ids;
-      this.$dispatch('toast', { text: action + ' ' + doneIds.length + ' comment(s)' });
+      const skipped = ids.length - doneIds.length;
+      if (skipped > 0) {
+        this.$dispatch('toast', { text: action + ' ' + doneIds.length + ' of ' + ids.length + ' — ' + skipped + ' unchanged or failed', kind: 'bad' });
+      } else {
+        this.$dispatch('toast', { text: action + ' ' + doneIds.length + ' comment(s)' });
+      }
       this.$dispatch('bulk-done', { ids: doneIds });
-      this.selected = [];
     }).catch(e => {
       this.$dispatch('toast', { text: e.message || 'Bulk failed', kind: 'bad' });
     }).finally(() => { this.bulkBusy = false; });
@@ -576,13 +619,11 @@ ${lifecycleBar}
       <span x-text="selected.length ? selected.length + ' selected' : 'Select all'">Select all</span></label>
     ${shortcutStrip()}
     <div class="bulk-actions" x-show="selected.length > 0" x-cloak>
-      <button :disabled="bulkBusy" class="good" @click="bulk('approve')">Approve</button>
-      <button :disabled="bulkBusy" class="bad" @click="bulk('spam')">Spam</button>
-      <button :disabled="bulkBusy" class="bad" @click="bulk('delete')">Delete</button>
+      ${bulkButtons}
       <button :disabled="bulkBusy" class="bulk-clear" @click="selected = []">Clear</button>
     </div>
   </div>
-  <ul class="queue-list" role="list">${rowsHtml}</ul>
+  <ul class="queue-list" role="list">${rowsHtml}${pageClearedRow}</ul>
   <div class="pager">${next}</div>
 </div>
 <div class="reply-modal" x-show="open" x-cloak role="dialog" aria-label="Reply to this comment"

@@ -180,7 +180,30 @@ describe("renderQueue", () => {
 		expect(html).toContain('name="reported" value="1"');
 		expect(html).not.toContain('name="status"');
 		// Clear returns to the reported tab rather than dropping to status view.
-		expect(html).toContain('href="/admin/queue?reported=1"');
+		expect(html).toContain('href="/admin/queue?reported=1" class="muted">clear</a>');
+	});
+
+	it("omits the clear link on the reported tab when no other filter is active", () => {
+		const html = renderQueue([], { ...emptyQueueFilters, reported: true }, null);
+		expect(html).not.toContain(">clear</a>");
+	});
+
+	it("renders context-aware bulk buttons per tab status", () => {
+		const approved = renderQueue([makeComment({ status: "approved" })], { ...emptyQueueFilters, status: "approved" }, null);
+		expect(approved).not.toContain("bulk('approve')");
+		expect(approved).toContain("bulk('spam')");
+		const spam = renderQueue([makeComment({ status: "spam" })], { ...emptyQueueFilters, status: "spam" }, null);
+		expect(spam).toContain("bulk('restore')");
+		expect(spam).not.toContain("bulk('spam')");
+		const deleted = renderQueue([makeComment({ status: "deleted" })], { ...emptyQueueFilters, status: "deleted" }, null);
+		expect(deleted).toContain("bulk('restore')");
+		expect(deleted).not.toContain("bulk('delete')");
+	});
+
+	it("renders the page-cleared state when rows exist", () => {
+		const html = renderQueue([makeComment()], emptyQueueFilters, "1700000000000|01HXX0");
+		expect(html).toContain("Page cleared.");
+		expect(html).toContain("Next page →");
 	});
 
 	// On phones the filters fold behind a button. One that is narrowing the
