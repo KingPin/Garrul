@@ -305,7 +305,7 @@ ${ok ? `<script${nonceAttr}>setTimeout(function(){ window.close(); }, 250);</scr
 const finishResponse = (
 	c: {
 		header(name: string, value: string): void;
-		html(html: string, status?: 200 | 503): Response;
+		html(html: string, status?: 200 | 503): Response | Promise<Response>;
 	},
 	status: 200 | 503,
 	return_origin: string,
@@ -313,7 +313,7 @@ const finishResponse = (
 	msg = "",
 	handoff: string | null = null,
 	text = statusText(ok),
-): Response => {
+): Response | Promise<Response> => {
 	const nonce = randomNonce();
 	c.header("cache-control", "no-store");
 	c.header(

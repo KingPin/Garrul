@@ -643,8 +643,10 @@ describe("moderatorNotes card", () => {
 		expect(render()).toContain(`maxlength="${NOTE_BODY_MAX}"`);
 	});
 
-	it("says notes are internal, so nobody writes one thinking the author sees it", () => {
-		expect(render()).toMatch(/never shown to the commenter/i);
+	it("says notes are internal and discloses inclusion in personal-data exports", () => {
+		const html = render();
+		expect(html).toMatch(/never shown in the widget/i);
+		expect(html).toMatch(/personal-data exports/i);
 	});
 
 	it("renders an empty state rather than a bare heading", () => {

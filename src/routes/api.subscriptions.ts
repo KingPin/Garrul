@@ -339,11 +339,11 @@ const SUB_PAGE_CSP =
 const subHtml = (
 	c: {
 		header(name: string, value: string): void;
-		html(html: string, status?: 200 | 404): Response;
+		html(html: string, status?: 200 | 404): Response | Promise<Response>;
 	},
 	html: string,
 	status: 200 | 404 = 200,
-): Response => {
+): Response | Promise<Response> => {
 	c.header("cache-control", "no-store");
 	c.header("content-security-policy", SUB_PAGE_CSP);
 	return c.html(html, status);
