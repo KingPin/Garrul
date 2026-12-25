@@ -1,7 +1,7 @@
 /**
  * Site-wide export: every table an operator needs to rebuild the comment
  * layer elsewhere, streamed so a large instance never builds the file in
- * memory. Admin-only; see GET /admin/api/export in routes/admin.ts.
+ * memory. Admin-only; see POST /admin/api/export in src/routes/admin/users.ts.
  *
  * Columns are an explicit allowlist per table, never `SELECT *`: a future
  * migration that adds a sensitive column must stay out of this file until

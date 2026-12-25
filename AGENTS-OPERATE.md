@@ -329,7 +329,7 @@ Turn-on checklist:
 Rules that surprise operators:
 
 - Rendering and ownership depend on the binding plus `IMAGE_PUBLIC_URL` only. The setting gates uploading only, so turning it off keeps existing images visible.
-- Upload errors: `413 too_large`, `415 bad_type`, `429 rate_limited` (3 per 10 s and 20 per hour per user), `500 storage_failed`, `404 disabled`.
+- Upload errors: `413 too_large`, `415 bad_type`, `429 rate_limited` (3 per 10 s, 20 per hour, and at most 20 live unattached uploads inside the 23-hour attach window, per user), `500 storage_failed`, `404 disabled`.
 - Each object is served with `Cache-Control: public, max-age=900`. A deleted image stops being served within 15 minutes of its R2 delete, only if no Cache Rule or Browser Cache TTL override applies to the image domain. Garrul does not purge.
 - Unattached uploads go after 24 hours (the cron sweep). Deleting a comment deletes its files; an R2 failure never fails the moderation action and the sweep retries it.
 - Restoring a deleted comment restores text only. Deleting it released the files, and the sweep removes any that an R2 failure left behind, restored or not.
@@ -1185,22 +1185,25 @@ One POST is unaudited, because it neither changes nor stores anything:
   comment and persists nothing. Separate from the widget's
   `/api/v1/preview`, which is anonymous and IP-rate-limited.
 
-One admin read is listed here too, because of what it returns:
+Two admin export endpoints are listed here too, because of what they return
+(both are `POST`, Origin-checked against CSRF and audit-logged):
 
-- `GET /admin/api/users/:id/export` — the whole of one person's personal data as
+- `POST /admin/api/users/:id/export` — the whole of one person's personal data as
   JSON (admin-only). See below.
-- `GET /admin/api/export?format=json|csv` — the whole comment layer as a
+- `POST /admin/api/export?format=json|csv` — the whole comment layer as a
   streamed download (admin-only). See §11 "Site-wide export".
 
 **Exporting a user's personal data.** `/admin/users/<id>` → **Export
-personal data** → *Download JSON*, or `GET /admin/api/users/:id/export`
+personal data** → *Download JSON*, or `POST /admin/api/users/:id/export`
 directly. This is the answer to a GDPR Art. 15 / Art. 20 or CCPA
 right-to-know request: one file (`garrul-export-<id>.json`) holding the
 account row, every comment they wrote, reports they filed, subscriptions
 for their address, Telegram and Discord links, votes, reactions, page engagement, spam
 classifications on their comments, moderation actions taken against
-them, and moderator notes written about them. Admin-only; a plain link
-rather than a fetch, so the payload never sits in a JS variable.
+them, and moderator notes written about them. Admin-only `POST`
+(Origin-checked against CSRF); the admin UI fetches the file and triggers a
+browser download. Subscription capability tokens (`token`, `confirm_token`)
+are omitted.
 
 Three shaping decisions worth knowing before you send one:
 
@@ -2018,7 +2021,7 @@ costs today: [`docs/ip-hashing.md`](docs/ip-hashing.md).
 ### Site-wide export (JSON / CSV)
 
 `/admin/operator` → **Export site data**, or
-`GET /admin/api/export?format=json|csv` (admin-only; a moderator gets 403,
+`POST /admin/api/export?format=json|csv` (admin-only; a moderator gets 403,
 a cross-site request gets 403). The response streams, is `no-store`, and
 saves as `garrul-export-<YYYY-MM-DD>.json` / `.csv`.
 
@@ -2064,7 +2067,7 @@ written for a refusal. Past the ceiling, use `npm run db:export`.
 
 For a data-subject access or portability request, don't hand over a `.sql`
 dump — it contains everyone. `/admin/users/<id>` → **Export personal
-data**, or `GET /admin/api/users/:id/export`, returns that one account's
+data**, or `POST /admin/api/users/:id/export`, returns that one account's
 rows as JSON. Contract and caveats are in §10.
 
 The hashed-IP warning above applies unchanged: an export carries the

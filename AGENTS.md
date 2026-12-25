@@ -834,7 +834,9 @@ that stack, which is why the widget does not do it.
 
 A signed-in author gets an **Edit** button on their own comment for
 `edit_window_minutes` after posting (default 15; `0` disables editing
-entirely and the button never appears). `/api/v1/config` reports the
+entirely and the button never appears). Editing is also disabled (and the
+Edit button hidden) when the thread is closed, auto-closed, or in read-only
+mode. `/api/v1/config` reports the
 resolved value as `edit_window_minutes`.
 
 Inside the **last hour** of that window the button is followed by a muted
