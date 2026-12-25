@@ -223,7 +223,14 @@ describe("parseDisqusXml", () => {
 		const t0 = performance.now();
 		htmlToMarkdown("<".repeat(50_000));
 		htmlToMarkdown('<a href="https://x.test"'.repeat(5_000));
+		htmlToMarkdown(`${"<a>".repeat(5_000)}</a>`);
 		expect(performance.now() - t0).toBeLessThan(200);
+	});
+
+	it("preserves offsets when Unicode chars expand under lowercasing (e.g. Turkish İ)", () => {
+		expect(htmlToMarkdown('İİİ <a href="https://e.com">x</a>!')).toBe(
+			"İİİ [x](https://e.com)!",
+		);
 	});
 
 	it("strips nested tags completely", () => {

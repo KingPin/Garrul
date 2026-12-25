@@ -430,7 +430,7 @@ const renderShell = (c: Context<{ Bindings: Bindings }>, slug: string) => {
 	].join("; ");
 
 	const resizeScript = parentOrigin
-		? `\n<script src="${escapeAttr(apiBase)}/embed/resize.js" data-parent-origin="${escapeAttr(parentOrigin)}"></script>`
+		? `<script src="${escapeAttr(apiBase)}/embed/resize.js" data-parent-origin="${escapeAttr(parentOrigin)}"></script>\n`
 		: "";
 
 	const html = `<!doctype html>
@@ -449,7 +449,7 @@ const renderShell = (c: Context<{ Bindings: Bindings }>, slug: string) => {
 <div
   id="garrul"${cfg.data.map(([k, v]) => `\n  data-${k}="${escapeAttr(v)}"`).join("")}
 ></div>
-<script src="${escapeAttr(apiBase)}/embed.js"></script>${resizeScript}
+${resizeScript}<script src="${escapeAttr(apiBase)}/embed.js"></script>
 </body>
 </html>`;
 

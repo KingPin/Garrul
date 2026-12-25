@@ -258,10 +258,9 @@ usersRoutes.post("/api/users/:id/revoke-sessions", async (c) => {
  * mechanism behind a GDPR Art. 15 (access) / Art. 20 (portability) request.
  * See `docs/compliance/dsar-runbook.md` for the process around it.
  *
- * A GET, like every other admin read, so it carries no `Origin` CSRF gate and
- * an operator can save it straight from the browser. That is safe *because* it
- * is a read: `requireAdmin` is the only thing standing between a caller and the
- * file, and a cross-site GET can't exfiltrate the body to another origin.
+ * A POST (protected by the admin middleware's strict `Origin` gate) so
+ * cross-site, same-site sibling subdomain, and commenter-link clicks cannot
+ * trigger D1 reads or audit-log writes.
  *
  * The file contains the subject's `ip_hash` and comment bodies in the clear.
  * It is a personal-data export by construction — handle the download itself as
@@ -309,9 +308,9 @@ usersRoutes.post("/api/users/:id/export", async (c) => {
  * CSV (comments only, for a spreadsheet). Contents and exclusions live in
  * lib/site-export.ts. Streamed, so the Worker never holds the file.
  *
- * Same GET-that-writes shape as the per-user export above, so the same
- * `Sec-Fetch-Site` gate. It reads every row of eight tables — one click
- * spends a visible slice of the D1 free-tier daily read quota.
+ * POST-only so the admin middleware's strict `Origin` gate protects it (same
+ * reason as the per-user export above). It reads every row of nine tables — one
+ * click spends a visible slice of the D1 free-tier daily read quota.
  */
 usersRoutes.post("/api/export", async (c) => {
 	const user = await requireAdmin(c);

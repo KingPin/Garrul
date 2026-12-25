@@ -64,10 +64,13 @@ const extractHref = (openTag: string): string | null => {
 // Linear-time <a> → markdown converter using indexOf scans instead of a
 // backtracking regex (which can go cubic on repeated unclosed `<a href="..."`
 // tokens). Stops immediately once no closing `>` or `</a>` remains.
+// ASCII-only lowercasing preserves string length (full `toLowerCase()` expands
+// chars like U+0130 `İ` to two code units and drifts slice offsets).
 const replaceLinks = (html: string): string => {
-	const lower = html.toLowerCase();
+	const lower = html.replace(/[A-Z]/g, (ch) => ch.toLowerCase());
 	let out = "";
 	let pos = 0;
+	let cachedOpenEnd = -1;
 	while (pos < html.length) {
 		const start = lower.indexOf("<a", pos);
 		if (start === -1) {
@@ -80,27 +83,33 @@ const replaceLinks = (html: string): string => {
 			pos = start + 2;
 			continue;
 		}
-		const openEnd = html.indexOf(">", start + 2);
+		const openEnd =
+			cachedOpenEnd > start + 2
+				? cachedOpenEnd
+				: html.indexOf(">", start + 2);
 		if (openEnd === -1) {
 			out += html.slice(pos);
 			break;
 		}
+		cachedOpenEnd = openEnd;
 		const nextLt = html.indexOf("<", start + 2);
 		if (nextLt !== -1 && nextLt < openEnd) {
 			out += html.slice(pos, nextLt);
 			pos = nextLt;
 			continue;
 		}
-		const close = lower.indexOf("</a>", openEnd + 1);
-		if (close === -1) {
-			out += html.slice(pos);
-			break;
-		}
+		// Check href before scanning for </a> so repeated href-less <a> tags
+		// cannot trigger repeated scans to EOF.
 		const href = extractHref(html.slice(start, openEnd + 1));
 		if (href == null) {
 			out += html.slice(pos, openEnd + 1);
 			pos = openEnd + 1;
 			continue;
+		}
+		const close = lower.indexOf("</a>", openEnd + 1);
+		if (close === -1) {
+			out += html.slice(pos);
+			break;
 		}
 		const inner = html.slice(openEnd + 1, close);
 		const url = decodeEntities(href);

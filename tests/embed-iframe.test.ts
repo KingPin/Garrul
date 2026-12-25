@@ -68,6 +68,7 @@ describe("GET /embed/:slug", () => {
 		const body = await res.text();
 		expect(body).toContain('/embed/resize.js');
 		expect(body).toContain('data-parent-origin="https://blog.example.com"');
+		expect(body.indexOf("/embed/resize.js")).toBeLessThan(body.indexOf("/embed.js"));
 		expect(directive(res, "script-src")).not.toContain("'unsafe-inline'");
 		expect(directive(res, "base-uri")).toBe("base-uri 'none'");
 
