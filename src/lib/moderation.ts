@@ -291,31 +291,23 @@ export const keepAndResolveReports = async (args: {
 				user_id: existing.user_id,
 				ts: Date.now(),
 			});
-			if (resolved > 0) {
-				await adminInsertAudit(env.DB, {
-					admin_id: args.adminId,
-					action: "report.resolve",
-					target_kind: "comment",
-					target_id: commentId,
-					reason: args.reason ?? null,
-					meta: { resolved_count: resolved, post_slug: existing.post_slug },
-				});
-			}
+		}
+		if (resolved > 0) {
+			await adminInsertAudit(env.DB, {
+				admin_id: args.adminId,
+				action: "report.resolve",
+				target_kind: "comment",
+				target_id: commentId,
+				reason: args.reason ?? null,
+				meta: { resolved_count: resolved, post_slug: existing.post_slug },
+			});
+		}
+		if (approved) {
 			return { ok: true, id: commentId, status: "approved", resolved };
 		}
 		const after = await getComment(env.DB, commentId);
 		if (!after) return { ok: false, error: "not_found" };
 		if (after.status === "approved") {
-			if (resolved > 0) {
-				await adminInsertAudit(env.DB, {
-					admin_id: args.adminId,
-					action: "report.resolve",
-					target_kind: "comment",
-					target_id: commentId,
-					reason: args.reason ?? null,
-					meta: { resolved_count: resolved, post_slug: existing.post_slug },
-				});
-			}
 			return { ok: true, id: commentId, status: "approved", resolved };
 		}
 		return { ok: false, error: "status_conflict", currentStatus: after.status };
