@@ -964,6 +964,10 @@ export const telegramLink = () => ({
 	get hasDeepLink() {
 		return Boolean(this.deepLink);
 	},
+	async copyCode() {
+		if (!this.code) return;
+		await copyText(this, this.code, "Link code copied");
+	},
 	async generate() {
 		if (this.busy) return;
 		this.busy = true;
@@ -1087,6 +1091,10 @@ export const discordLink = () => ({
 	},
 	get hasCode() {
 		return Boolean(this.code);
+	},
+	async copyCode() {
+		if (!this.code) return;
+		await copyText(this, this.code, "Link code copied");
 	},
 	async generate() {
 		if (this.busy) return;

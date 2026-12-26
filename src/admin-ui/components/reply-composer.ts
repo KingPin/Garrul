@@ -44,8 +44,11 @@ ${
             x-text="pickerLabel">Insert a saved reply</button>
   </p>
   <div x-show="pickerOpen" x-cloak class="mb-2">
+    <input type="search" x-model="replyQuery" placeholder="Filter saved replies…"
+           aria-label="Filter saved replies" class="w-full mb-2"
+           x-show="hasReplies" x-cloak>
     <ul class="reply-list" x-show="hasReplies" x-cloak>
-      <template x-for="r in replies" :key="r.id">
+      <template x-for="r in filteredReplies" :key="r.id">
         <li>
           <button type="button"
                   :class="savedReplyId === r.id ? 'reply-pick active' : 'reply-pick'"
@@ -56,6 +59,9 @@ ${
         </li>
       </template>
     </ul>
+    <p class="muted" x-show="emptyFilteredReplies" x-cloak>
+      No saved replies match your filter.
+    </p>
     <p class="muted" x-show="emptyReplies" x-cloak>
       No saved replies yet. Write the reply below — you can save it for reuse afterwards.
     </p>
@@ -64,10 +70,14 @@ ${
 		: ""
 }
   <label class="block">Reply (markdown)<br>
-    <textarea :value="body" @input="onEdit" rows="8" maxlength="10000"
+    <textarea :value="body" @input="onEdit" @keydown="onComposerKeydown" rows="8" maxlength="10000"
               placeholder="Write a reply…"
               class="textarea-mono-tall"></textarea>
   </label>
+  <div class="muted fs-xs flex-row">
+    <span>Ctrl/Cmd+Enter to post</span>
+    <span x-text="charCountLabel">0 / 10,000</span>
+  </div>
   <div x-show="previewing" x-cloak class="reply-preview my-2">
     <p class="muted m-0-25">Preview</p>
     <div x-ref="preview"><div x-ignore></div></div>

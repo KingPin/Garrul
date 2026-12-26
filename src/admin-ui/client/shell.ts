@@ -259,7 +259,8 @@ export const copyIdBtn = () => ({
 	async copy() {
 		const id = this.$root.dataset.copy ?? "";
 		if (!id) return;
-		await copyText(this, id, "ID copied");
+		const toast = this.$root.dataset.toast || "ID copied";
+		await copyText(this, id, toast);
 	},
 });
 

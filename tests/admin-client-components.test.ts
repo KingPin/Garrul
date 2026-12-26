@@ -9,12 +9,14 @@ import { confirmDialog } from "../src/admin-ui/client/http";
 import {
 	auditExport,
 	csvEscapeCell,
+	discordLink,
 	operatorImport,
 	operatorTestEmail,
 	postRow,
 	postsPage,
 	subscriptionRow,
 	subscriptionsPrune,
+	telegramLink,
 	webhookDeliveryRow,
 	webhookForm,
 } from "../src/admin-ui/client/pages";
@@ -24,7 +26,7 @@ import {
 	replyComposer,
 } from "../src/admin-ui/client/queue";
 import { settingsPage } from "../src/admin-ui/client/settings";
-import { adminLogin, adminShell } from "../src/admin-ui/client/shell";
+import { adminLogin, adminShell, copyIdBtn } from "../src/admin-ui/client/shell";
 
 const makeRoot = (config?: unknown, extra: Partial<HTMLElement> = {}): HTMLElement =>
 	({
@@ -1093,6 +1095,85 @@ describe("adminLogin", () => {
 			expect(reload).toHaveBeenCalledTimes(1);
 		} finally {
 			globalThis.location = origLoc;
+		}
+	});
+});
+
+describe("replyComposer polish + opbot copy buttons", () => {
+	it("submits on Ctrl/Cmd+Enter, ignores IME composition, formats char count, and filters saved replies", () => {
+		const comp = replyComposer();
+		const sendSpy = vi.spyOn(comp, "send").mockResolvedValue(undefined);
+
+		comp.body = "hello";
+		expect(comp.charCountLabel).toBe("5 / 10,000");
+
+		// IME composing must be ignored
+		comp.onComposerKeydown({
+			isComposing: true,
+			ctrlKey: true,
+			metaKey: false,
+			key: "Enter",
+			preventDefault: vi.fn(),
+		} as unknown as KeyboardEvent);
+		expect(sendSpy).not.toHaveBeenCalled();
+
+		// Ctrl+Enter posts
+		const prevent = vi.fn();
+		comp.onComposerKeydown({
+			isComposing: false,
+			ctrlKey: true,
+			metaKey: false,
+			key: "Enter",
+			preventDefault: prevent,
+		} as unknown as KeyboardEvent);
+		expect(prevent).toHaveBeenCalledTimes(1);
+		expect(sendSpy).toHaveBeenCalledTimes(1);
+
+		// Saved-reply search filters by title and body_md
+		comp.replies = [
+			{ id: "r1", title: "Welcome", body_md: "Hello friend", scope: "shared" },
+			{ id: "r2", title: "Spam", body_md: "Removed for promo links", scope: "private" },
+		];
+		comp.replyQuery = "promo";
+		expect(comp.filteredReplies.map((r) => r.id)).toEqual(["r2"]);
+		comp.replyQuery = "nonexistent";
+		expect(comp.emptyFilteredReplies).toBe(true);
+	});
+
+	it("copies custom toast text on copyIdBtn and link codes on telegramLink/discordLink", async () => {
+		const writeText = vi.fn(async () => undefined);
+		const origNav = globalThis.navigator;
+		Object.defineProperty(globalThis, "navigator", {
+			configurable: true,
+			value: { clipboard: { writeText } },
+		});
+		try {
+			const toasts: string[] = [];
+			const btn = copyIdBtn();
+			btn.$root = {
+				dataset: { copy: "https://example.com/discord/interactions", toast: "Endpoint URL copied" },
+			} as unknown as HTMLElement;
+			btn.$dispatch = (_ev: string, d?: unknown) => {
+				toasts.push((d as { text: string }).text);
+			};
+			await btn.copy();
+			expect(writeText).toHaveBeenCalledWith("https://example.com/discord/interactions");
+			expect(toasts).toContain("Endpoint URL copied");
+
+			const tg = telegramLink();
+			tg.code = "TG1234";
+			await tg.copyCode();
+			expect(writeText).toHaveBeenCalledWith("TG1234");
+
+			const dc = discordLink();
+			dc.code = "DC5678";
+			await dc.copyCode();
+			expect(writeText).toHaveBeenCalledWith("DC5678");
+		} finally {
+			Object.defineProperty(globalThis, "navigator", {
+				configurable: true,
+				value: origNav,
+			});
 		}
 	});
 });

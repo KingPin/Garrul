@@ -745,6 +745,7 @@ export const replyComposer = () => ({
 	savedReplyId: null as string | null,
 	pickedBody: "",
 	pickerOpen: false,
+	replyQuery: "",
 	replies: [] as SavedReplyItem[],
 	loadedReplies: false,
 	saveOpen: false,
@@ -791,6 +792,28 @@ export const replyComposer = () => ({
 	get hasReplies() {
 		return this.replies.length > 0;
 	},
+	get filteredReplies() {
+		const q = this.replyQuery.trim().toLowerCase();
+		if (!q) return this.replies;
+		return this.replies.filter(
+			(r) =>
+				r.title.toLowerCase().includes(q) ||
+				r.body_md.toLowerCase().includes(q),
+		);
+	},
+	get emptyFilteredReplies() {
+		return this.replies.length > 0 && this.filteredReplies.length === 0;
+	},
+	get charCountLabel() {
+		return `${this.body.length.toLocaleString()} / 10,000`;
+	},
+	onComposerKeydown(e: KeyboardEvent) {
+		if (e.isComposing) return;
+		if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+			e.preventDefault();
+			void this.send();
+		}
+	},
 	get pickerLabel() {
 		return this.pickerOpen ? "Hide saved replies" : "Insert a saved reply";
 	},
@@ -806,6 +829,7 @@ export const replyComposer = () => ({
 	togglePicker() {
 		this.pickerOpen = !this.pickerOpen;
 		if (this.pickerOpen) void this.loadReplies();
+		else this.replyQuery = "";
 	},
 	toggleSave() {
 		this.saveOpen = !this.saveOpen;
@@ -837,6 +861,7 @@ export const replyComposer = () => ({
 		this.pickedBody = filled;
 		this.savedReplyId = r.id;
 		this.pickerOpen = false;
+		this.replyQuery = "";
 		this.clearPreview();
 	},
 	clearPreview() {
