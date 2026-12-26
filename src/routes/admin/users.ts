@@ -6,6 +6,7 @@ import {
 import { renderUserDetail } from "../../admin-ui/pages/user-detail";
 import { renderUsers, type UsersFilters } from "../../admin-ui/pages/users";
 import {
+	adminBoundedCommentCountsByUsers,
 	adminGetSubscription,
 	adminGetUserDetail,
 	adminInsertAudit,
@@ -85,7 +86,11 @@ usersRoutes.get("/users", async (c) => {
 	const last = trimmed[trimmed.length - 1];
 	const nextCursor =
 		rows.length > 50 && last ? `${last.created_at}|${last.id}` : null;
-	const [updateInfo, queueCounts] = await Promise.all([
+	const [commentCounts, updateInfo, queueCounts] = await Promise.all([
+		adminBoundedCommentCountsByUsers(
+			c.env.DB,
+			trimmed.map((u) => u.id),
+		),
 		peekCachedLatestVersion(c.env),
 		peekCachedQueueCounts(c.env.DB),
 	]);
@@ -94,7 +99,14 @@ usersRoutes.get("/users", async (c) => {
 		renderPage(
 			c,
 			"Users",
-			renderUsers(trimmed, filters, nextCursor, user.id, cursorTs != null && cursorId != null),
+			renderUsers(
+				trimmed,
+				filters,
+				nextCursor,
+				user.id,
+				cursorTs != null && cursorId != null,
+				commentCounts,
+			),
 			user,
 			updateInfo,
 			{ queuePending: queueCounts.pending },

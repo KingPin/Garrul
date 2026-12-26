@@ -9,6 +9,8 @@
 import { describe, expect, it } from "vitest";
 import {
 	adminBoundedCommentCountsByPosts,
+	adminBoundedCommentCountsByUsers,
+	adminGetUserDetail,
 	MAX_BULK_POST_SLUGS,
 } from "../src/db/queries";
 import { adminHarness, MOD_SID } from "./helpers/admin-sqlite";
@@ -148,5 +150,45 @@ describe("PR 2b — Posts bounded counts, host filter, and bulk open/close", () 
 		const html = await hostPage.text();
 		expect(html).toContain("<code>other</code>");
 		expect(html).not.toContain("<code>p0</code>");
+	});
+});
+
+describe("PR 2b — Users bounded counts and detail breakdown", () => {
+	it("caps list counts at 100 using an index and returns full breakdown on detail", async () => {
+		const h = adminHarness();
+		h.sqlite.exec(
+			`INSERT INTO users (id, provider, provider_id, name, created_at) VALUES
+			   ('u_busy', 'github', 'g1', 'Busy User', 10),
+			   ('u_mix', 'github', 'g2', 'Mix User', 20);
+			 INSERT INTO posts (slug, title, url, created_at) VALUES ('p1', 'P1', NULL, 1);`,
+		);
+		const ins = h.sqlite.prepare(
+			`INSERT INTO comments (id, post_slug, parent_id, user_id, body_md, body_html, status, created_at, depth)
+			 VALUES (?, 'p1', NULL, ?, 'x', '<p>x</p>', ?, ?, 1)`,
+		);
+		for (let i = 0; i < 105; i++) ins.run(`ub${i}`, "u_busy", "approved", i + 1);
+		ins.run("um1", "u_mix", "approved", 1);
+		ins.run("um2", "u_mix", "pending", 2);
+		ins.run("um3", "u_mix", "spam", 3);
+		ins.run("um4", "u_mix", "deleted", 4);
+
+		const counts = await adminBoundedCommentCountsByUsers(h.env.DB, ["u_busy", "u_mix"]);
+		expect(counts.get("u_busy")).toBe(100);
+		expect(counts.get("u_mix")).toBe(4);
+
+		const detail = await adminGetUserDetail(h.env.DB, "u_mix", 50, null, null);
+		expect(detail?.comment_counts).toEqual({
+			approved: 1,
+			pending: 1,
+			spam: 1,
+			deleted: 1,
+			total: 4,
+		});
+
+		const listHtml = await (await h.request("/admin/users")).text();
+		expect(listHtml).toContain("99+");
+		const detailHtml = await (await h.request("/admin/users/u_mix")).text();
+		expect(detailHtml).toContain("Comments (4):");
+		expect(detailHtml).toContain("/admin/queue?status=pending&user_id=u_mix");
 	});
 });

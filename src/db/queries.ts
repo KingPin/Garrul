@@ -4394,12 +4394,51 @@ export const adminGetCommentDetail = async (
 	};
 };
 
+/**
+ * Bounded per-user comment counts for `/admin/users` (`LIMIT cap` -> `99+`).
+ * Uses covering `comments_user_idx`; chunked in batches of 45 to stay well
+ * under D1's 100-bound-parameter cap and 50-query invocation limit.
+ */
+export const adminBoundedCommentCountsByUsers = async (
+	db: D1Database,
+	userIds: string[],
+	cap = 100,
+): Promise<Map<string, number>> => {
+	const out = new Map<string, number>();
+	const unique = Array.from(new Set(userIds.filter(Boolean)));
+	if (unique.length === 0) return out;
+	const safeCap = Math.max(1, Math.min(1000, Math.trunc(cap)));
+	for (const part of chunk(unique, 45)) {
+		const unionSql = part
+			.map(
+				() =>
+					`SELECT uid, COUNT(*) AS n FROM (SELECT user_id AS uid FROM comments WHERE user_id = ? LIMIT ${safeCap}) GROUP BY uid`,
+			)
+			.join(" UNION ALL ");
+		const rs = await db
+			.prepare(unionSql)
+			.bind(...part)
+			.all<{ uid: string; n: number }>();
+		for (const row of rs.results ?? []) out.set(row.uid, row.n);
+	}
+	return out;
+};
+
+export type UserCommentStatusCounts = {
+	approved: number;
+	pending: number;
+	spam: number;
+	deleted: number;
+	total: number;
+};
+
 export type AdminUserDetail = {
 	user: User;
 	comments: AdminComment[];
 	next_cursor: string | null;
 	reactions_received: number;
 	audit: AuditRowWithAdmin[];
+	comment_counts?: UserCommentStatusCounts;
 };
 
 export const adminGetUserDetail = async (
@@ -4424,16 +4463,42 @@ export const adminGetUserDetail = async (
 	const next_cursor =
 		rows.length > limit && last ? `${last.created_at}|${last.id}` : null;
 
-	const reactionsRow = await db
-		.prepare(
-			`SELECT COUNT(*) AS n FROM reactions r
-			   JOIN comments c ON c.id = r.comment_id
-			  WHERE c.user_id = ?`,
-		)
-		.bind(id)
-		.first<{ n: number }>();
+	const [reactionsRow, statusRows, audit] = await Promise.all([
+		db
+			.prepare(
+				`SELECT COUNT(*) AS n FROM reactions r
+				   JOIN comments c ON c.id = r.comment_id
+				  WHERE c.user_id = ?`,
+			)
+			.bind(id)
+			.first<{ n: number }>(),
+		db
+			.prepare(
+				`SELECT status, COUNT(*) AS n FROM comments WHERE user_id = ? GROUP BY status`,
+			)
+			.bind(id)
+			.all<{ status: CommentStatus; n: number }>(),
+		adminAuditForTarget(db, "user", id, 50),
+	]);
 
-	const audit = await adminAuditForTarget(db, "user", id, 50);
+	const comment_counts: UserCommentStatusCounts = {
+		approved: 0,
+		pending: 0,
+		spam: 0,
+		deleted: 0,
+		total: 0,
+	};
+	for (const r of statusRows.results ?? []) {
+		if (
+			r.status === "approved" ||
+			r.status === "pending" ||
+			r.status === "spam" ||
+			r.status === "deleted"
+		) {
+			comment_counts[r.status] = r.n;
+			comment_counts.total += r.n;
+		}
+	}
 
 	return {
 		user,
@@ -4441,6 +4506,7 @@ export const adminGetUserDetail = async (
 		next_cursor,
 		reactions_received: reactionsRow?.n ?? 0,
 		audit,
+		comment_counts,
 	};
 };
 

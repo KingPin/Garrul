@@ -204,6 +204,16 @@ export const renderUserDetail = (
   ${userHeader(d, viewer)}
   <div class="user-stats">
     <div><span class="muted">Reactions received:</span> ${d.reactions_received}</div>
+    ${
+			d.comment_counts
+				? `<div><span class="muted">Comments (${d.comment_counts.total}):</span> ${(["approved", "pending", "spam", "deleted"] as const)
+						.map(
+							(st) =>
+								`<a class="pill ${st}" href="/admin/queue?status=${st}&user_id=${encodeURIComponent(u.id)}">${d.comment_counts![st]} ${st}</a>`,
+						)
+						.join(" ")}</div>`
+				: ""
+		}
   </div>
 </div>
 
