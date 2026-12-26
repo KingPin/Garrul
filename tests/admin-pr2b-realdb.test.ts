@@ -7,7 +7,11 @@
  *   - Operator test-email diagnostic
  */
 import { describe, expect, it } from "vitest";
-import { adminHarness } from "./helpers/admin-sqlite";
+import {
+	adminBoundedCommentCountsByPosts,
+	MAX_BULK_POST_SLUGS,
+} from "../src/db/queries";
+import { adminHarness, MOD_SID } from "./helpers/admin-sqlite";
 
 describe("PR 2b — Settings per-key reset", () => {
 	it("resets a single override standalone, rejects invalid/overlapping keys, and audits", async () => {
@@ -59,5 +63,90 @@ describe("PR 2b — Settings per-key reset", () => {
 			.get() as { action: string; meta: string } | undefined;
 		expect(audit).toBeDefined();
 		expect(JSON.parse(audit!.meta)).toEqual({ reset_keys: ["comments_per_page"] });
+	});
+});
+
+describe("PR 2b — Posts bounded counts, host filter, and bulk open/close", () => {
+	it("caps per-post comment counts at 100 and uses comments_post_idx", async () => {
+		const h = adminHarness();
+		h.sqlite.exec(
+			`INSERT INTO users (id, provider, provider_id, name, created_at) VALUES ('u1', 'anon', NULL, 'Ann', 1);
+			 INSERT INTO posts (slug, title, url, created_at) VALUES
+			   ('busy', 'Busy', 'https://a.example/busy', 10),
+			   ('quiet', 'Quiet', 'https://b.example/quiet', 20),
+			   ('empty', 'Empty', 'https://a.example/empty', 30);`,
+		);
+		const ins = h.sqlite.prepare(
+			`INSERT INTO comments (id, post_slug, parent_id, user_id, body_md, body_html, status, created_at, depth)
+			 VALUES (?, ?, NULL, 'u1', 'x', '<p>x</p>', 'approved', ?, 1)`,
+		);
+		for (let i = 0; i < 105; i++) ins.run(`cb${i}`, "busy", i + 1);
+		ins.run("cq1", "quiet", 1);
+
+		const counts = await adminBoundedCommentCountsByPosts(h.env.DB, [
+			"busy",
+			"quiet",
+			"empty",
+		]);
+		expect(counts.get("busy")).toBe(100);
+		expect(counts.get("quiet")).toBe(1);
+		expect(counts.get("empty") ?? 0).toBe(0);
+
+		const plan = h.sqlite
+			.prepare(
+				`EXPLAIN QUERY PLAN
+				 SELECT slug, COUNT(*) AS n
+				   FROM (SELECT post_slug AS slug FROM comments WHERE post_slug = 'busy' LIMIT 100)
+				  GROUP BY slug`,
+			)
+			.all() as { detail: string }[];
+		expect(plan.map((p) => p.detail).join(" | ")).toMatch(
+			/USING COVERING INDEX comments_post_/,
+		);
+	});
+
+	it("bulk-closes/opens up to 25 posts, rejects 26, allows mod, and filters by host", async () => {
+		const h = adminHarness();
+		const insPost = h.sqlite.prepare(
+			"INSERT INTO posts (slug, title, url, created_at, closed) VALUES (?, ?, ?, ?, 0)",
+		);
+		for (let i = 0; i < 26; i++) {
+			insPost.run(`p${i}`, `Post ${i}`, `https://a.example/p${i}`, i + 1);
+		}
+		insPost.run("other", "Other", "https://b.example/other", 100);
+
+		const tooMany = await h.request("/admin/api/posts/bulk-close", {
+			method: "POST",
+			body: { slugs: Array.from({ length: MAX_BULK_POST_SLUGS + 1 }, (_, i) => `p${i}`), closed: true },
+		});
+		expect(tooMany.status).toBe(400);
+		expect(await tooMany.json()).toEqual({ error: "too_many" });
+
+		const closeRes = await h.request("/admin/api/posts/bulk-close", {
+			method: "POST",
+			sid: MOD_SID,
+			body: { slugs: ["p0", "p1", "missing"], closed: true },
+		});
+		expect(closeRes.status).toBe(200);
+		expect(await closeRes.json()).toEqual({
+			ok: true,
+			closed: true,
+			touched: ["p0", "p1"],
+			unchanged: ["missing"],
+		});
+
+		const audits = h.sqlite
+			.prepare("SELECT action, target_id FROM audit_log WHERE action = 'post.bulk_close' ORDER BY target_id")
+			.all();
+		expect(audits).toEqual([
+			{ action: "post.bulk_close", target_id: "p0" },
+			{ action: "post.bulk_close", target_id: "p1" },
+		]);
+
+		const hostPage = await h.request("/admin/posts?host=b.example");
+		expect(hostPage.status).toBe(200);
+		const html = await hostPage.text();
+		expect(html).toContain("<code>other</code>");
+		expect(html).not.toContain("<code>p0</code>");
 	});
 });

@@ -8,6 +8,8 @@ import { commentDetail, userDetail } from "../src/admin-ui/client/details";
 import { confirmDialog } from "../src/admin-ui/client/http";
 import {
 	operatorImport,
+	postRow,
+	postsPage,
 	webhookDeliveryRow,
 	webhookForm,
 } from "../src/admin-ui/client/pages";
@@ -863,5 +865,46 @@ describe("confirmDialog", () => {
 			getElementById: () => openMock.dlg,
 		} as unknown as Document;
 		expect(await confirmDialog("Already open")).toBe(false);
+	});
+});
+
+describe("postsPage bulk open/close + postRow", () => {
+	it("selects all, enforces maxBulk, dispatches posts-closed-updated, and updates rows reactively", async () => {
+		const bodies: Array<Record<string, unknown>> = [];
+		globalThis.fetch = vi.fn(async (_u: string | URL | Request, init?: RequestInit) => {
+			bodies.push(JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>);
+			return okJson({ ok: true, closed: true, touched: ["p1"], unchanged: ["p2"] });
+		}) as typeof fetch;
+		globalThis.window.confirm = vi.fn(() => true) as typeof confirm;
+
+		const page = postsPage();
+		const dispatched: Array<{ event: string; detail: unknown }> = [];
+		page.$dispatch = (event: string, detail?: unknown) => {
+			dispatched.push({ event, detail });
+		};
+		page.$root = makeRoot({ allSlugs: ["p1", "p2"], maxBulk: 2 });
+		page.init();
+
+		page.toggleAll({ target: { checked: true } } as unknown as Event);
+		expect(page.selected).toEqual(["p1", "p2"]);
+		expect(page.allSelected).toBe(true);
+		expect(page.overLimit).toBe(false);
+
+		page.selected = ["p1", "p2", "p3"];
+		expect(page.overLimit).toBe(true);
+		expect(page.bulkDisabled).toBe(true);
+
+		page.selected = ["p1", "p2"];
+		await page.bulkCloseSelected();
+		expect(bodies).toEqual([{ slugs: ["p1", "p2"], closed: true }]);
+		expect(page.selected).toEqual([]);
+		const updatedEv = dispatched.find((d) => d.event === "posts-closed-updated");
+		expect(updatedEv?.detail).toEqual({ slugs: ["p1"], closed: true });
+
+		const row = postRow();
+		row.$root = makeRoot({ slug: "p1", closed: false });
+		row.init();
+		row.onBulkClosed({ detail: updatedEv!.detail } as CustomEvent);
+		expect(row.closed).toBe(true);
 	});
 });

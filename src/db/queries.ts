@@ -254,7 +254,10 @@ export const setPostClosed = async (
 export type AdminPostsFilter = {
 	q?: string;
 	closed?: "" | "yes" | "no";
+	host?: string;
 };
+
+export const MAX_BULK_POST_SLUGS = 25;
 
 /**
  * Paginated post list for `/admin/posts`, newest first (`created_at DESC, slug DESC`).
@@ -279,6 +282,10 @@ export const adminListPosts = async (
 	} else if (filter.closed === "no") {
 		where.push(`closed = 0`);
 	}
+	if (filter.host) {
+		where.push(`${hostExpr("url")} = ?`);
+		binds.push(filter.host);
+	}
 	if (cursorTs != null && cursorSlug != null) {
 		where.push(`(created_at, slug) < (?, ?)`);
 		binds.push(cursorTs, cursorSlug);
@@ -292,6 +299,102 @@ export const adminListPosts = async (
 		.bind(...binds)
 		.all<PostRow>();
 	return (result.results ?? []).map(toPost);
+};
+
+/**
+ * Bounded per-post comment counts for `/admin/posts` (`LIMIT cap` -> `99+`).
+ * Uses covering `comments_post_idx`; chunked in batches of 45 to stay well
+ * under D1's 100-bound-parameter cap and 50-query invocation limit.
+ */
+export const adminBoundedCommentCountsByPosts = async (
+	db: D1Database,
+	slugs: string[],
+	cap = 100,
+): Promise<Map<string, number>> => {
+	const out = new Map<string, number>();
+	const unique = Array.from(new Set(slugs.filter(Boolean)));
+	if (unique.length === 0) return out;
+	const safeCap = Math.max(1, Math.min(1000, Math.trunc(cap)));
+	for (const part of chunk(unique, 45)) {
+		const unionSql = part
+			.map(
+				() =>
+					`SELECT slug, COUNT(*) AS n FROM (SELECT post_slug AS slug FROM comments WHERE post_slug = ? LIMIT ${safeCap}) GROUP BY slug`,
+			)
+			.join(" UNION ALL ");
+		const rs = await db
+			.prepare(unionSql)
+			.bind(...part)
+			.all<{ slug: string; n: number }>();
+		for (const row of rs.results ?? []) out.set(row.slug, row.n);
+	}
+	return out;
+};
+
+/**
+ * Atomically bulk-open or bulk-close existing posts.
+ * Inserts audit rows first against pre-update state, then updates with
+ * `RETURNING posts.slug` so `changed` reflects only actually modified rows.
+ */
+export const adminBulkSetPostsClosed = async (
+	db: D1Database,
+	slugs: string[],
+	closed: boolean,
+	audit: { adminId: string },
+): Promise<{ changed: string[]; unchanged: string[] }> => {
+	const unique = Array.from(new Set(slugs.filter(Boolean)));
+	if (unique.length === 0) return { changed: [], unchanged: [] };
+	const existing = await db
+		.prepare(
+			"SELECT slug, closed FROM posts WHERE slug IN (SELECT value FROM json_each(?))",
+		)
+		.bind(JSON.stringify(unique))
+		.all<{ slug: string; closed: number }>();
+	const found = new Map((existing.results ?? []).map((r) => [r.slug, r.closed === 1]));
+	const eligible: string[] = [];
+	const unchanged: string[] = [];
+	for (const slug of unique) {
+		const cur = found.get(slug);
+		if (cur === undefined || cur === closed) unchanged.push(slug);
+		else eligible.push(slug);
+	}
+	if (eligible.length === 0) return { changed: [], unchanged };
+	const now = Date.now();
+	const closedInt = closed ? 1 : 0;
+	const action: AdminAction = closed ? "post.bulk_close" : "post.bulk_open";
+	const targets = JSON.stringify(eligible.map((slug) => ({ slug, audit_id: ulid() })));
+	const [, updateRes] = await db.batch([
+		db
+			.prepare(
+				`INSERT INTO audit_log
+				   (id, admin_id, action, target_kind, target_id, reason, meta, created_at)
+				 SELECT t.value ->> 'audit_id', ?1, ?2, 'post', p.slug, NULL,
+				        json_object('closed', CAST(?3 AS INTEGER), 'batch_size', CAST(?4 AS INTEGER)), ?5
+				   FROM json_each(?6) t
+				   JOIN posts p ON p.slug = t.value ->> 'slug'
+				  WHERE p.closed != ?3`,
+			)
+			.bind(audit.adminId, action, closedInt, eligible.length, now, targets),
+		db
+			.prepare(
+				`UPDATE posts
+				    SET closed = ?1
+				   FROM json_each(?2) t
+				  WHERE posts.slug = t.value ->> 'slug'
+				    AND posts.closed != ?1
+				RETURNING posts.slug AS slug`,
+			)
+			.bind(closedInt, targets),
+	]);
+	const updatedSlugs = new Set(
+		((updateRes?.results ?? []) as { slug: string }[]).map((r) => r.slug),
+	);
+	const changed: string[] = [];
+	for (const slug of eligible) {
+		if (updatedSlugs.has(slug)) changed.push(slug);
+		else unchanged.push(slug);
+	}
+	return { changed, unchanged };
 };
 
 /** Update admin-editable post metadata (`title`, `url`, `published_at`). */
@@ -3666,6 +3769,8 @@ export const ADMIN_ACTIONS = [
 	"settings.update",
 	"post.close",
 	"post.open",
+	"post.bulk_close",
+	"post.bulk_open",
 	"post.update",
 	"report.resolve",
 	"owner.login",

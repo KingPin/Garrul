@@ -77,11 +77,87 @@ export const postsPage = () => ({
 	$root: null as unknown as HTMLElement,
 	$refs: {} as Record<string, HTMLElement | undefined>,
 	$dispatch: (_e: string, _d?: unknown) => {},
+	allSlugs: [] as string[],
+	maxBulk: 25,
+	selected: [] as string[],
+	bulkBusy: false,
 	edit: { slug: "", title: "", url: "", published_at: "" },
 	initialEdit: { title: "", url: "", published_at: "" },
 	saving: false,
 	editError: "",
 	lastTrigger: null as HTMLElement | null,
+	init() {
+		const cfg = parseConfig<{ allSlugs?: string[]; maxBulk?: number }>(
+			this.$root,
+		);
+		this.allSlugs = Array.isArray(cfg.allSlugs) ? cfg.allSlugs : [];
+		if (typeof cfg.maxBulk === "number" && cfg.maxBulk > 0) {
+			this.maxBulk = cfg.maxBulk;
+		}
+	},
+	get hasSelection() {
+		return this.selected.length > 0;
+	},
+	get selectionLabel() {
+		return `${this.selected.length} selected`;
+	},
+	get overLimit() {
+		return this.selected.length > this.maxBulk;
+	},
+	get bulkDisabled() {
+		return this.bulkBusy || this.selected.length === 0 || this.overLimit;
+	},
+	get allSelected() {
+		return (
+			this.allSlugs.length > 0 && this.selected.length === this.allSlugs.length
+		);
+	},
+	toggleAll(e: Event) {
+		const checked = Boolean((e.target as HTMLInputElement | null)?.checked);
+		this.selected = checked ? [...this.allSlugs] : [];
+	},
+	clearSelection() {
+		this.selected = [];
+	},
+	bulkCloseSelected() {
+		return this.bulkClose(true);
+	},
+	bulkOpenSelected() {
+		return this.bulkClose(false);
+	},
+	async bulkClose(closed: boolean) {
+		const slugs = [...this.selected];
+		if (this.bulkBusy || slugs.length === 0 || slugs.length > this.maxBulk) {
+			return;
+		}
+		const verb = closed ? "Close" : "Open";
+		if (!(await confirmDialog(`${verb} ${slugs.length} post(s)?`))) return;
+		if (this.bulkBusy) return;
+		this.bulkBusy = true;
+		try {
+			const j = await apiFetch<{ touched?: string[]; closed?: boolean }>(
+				this,
+				"/admin/api/posts/bulk-close",
+				{
+					method: "POST",
+					body: JSON.stringify({ slugs, closed }),
+				},
+			);
+			const touched = Array.isArray(j.touched) ? j.touched : [];
+			this.$dispatch("posts-closed-updated", { slugs: touched, closed });
+			this.selected = [];
+			dispatchToast(
+				this,
+				touched.length === 0
+					? "No posts changed"
+					: `${verb === "Close" ? "Closed" : "Opened"} ${touched.length} post(s)`,
+			);
+		} catch (e) {
+			dispatchToast(this, errMessage(e, "Bulk update failed"), "bad");
+		} finally {
+			this.bulkBusy = false;
+		}
+	},
 	openEditFromEl(e: Event) {
 		const btn = e.currentTarget as HTMLElement | null;
 		const ds = btn?.dataset ?? {};
@@ -177,6 +253,12 @@ export const postRow = () => ({
 	},
 	get toggleText() {
 		return this.closed ? "Open" : "Close";
+	},
+	onBulkClosed(e: CustomEvent) {
+		const d = (e.detail ?? {}) as { slugs?: string[]; closed?: boolean };
+		if (Array.isArray(d.slugs) && d.slugs.includes(this.slug) && typeof d.closed === "boolean") {
+			this.closed = d.closed;
+		}
 	},
 	async toggle() {
 		if (this.busy || !this.slug) return;

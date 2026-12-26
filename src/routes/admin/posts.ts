@@ -1,15 +1,19 @@
 import { renderPosts, type PostsFilters } from "../../admin-ui/pages/posts";
 import {
+	adminBoundedCommentCountsByPosts,
+	adminBulkSetPostsClosed,
 	adminInsertAudit,
+	adminListHosts,
 	adminListPosts,
 	adminUpdatePost,
 	getPost,
+	MAX_BULK_POST_SLUGS,
 	peekCachedQueueCounts,
 	type AdminPostsFilter,
 } from "../../db/queries";
 import { allowedPostUrl } from "../../lib/cors";
 import { PUBLISHED_AT_MAX } from "../../lib/thread";
-import { bustTreeCache } from "../../lib/tree-cache";
+import { bustSiteFeeds, bustTreeCache } from "../../lib/tree-cache";
 import { peekCachedLatestVersion } from "../../lib/version-check";
 import {
 	adminRouter,
@@ -64,6 +68,8 @@ postsRoutes.get("/posts", async (c) => {
 	const closedRaw = (c.req.query("closed") ?? "").trim();
 	const closed: PostsFilters["closed"] =
 		closedRaw === "yes" || closedRaw === "no" ? closedRaw : "";
+	const hostRaw = (c.req.query("host") ?? "").trim();
+	const host = hostRaw.length > 0 && hostRaw.length <= 253 ? hostRaw : "";
 
 	const cursor = parseCursor(c.req.query("before"));
 	const cursorTs = cursor?.ts ?? null;
@@ -72,13 +78,19 @@ postsRoutes.get("/posts", async (c) => {
 	const filter: AdminPostsFilter = {};
 	if (q) filter.q = q;
 	if (closed) filter.closed = closed;
+	if (host) filter.host = host;
 
-	const [rows, updateInfo, queueCounts] = await Promise.all([
+	const [rows, hosts, updateInfo, queueCounts] = await Promise.all([
 		adminListPosts(c.env.DB, filter, 51, cursorTs, cursorSlug),
+		adminListHosts(c.env.DB),
 		peekCachedLatestVersion(c.env),
 		peekCachedQueueCounts(c.env.DB),
 	]);
 	const trimmed = rows.slice(0, 50);
+	const commentCounts = await adminBoundedCommentCountsByPosts(
+		c.env.DB,
+		trimmed.map((p) => p.slug),
+	);
 	const last = trimmed[trimmed.length - 1];
 	const nextCursor =
 		rows.length > 50 && last ? `${last.created_at}|${last.slug}` : null;
@@ -89,16 +101,54 @@ postsRoutes.get("/posts", async (c) => {
 			"Posts",
 			renderPosts(
 				trimmed,
-				{ q, closed },
+				{ q, closed, host },
 				nextCursor,
 				user.role === "admin",
 				cursorTs != null && cursorSlug != null,
+				hosts,
+				commentCounts,
 			),
 			user,
 			updateInfo,
 			{ queuePending: queueCounts.pending },
 		),
 	);
+});
+
+postsRoutes.post("/api/posts/bulk-close", async (c) => {
+	const user = await requireMod(c);
+	if (user instanceof Response) return user;
+
+	const body = await c.req
+		.json<{ slugs?: unknown; closed?: unknown }>()
+		.catch(() => null);
+	if (!body || typeof body.closed !== "boolean" || !Array.isArray(body.slugs)) {
+		return c.json({ error: "invalid_body" }, 400);
+	}
+	if (body.slugs.length === 0) {
+		return c.json({ error: "empty_slugs" }, 400);
+	}
+	if (body.slugs.length > MAX_BULK_POST_SLUGS) {
+		return c.json({ error: "too_many" }, 400);
+	}
+	const slugs: string[] = [];
+	for (const raw of body.slugs) {
+		if (typeof raw !== "string") return c.json({ error: "invalid_slugs" }, 400);
+		const s = raw.trim();
+		if (!POST_SLUG_RE.test(s)) return c.json({ error: "invalid_slugs" }, 400);
+		slugs.push(s);
+	}
+	const { changed, unchanged } = await adminBulkSetPostsClosed(
+		c.env.DB,
+		slugs,
+		body.closed,
+		{ adminId: user.id },
+	);
+	for (const slug of changed) {
+		await bustTreeCache(c.env, c.req.url, slug, undefined, { siteFeeds: false });
+	}
+	if (changed.length > 0) await bustSiteFeeds(c.env, c.req.url);
+	return c.json({ ok: true, closed: body.closed, touched: changed, unchanged });
 });
 
 postsRoutes.patch("/api/posts", async (c) => {
