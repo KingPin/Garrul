@@ -38,6 +38,7 @@ import {
 	invalidateQueueCountsCache,
 	isModeratorNoteTarget,
 	listModeratorNotes,
+	peekCachedQueueCounts,
 	setPostClosed,
 	upsertPost,
 	type AdminAction,
@@ -132,12 +133,13 @@ const loadDashboardData = (db: D1Database): Promise<DashboardData> => {
 moderationRoutes.get("/", async (c) => {
 	const user = await requireMod(c);
 	if (user instanceof Response) return user;
-	const [data, updateInfo, { flags, numbers, strings, texts }] = await Promise.all([
+	const [data, updateInfo, { flags, numbers, strings, texts }, queueCounts] = await Promise.all([
 		loadDashboardData(c.env.DB),
 		peekCachedLatestVersion(c.env),
 		// The anti-spam summary line reports the resolved heuristic dials, so it
 		// has to read them the same way evaluateSpam does.
 		loadSettings(c.env),
+		peekCachedQueueCounts(c.env.DB),
 	]);
 	const body = renderDashboard(
 		data,
@@ -148,7 +150,11 @@ moderationRoutes.get("/", async (c) => {
 		texts,
 		user.role === "admin",
 	);
-	return c.html(renderPage(c, "Dashboard", body, user, updateInfo));
+	return c.html(
+		renderPage(c, "Dashboard", body, user, updateInfo, {
+			queuePending: queueCounts.pending,
+		}),
+	);
 });
 
 const ALLOWED_BACK_KEYS = new Set([
@@ -316,9 +322,8 @@ moderationRoutes.get("/queue", async (c) => {
 		to: toRaw ?? "",
 		host,
 		reported,
+		sort,
 	};
-	void latestVerdicts;
-	void sanitizeQueueBackUrl;
 	return c.html(
 		renderPage(
 			c,
@@ -337,10 +342,11 @@ moderationRoutes.get("/queue", async (c) => {
 				user.role === "admin",
 				cursorTs != null && cursorId != null,
 				tabCounts,
+				latestVerdicts,
 			),
 			user,
 			updateInfo,
-			{ shortcuts: QUEUE_SHORTCUTS },
+			{ shortcuts: QUEUE_SHORTCUTS, queuePending: tabCounts.pending },
 		),
 	);
 });
@@ -353,10 +359,12 @@ moderationRoutes.get("/comments/:id", async (c) => {
 	if (!detail) {
 		return c.html(accessDeniedHtml(404, "That comment does not exist."), 404);
 	}
-	const [updateInfo, notes] = await Promise.all([
+	const [updateInfo, notes, queueCounts] = await Promise.all([
 		peekCachedLatestVersion(c.env),
 		listModeratorNotes(c.env.DB, "comment", id),
+		peekCachedQueueCounts(c.env.DB),
 	]);
+	const backUrl = sanitizeQueueBackUrl(c.req.query("back"));
 	return c.html(
 		renderPage(
 			c,
@@ -368,9 +376,11 @@ moderationRoutes.get("/comments/:id", async (c) => {
 				notes,
 				user.id,
 				imageOriginFor(c.env),
+				backUrl,
 			),
 			user,
 			updateInfo,
+			{ queuePending: queueCounts.pending },
 		),
 	);
 });
@@ -433,7 +443,10 @@ moderationRoutes.get("/audit", async (c) => {
 		to: toRaw ?? "",
 		host,
 	};
-	const updateInfo = await peekCachedLatestVersion(c.env);
+	const [updateInfo, queueCounts] = await Promise.all([
+		peekCachedLatestVersion(c.env),
+		peekCachedQueueCounts(c.env.DB),
+	]);
 	return c.html(
 		renderPage(
 			c,
@@ -448,6 +461,7 @@ moderationRoutes.get("/audit", async (c) => {
 			),
 			user,
 			updateInfo,
+			{ queuePending: queueCounts.pending },
 		),
 	);
 });

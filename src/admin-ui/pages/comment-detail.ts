@@ -170,7 +170,11 @@ const banAuthorAction = (
 ): string => {
 	if (!isAdmin || (viewerId !== "" && c.user_id === viewerId)) return "";
 	if (c.author_is_banned) {
-		return `<div class="muted mt-2">Author is already banned.</div>`;
+		return `
+<div class="actions mt-2">
+  <span class="muted">Author is already banned.</span>
+  <button type="button" :disabled="banBusy" @click="unbanAuthor">Unban author</button>
+</div>`;
 	}
 	return `
 <div class="actions mt-2">
@@ -218,6 +222,7 @@ export const renderCommentDetail = (
 	notes: ModeratorNoteWithAuthor[] = [],
 	viewerId = "",
 	imageOrigin?: string,
+	backUrl = "/admin/queue",
 ): string => {
 	const { comment, parent, replies, ip_siblings, user_recent, verdicts, reports, audit } = d;
 	const parentSection = parent
@@ -267,7 +272,7 @@ export const renderCommentDetail = (
 		banWarning: banAuthorWarning(comment),
 	});
 	return `
-<a href="/admin/queue" class="muted">← back to queue</a>
+<a href="${escapeHtml(backUrl)}" class="muted">← back to queue</a>
 <div x-data="commentDetail" data-config="${detailCfg}">
 <div class="card">
   <h2>Comment${replyHint(comment)}</h2>

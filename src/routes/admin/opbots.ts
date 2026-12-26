@@ -7,6 +7,7 @@ import {
 	deleteTelegramLinkByUser,
 	getDiscordLinkByUser,
 	getTelegramLinkByUser,
+	peekCachedQueueCounts,
 	setSetting,
 	setTelegramDigest,
 } from "../../db/queries";
@@ -32,9 +33,10 @@ export const opbotsRoutes = adminRouter();
 opbotsRoutes.get("/telegram", async (c) => {
 	const user = await requireMod(c);
 	if (user instanceof Response) return user;
-	const [updateInfo, link] = await Promise.all([
+	const [updateInfo, link, queueCounts] = await Promise.all([
 		peekCachedLatestVersion(c.env),
 		getTelegramLinkByUser(c.env.DB, user.id),
+		peekCachedQueueCounts(c.env.DB),
 	]);
 	return c.html(
 		renderPage(
@@ -49,6 +51,7 @@ opbotsRoutes.get("/telegram", async (c) => {
 			}),
 			user,
 			updateInfo,
+			{ queuePending: queueCounts.pending },
 		),
 	);
 });
@@ -129,10 +132,11 @@ const DISCORD_ID_FIELDS = {
 opbotsRoutes.get("/discord", async (c) => {
 	const user = await requireAdmin(c);
 	if (user instanceof Response) return user;
-	const [updateInfo, link, s] = await Promise.all([
+	const [updateInfo, link, s, queueCounts] = await Promise.all([
 		peekCachedLatestVersion(c.env),
 		getDiscordLinkByUser(c.env.DB, user.id),
 		loadDiscordSettings(c.env),
+		peekCachedQueueCounts(c.env.DB),
 	]);
 	const base = publicBaseUrl(c.env) ?? "";
 	return c.html(
@@ -150,6 +154,7 @@ opbotsRoutes.get("/discord", async (c) => {
 			}),
 			user,
 			updateInfo,
+			{ queuePending: queueCounts.pending },
 		),
 	);
 });

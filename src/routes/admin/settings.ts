@@ -4,6 +4,7 @@ import {
 	adminInsertAudit,
 	deleteSettings,
 	getAllSettings,
+	peekCachedQueueCounts,
 	setSetting,
 } from "../../db/queries";
 import {
@@ -30,10 +31,11 @@ export const settingsRoutes = adminRouter();
 settingsRoutes.get("/settings", async (c) => {
 	const user = await requireAdmin(c);
 	if (user instanceof Response) return user;
-	const [updateInfo, { flags, numbers, strings, texts }, dbRows] = await Promise.all([
+	const [updateInfo, { flags, numbers, strings, texts }, dbRows, queueCounts] = await Promise.all([
 		peekCachedLatestVersion(c.env),
 		loadSettings(c.env),
 		getAllSettings(c.env.DB),
+		peekCachedQueueCounts(c.env.DB),
 	]);
 	const overriddenKeys = new Set(Object.keys(dbRows));
 	return c.html(
@@ -43,6 +45,7 @@ settingsRoutes.get("/settings", async (c) => {
 			renderSettings(c.env, flags, numbers, strings, texts, overriddenKeys),
 			user,
 			updateInfo,
+			{ queuePending: queueCounts.pending },
 		),
 	);
 });
@@ -243,9 +246,14 @@ settingsRoutes.post("/settings", async (c) => {
 settingsRoutes.get("/about", async (c) => {
 	const user = await requireMod(c);
 	if (user instanceof Response) return user;
-	const [updateInfo, releases] = await Promise.all([
+	const [updateInfo, releases, queueCounts] = await Promise.all([
 		peekCachedLatestVersion(c.env),
 		peekCachedRecentReleases(c.env),
+		peekCachedQueueCounts(c.env.DB),
 	]);
-	return c.html(renderPage(c, "About", renderAbout(releases), user, updateInfo));
+	return c.html(
+		renderPage(c, "About", renderAbout(releases), user, updateInfo, {
+			queuePending: queueCounts.pending,
+		}),
+	);
 });

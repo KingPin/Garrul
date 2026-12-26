@@ -4,7 +4,7 @@
  * matching HTML-embedded script strings.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { userDetail } from "../src/admin-ui/client/details";
+import { commentDetail, userDetail } from "../src/admin-ui/client/details";
 import { confirmDialog } from "../src/admin-ui/client/http";
 import { operatorImport, webhookForm } from "../src/admin-ui/client/pages";
 import {
@@ -244,6 +244,84 @@ describe("queuePage", () => {
 		} as CustomEvent);
 		expect(bodies).toEqual([{ action: "requeue", expected_status: "approved" }]);
 		expect(q.done.c1).toBeUndefined();
+	});
+
+	it("supports Shift+click range select across live rows", () => {
+		const { q } = makeQueue({
+			allIds: ["c1", "c2", "c3", "c4"],
+			rowCtx: {},
+			rowActions: {},
+		});
+		q.done.c2 = true;
+		q.onRowCheckClick({
+			shiftKey: false,
+			currentTarget: { value: "c1", checked: true },
+		} as unknown as MouseEvent);
+		q.onRowCheckClick({
+			shiftKey: true,
+			currentTarget: { value: "c4", checked: true },
+		} as unknown as MouseEvent);
+		expect(q.selected).toEqual(["c1", "c3", "c4"]);
+	});
+
+	it("decrements live tab counts below 100 and never decrements capped 99+ counts", () => {
+		const { q } = makeQueue({
+			allIds: ["c1", "c2"],
+			rowCtx: {
+				c1: { name: "A", post: "P", status: "pending", reported: true },
+				c2: { name: "B", post: "P", status: "pending", reported: false },
+			},
+			rowActions: {},
+			pendingCount: 5,
+			reportedCount: 100,
+		});
+		q.onBulkDone({ detail: { ids: ["c1"] } } as CustomEvent);
+		expect(q.pendingCount).toBe(4);
+		expect(q.pendingCountLabel).toBe("4");
+		expect(q.reportedCount).toBe(100);
+		expect(q.reportedCountLabel).toBe("99+");
+	});
+
+	it("sends bulk reason and offers conditional bulk undo toast", async () => {
+		const bodies: unknown[] = [];
+		globalThis.fetch = vi.fn(async (_u: string | URL | Request, init?: RequestInit) => {
+			bodies.push(JSON.parse(String(init?.body ?? "{}")));
+			return okJson({
+				ok: true,
+				status: "approved",
+				touched: ["c1"],
+				unchanged: [],
+				undo_prev_status: "pending",
+			});
+		}) as typeof fetch;
+		const { q, dispatched } = makeQueue({
+			allIds: ["c1"],
+			rowCtx: { c1: { name: "A", post: "P", status: "pending" } },
+			rowActions: {},
+		});
+		q.selected = ["c1"];
+		q.bulkReason = "Verified";
+		await q.bulk("approve");
+		expect(bodies).toEqual([{ ids: ["c1"], action: "approve", reason: "Verified" }]);
+		expect(q.bulkReason).toBe("");
+		const toast = dispatched.find((d) => d.event === "toast");
+		expect(toast).toBeDefined();
+		expect((toast!.detail as { undo?: { event: string } }).undo?.event).toBe("undo-bulk");
+	});
+});
+
+describe("commentDetail.unbanAuthor", () => {
+	it("POSTs banned: false after confirmation", async () => {
+		const bodies: Array<{ url: string; body: unknown }> = [];
+		globalThis.fetch = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+			bodies.push({ url: String(url), body: JSON.parse(String(init?.body ?? "{}")) });
+			return okJson({ ok: true, banned: false });
+		}) as typeof fetch;
+		const cd = commentDetail();
+		cd.$root = makeRoot({ id: "c1", authorId: "u42" });
+		cd.init();
+		await cd.unbanAuthor();
+		expect(bodies).toEqual([{ url: "/admin/api/users/u42", body: { banned: false } }]);
 	});
 });
 

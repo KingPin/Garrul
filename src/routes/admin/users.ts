@@ -19,6 +19,7 @@ import {
 	getUser,
 	isUserRole,
 	listModeratorNotes,
+	peekCachedQueueCounts,
 	markSubscriptionUnsubscribed,
 	setUserRole,
 	type AdminAction,
@@ -84,7 +85,10 @@ usersRoutes.get("/users", async (c) => {
 	const last = trimmed[trimmed.length - 1];
 	const nextCursor =
 		rows.length > 50 && last ? `${last.created_at}|${last.id}` : null;
-	const updateInfo = await peekCachedLatestVersion(c.env);
+	const [updateInfo, queueCounts] = await Promise.all([
+		peekCachedLatestVersion(c.env),
+		peekCachedQueueCounts(c.env.DB),
+	]);
 	const filters: UsersFilters = { q, role, banned, provider };
 	return c.html(
 		renderPage(
@@ -93,6 +97,7 @@ usersRoutes.get("/users", async (c) => {
 			renderUsers(trimmed, filters, nextCursor, user.id, cursorTs != null && cursorId != null),
 			user,
 			updateInfo,
+			{ queuePending: queueCounts.pending },
 		),
 	);
 });
@@ -115,9 +120,10 @@ usersRoutes.get("/users/:id", async (c) => {
 	if (!detail) {
 		return c.html(accessDeniedHtml(404, "That user does not exist."), 404);
 	}
-	const [updateInfo, notes] = await Promise.all([
+	const [updateInfo, notes, queueCounts] = await Promise.all([
 		peekCachedLatestVersion(c.env),
 		listModeratorNotes(c.env.DB, "user", id),
+		peekCachedQueueCounts(c.env.DB),
 	]);
 	return c.html(
 		renderPage(
@@ -132,6 +138,7 @@ usersRoutes.get("/users/:id", async (c) => {
 			),
 			user,
 			updateInfo,
+			{ queuePending: queueCounts.pending },
 		),
 	);
 });
@@ -181,8 +188,11 @@ usersRoutes.get("/subscriptions", async (c) => {
 		unsubscribed,
 		host,
 	};
-	const hosts = await adminListHosts(c.env.DB);
-	const updateInfo = await peekCachedLatestVersion(c.env);
+	const [hosts, updateInfo, queueCounts] = await Promise.all([
+		adminListHosts(c.env.DB),
+		peekCachedLatestVersion(c.env),
+		peekCachedQueueCounts(c.env.DB),
+	]);
 	return c.html(
 		renderPage(
 			c,
@@ -196,6 +206,7 @@ usersRoutes.get("/subscriptions", async (c) => {
 			),
 			user,
 			updateInfo,
+			{ queuePending: queueCounts.pending },
 		),
 	);
 });

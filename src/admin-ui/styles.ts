@@ -366,6 +366,11 @@ code { background: var(--surface-2); padding: 0.1rem 0.3rem; border-radius: 3px;
              border-radius: 999px; font-size: 0.68rem; font-weight: 600;
              font-variant-numeric: tabular-nums; background: var(--warn-weak); color: var(--warn);
              vertical-align: 1px; }
+.nav-badge { margin-left: auto; padding: 0 0.4rem; border-radius: 999px;
+             font-size: 0.7rem; font-weight: 600; font-variant-numeric: tabular-nums;
+             background: var(--warn-weak); color: var(--warn); }
+.bulk-reason { padding: 0.25rem 0.5rem; font-size: 0.8rem; max-width: 190px; }
+.verdict-pill { margin-left: 0.25rem; }
 .toast.bad { border-left-color: var(--bad); }
 .help-popover { position: fixed; bottom: 1rem; left: 1rem;
                 background: var(--surface); border: 1px solid var(--border);

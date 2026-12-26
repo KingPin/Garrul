@@ -159,6 +159,9 @@ export type QueuePageConfig = {
 	rowCtx?: Record<string, RowCtx>;
 	rowActions?: RowActionMap;
 	reportedView?: boolean;
+	backQs?: string;
+	pendingCount?: number;
+	reportedCount?: number;
 };
 
 export const queuePage = () => ({
@@ -166,10 +169,15 @@ export const queuePage = () => ({
 	$dispatch: (_e: string, _d?: unknown) => {},
 	selected: [] as string[],
 	bulkBusy: false,
+	bulkReason: "",
+	lastCheckedId: "",
 	allIds: [] as string[],
 	rowCtx: {} as Record<string, RowCtx>,
 	rowActions: {} as RowActionMap,
 	reportedView: false,
+	backQs: "",
+	pendingCount: 0,
+	reportedCount: 0,
 	cursor: -1,
 	done: {} as Record<string, boolean>,
 	init() {
@@ -178,6 +186,34 @@ export const queuePage = () => ({
 		this.rowCtx = cfg.rowCtx ?? {};
 		this.rowActions = cfg.rowActions ?? {};
 		this.reportedView = Boolean(cfg.reportedView);
+		this.backQs = cfg.backQs ?? "";
+		this.pendingCount = typeof cfg.pendingCount === "number" ? cfg.pendingCount : 0;
+		this.reportedCount = typeof cfg.reportedCount === "number" ? cfg.reportedCount : 0;
+	},
+	get hasPendingCount() {
+		return this.pendingCount > 0;
+	},
+	get pendingCountLabel() {
+		return this.pendingCount >= 100 ? "99+" : String(this.pendingCount);
+	},
+	get hasReportedCount() {
+		return this.reportedCount > 0;
+	},
+	get reportedCountLabel() {
+		return this.reportedCount >= 100 ? "99+" : String(this.reportedCount);
+	},
+	adjustCounts(ids: string[], delta: -1 | 1) {
+		for (const id of ids) {
+			const ctx = this.rowCtx[id];
+			if (!ctx) continue;
+			// Never decrement capped 99+ counters since the true total is unknown.
+			if (ctx.status === "pending" && this.pendingCount < 100) {
+				this.pendingCount = Math.max(0, this.pendingCount + delta);
+			}
+			if (ctx.reported && this.reportedCount < 100) {
+				this.reportedCount = Math.max(0, this.reportedCount + delta);
+			}
+		}
 	},
 	get cursorId() {
 		return this.cursor >= 0 ? (this.allIds[this.cursor] ?? "") : "";
@@ -315,8 +351,54 @@ export const queuePage = () => ({
 		try {
 			await this.act(d.id, rev, d.expectedStatus);
 			delete this.done[d.id];
+			this.adjustCounts([d.id], 1);
 			this.$dispatch("restore-row", { id: d.id });
 			dispatchToast(this, "Undone");
+		} catch (err) {
+			dispatchToast(this, errMessage(err, "Undo failed"), "bad");
+		}
+	},
+	async undoBulk(e: CustomEvent) {
+		const d = (e.detail ?? {}) as {
+			ids?: string[];
+			prevStatus?: string;
+			expectedStatus?: string;
+		};
+		const map: Record<string, string> = {
+			pending: "requeue",
+			approved: "restore",
+			spam: "spam",
+		};
+		const rev = d.prevStatus ? map[d.prevStatus] : undefined;
+		const ids = Array.isArray(d.ids) ? d.ids : [];
+		if (!rev || ids.length === 0) return;
+		try {
+			const j = await apiFetch<{ touched?: string[]; unchanged?: string[] }>(
+				this,
+				"/admin/api/comments/bulk",
+				{
+					method: "POST",
+					body: JSON.stringify({
+						ids,
+						action: rev,
+						...(d.expectedStatus ? { expected_status: d.expectedStatus } : {}),
+					}),
+				},
+			);
+			const restored = Array.isArray(j.touched) ? j.touched : [];
+			for (const id of restored) {
+				delete this.done[id];
+				this.$dispatch("restore-row", { id });
+			}
+			this.adjustCounts(restored, 1);
+			const skipped = ids.length - restored.length;
+			dispatchToast(
+				this,
+				skipped > 0
+					? `Undid ${restored.length} of ${ids.length} — ${skipped} changed elsewhere`
+					: `Undid ${restored.length} comment(s)`,
+				skipped > 0 ? "bad" : "ok",
+			);
 		} catch (err) {
 			dispatchToast(this, errMessage(err, "Undo failed"), "bad");
 		}
@@ -324,12 +406,37 @@ export const queuePage = () => ({
 	onBulkDone(e: CustomEvent) {
 		const d = (e.detail ?? {}) as { ids?: string[] };
 		const ids = Array.isArray(d.ids) ? d.ids : [];
+		const newlyDone = ids.filter((i) => !this.done[i]);
 		const currentId = this.cursor >= 0 ? this.allIds[this.cursor] : "";
 		for (const i of ids) this.done[i] = true;
+		this.adjustCounts(newlyDone, -1);
 		this.selected = this.selected.filter((i) => !this.done[i]);
 		if (currentId && this.done[currentId]) {
 			this.advance();
 		}
+	},
+	onRowCheckClick(e: MouseEvent) {
+		const input = e.currentTarget as HTMLInputElement | null;
+		const id = input?.value ?? "";
+		if (!id) return;
+		if (e.shiftKey && this.lastCheckedId) {
+			const a = this.allIds.indexOf(this.lastCheckedId);
+			const b = this.allIds.indexOf(id);
+			if (a >= 0 && b >= 0) {
+				const [lo, hi] = a < b ? [a, b] : [b, a];
+				const range = this.allIds
+					.slice(lo, hi + 1)
+					.filter((i) => !this.done[i]);
+				const targetChecked = Boolean(input?.checked);
+				const set = new Set(this.selected);
+				for (const rid of range) {
+					if (targetChecked) set.add(rid);
+					else set.delete(rid);
+				}
+				this.selected = this.allIds.filter((i) => set.has(i));
+			}
+		}
+		this.lastCheckedId = id;
 	},
 	keySelect() {
 		const id = this.allIds[this.cursor];
@@ -341,7 +448,7 @@ export const queuePage = () => ({
 	keyOpen() {
 		const id = this.allIds[this.cursor];
 		if (!id || this.done[id]) return;
-		location.href = `/admin/comments/${encodeURIComponent(id)}`;
+		location.href = `/admin/comments/${encodeURIComponent(id)}${this.backQs}`;
 	},
 	keyReply() {
 		const id = this.allIds[this.cursor];
@@ -478,24 +585,46 @@ export const queuePage = () => ({
 		if (this.bulkBusy) return;
 		if (!(await confirmDialog(`${verb} ${ids.length} comment(s)?`))) return;
 		if (this.bulkBusy) return;
+		const reason = this.bulkReason.trim();
 		this.bulkBusy = true;
 		try {
-			const j = await apiFetch<{ touched?: string[] }>(
-				this,
-				"/admin/api/comments/bulk",
-				{ method: "POST", body: JSON.stringify({ ids, action }) },
-			);
+			const j = await apiFetch<{
+				touched?: string[];
+				status?: string;
+				undo_prev_status?: string;
+			}>(this, "/admin/api/comments/bulk", {
+				method: "POST",
+				body: JSON.stringify({
+					ids,
+					action,
+					...(reason ? { reason } : {}),
+				}),
+			});
 			const doneIds = Array.isArray(j.touched) ? j.touched : [];
 			const skipped = ids.length - doneIds.length;
+			const undo =
+				j.undo_prev_status && doneIds.length > 0
+					? {
+							label: "Undo",
+							event: "undo-bulk",
+							detail: {
+								ids: doneIds,
+								prevStatus: j.undo_prev_status,
+								expectedStatus: j.status,
+							},
+						}
+					: undefined;
 			if (skipped > 0) {
 				dispatchToast(
 					this,
 					`${verb} ${doneIds.length} of ${ids.length} — ${skipped} unchanged or failed`,
 					"bad",
+					undo,
 				);
 			} else {
-				dispatchToast(this, `${verb} ${doneIds.length} comment(s)`);
+				dispatchToast(this, `${verb} ${doneIds.length} comment(s)`, "ok", undo);
 			}
+			this.bulkReason = "";
 			this.$dispatch("bulk-done", { ids: doneIds });
 		} catch (e) {
 			dispatchToast(this, errMessage(e, "Bulk failed"), "bad");

@@ -129,6 +129,28 @@ export const commentDetail = () => ({
 			this.banBusy = false;
 		}
 	},
+	async unbanAuthor() {
+		if (this.banBusy || !this.authorId) return;
+		const authorId = this.authorId;
+		if (!(await confirmDialog("Unban this author? They will be able to comment again."))) {
+			return;
+		}
+		if (this.banBusy) return;
+		this.banBusy = true;
+		try {
+			await apiFetch(
+				this,
+				`/admin/api/users/${encodeURIComponent(authorId)}`,
+				{ method: "POST", body: JSON.stringify({ banned: false }) },
+			);
+			dispatchToast(this, "Author unbanned");
+			setTimeout(() => location.reload(), 600);
+		} catch (e) {
+			dispatchToast(this, errMessage(e, "Unban failed"), "bad");
+		} finally {
+			this.banBusy = false;
+		}
+	},
 });
 
 export const ipSiblings = () => ({

@@ -12,7 +12,11 @@ import {
 	retentionStats,
 	sweepExpiredIpHashes,
 } from "../../db/ip-retention";
-import { adminInsertAudit, type AdminAction } from "../../db/queries";
+import {
+	adminInsertAudit,
+	peekCachedQueueCounts,
+	type AdminAction,
+} from "../../db/queries";
 import { rerenderBatch, rerenderStats } from "../../db/rerender";
 import { runSeedDemo } from "../../db/seed-demo";
 import { runComentarioImport } from "../../lib/import/comentario";
@@ -60,7 +64,10 @@ importsRoutes.get("/operator", async (c) => {
 		audit_log_retention_days,
 		now,
 	);
-	const updateInfo = await peekCachedLatestVersion(c.env);
+	const [updateInfo, queueCounts] = await Promise.all([
+		peekCachedLatestVersion(c.env),
+		peekCachedQueueCounts(c.env.DB),
+	]);
 	return c.html(
 		renderPage(
 			c,
@@ -73,6 +80,7 @@ importsRoutes.get("/operator", async (c) => {
 			}),
 			user,
 			updateInfo,
+			{ queuePending: queueCounts.pending },
 		),
 	);
 });
