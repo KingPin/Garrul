@@ -44,64 +44,87 @@ const writeStorage = (key: string, value: string): void => {
 	}
 };
 
-export const adminLogin = () => ({
-	popup: null as Window | null,
-	busy: false,
-	statusText: "",
-	pollTimer: null as number | null,
-	get hasStatus() {
-		return Boolean(this.statusText);
-	},
-	clearTimer() {
-		if (this.pollTimer !== null) {
-			clearInterval(this.pollTimer);
-			this.pollTimer = null;
+export const adminLogin = () => {
+	// Keep the cross-origin Window handle and timers in closure scope so Alpine's
+	// reactivity Proxy never probes `__v_isRef` / `__v_raw` on a cross-origin popup.
+	let popup: Window | null = null;
+	let pollTimer: number | null = null;
+	let graceTimer: number | null = null;
+	const clearTimers = () => {
+		if (pollTimer !== null) {
+			clearInterval(pollTimer);
+			pollTimer = null;
 		}
-	},
-	openProvider(e: Event) {
-		const provider =
-			(e.currentTarget as HTMLElement | null)?.dataset?.provider ?? "";
-		if (!provider || this.busy) return;
-		this.clearTimer();
-		const url = `/api/v1/auth/${encodeURIComponent(provider)}/start?return=${encodeURIComponent(location.origin)}`;
-		const w = window.open(url, "garrul_admin_auth", "width=520,height=640,popup=yes");
-		if (!w) {
-			this.statusText =
-				"Popup blocked — allow popups or sign in via the widget, then click Reload.";
-			return;
+		if (graceTimer !== null) {
+			clearTimeout(graceTimer);
+			graceTimer = null;
 		}
-		this.popup = w;
-		this.busy = true;
-		this.statusText = "Completing sign-in in popup…";
-		this.pollTimer = window.setInterval(() => {
-			if (!this.popup || this.popup.closed) {
-				this.clearTimer();
-				this.popup = null;
-				this.busy = false;
+	};
+	return {
+		busy: false,
+		statusText: "",
+		get hasStatus() {
+			return Boolean(this.statusText);
+		},
+		openProvider(e: Event) {
+			const provider =
+				(e.currentTarget as HTMLElement | null)?.dataset?.provider ?? "";
+			if (!provider || this.busy) return;
+			clearTimers();
+			const url = `/api/v1/auth/${encodeURIComponent(provider)}/start?return=${encodeURIComponent(location.origin)}`;
+			const w = window.open(url, "garrul_admin_auth", "width=520,height=640,popup=yes");
+			if (!w) {
 				this.statusText =
-					"Sign-in window closed. Click Reload if you completed sign-in.";
+					"Popup blocked — allow popups or sign in via the widget, then click Reload.";
+				return;
 			}
-		}, 500);
-	},
-	onAuthMessage(e: MessageEvent) {
-		if (e.origin !== location.origin) return;
-		if (!this.popup || e.source !== this.popup) return;
-		const d = e.data as { type?: unknown; ok?: unknown } | null;
-		if (!d || typeof d !== "object" || d.type !== "garrul:auth") return;
-		this.clearTimer();
-		this.popup = null;
-		if (d.ok === true) {
-			this.statusText = "Signed in — reloading…";
+			popup = w;
+			this.busy = true;
+			this.statusText = "Completing sign-in in popup…";
+			pollTimer = window.setInterval(() => {
+				let isClosed = false;
+				try {
+					isClosed = !popup || popup.closed;
+				} catch {
+					isClosed = true;
+				}
+				if (isClosed) {
+					if (pollTimer !== null) {
+						clearInterval(pollTimer);
+						pollTimer = null;
+					}
+					// Keep the popup reference for a short grace window so a
+					// postMessage fired right before window.close() is still accepted.
+					graceTimer = window.setTimeout(() => {
+						graceTimer = null;
+						popup = null;
+						this.busy = false;
+						this.statusText =
+							"Sign-in window closed. Click Reload if you completed sign-in.";
+					}, 1000);
+				}
+			}, 500);
+		},
+		onAuthMessage(e: MessageEvent) {
+			if (e.origin !== location.origin) return;
+			if (!popup || e.source !== popup) return;
+			const d = e.data as { type?: unknown; ok?: unknown } | null;
+			if (!d || typeof d !== "object" || d.type !== "garrul:auth") return;
+			clearTimers();
+			popup = null;
+			if (d.ok === true) {
+				this.statusText = "Signed in — reloading…";
+				location.reload();
+			} else {
+				this.busy = false;
+				this.statusText = "Sign-in failed — try again.";
+			}
+		},
+		reload() {
 			location.reload();
-		} else {
-			this.busy = false;
-			this.statusText = "Sign-in failed — try again.";
-		}
-	},
-	reload() {
-		location.reload();
-	},
-});
+		},
+	};
+};
 
 export const adminShell = (): AdminShellData => ({
 	$root: null as unknown as HTMLElement,

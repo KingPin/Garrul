@@ -985,6 +985,8 @@ describe("auditExport + csvEscapeCell", () => {
 		expect(csvEscapeCell("+1")).toBe("'+1");
 		expect(csvEscapeCell("-1")).toBe("'-1");
 		expect(csvEscapeCell("@SUM(A1)")).toBe("'@SUM(A1)");
+		expect(csvEscapeCell("  =SUM(A1)")).toBe("'  =SUM(A1)");
+		expect(csvEscapeCell("\nhello")).toBe('"\'\nhello"');
 		expect(csvEscapeCell('a, "b"')).toBe('"a, ""b"""');
 		expect(csvEscapeCell("plain")).toBe("plain");
 
@@ -1046,19 +1048,30 @@ describe("auditExport + csvEscapeCell", () => {
 });
 
 describe("adminLogin", () => {
-	it("verifies both event.origin and event.source === popup before reloading", () => {
+	it("verifies both event.origin and event.source === popup before reloading (closure handle)", () => {
 		const reload = vi.fn();
+		const popup = { closed: false } as unknown as Window;
+		const other = { closed: false } as unknown as Window;
 		const origLoc = globalThis.location;
+		const origOpen = globalThis.window.open;
+		const origSetInterval = globalThis.window.setInterval;
+		const origSetTimeout = globalThis.window.setTimeout;
 		globalThis.location = {
 			origin: "https://comments.example.com",
 			reload,
 		} as unknown as Location;
+		globalThis.window.open = vi.fn(() => popup) as typeof window.open;
+		globalThis.window.setInterval = globalThis.setInterval;
+		globalThis.window.setTimeout = globalThis.setTimeout;
 		try {
-			const popup = { closed: false } as unknown as Window;
-			const other = { closed: false } as unknown as Window;
 			const comp = adminLogin();
-			comp.popup = popup;
-			comp.busy = true;
+			const openEv = {
+				currentTarget: { dataset: { provider: "github" } },
+			} as unknown as Event;
+			comp.openProvider(openEv);
+			expect(comp.busy).toBe(true);
+			// Cross-origin popup must NOT live on reactive component state.
+			expect("popup" in comp).toBe(false);
 
 			// Wrong origin ignored
 			comp.onAuthMessage({
@@ -1086,7 +1099,7 @@ describe("adminLogin", () => {
 			expect(comp.busy).toBe(false);
 
 			// Matching origin + source + ok: true reloads
-			comp.popup = popup;
+			comp.openProvider(openEv);
 			comp.onAuthMessage({
 				origin: "https://comments.example.com",
 				source: popup,
@@ -1095,6 +1108,9 @@ describe("adminLogin", () => {
 			expect(reload).toHaveBeenCalledTimes(1);
 		} finally {
 			globalThis.location = origLoc;
+			globalThis.window.open = origOpen;
+			globalThis.window.setInterval = origSetInterval;
+			globalThis.window.setTimeout = origSetTimeout;
 		}
 	});
 });

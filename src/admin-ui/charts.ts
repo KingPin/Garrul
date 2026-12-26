@@ -51,7 +51,8 @@ export const barChartSvg = (
 			if (barHref && /^\d{4}-\d{2}-\d{2}$/.test(p.day)) {
 				const href = escapeHtml(barHref(p.day));
 				const label = `${escapeHtml(p.day)}: ${p.count} comment${p.count === 1 ? "" : "s"}`;
-				return `<a href="${href}" aria-label="${label}">${rect}</a>`;
+				const hit = `<rect x="${x.toFixed(1)}" y="${pad}" width="${barW}" height="${innerH}" fill="transparent"/>`;
+				return `<a href="${href}" aria-label="${label}">${hit}${rect}</a>`;
 			}
 			return rect;
 		})
@@ -72,7 +73,7 @@ export const barChartSvg = (
     <span class="chart-y-zero">0</span>
   </div>
   <div class="chart-plot">
-    <svg class="chart" viewBox="0 0 ${w} ${h}" width="100%" height="${h}" preserveAspectRatio="none" role="img" aria-label="Comments per day, ${escapeHtml(first?.day ?? "")} to ${escapeHtml(last?.day ?? "")}, peak ${max} per day">
+    <svg class="chart" viewBox="0 0 ${w} ${h}" width="100%" height="${h}" preserveAspectRatio="none"${barHref ? "" : ' role="img"'} aria-label="Comments per day, ${escapeHtml(first?.day ?? "")} to ${escapeHtml(last?.day ?? "")}, peak ${max} per day">
       <line x1="0" y1="${midY}" x2="${w}" y2="${midY}" stroke="var(--border)" stroke-width="1" stroke-dasharray="3 3"/>
       <line x1="0" y1="${h - pad}" x2="${w}" y2="${h - pad}" stroke="var(--border)" stroke-width="1"/>
       ${bars}

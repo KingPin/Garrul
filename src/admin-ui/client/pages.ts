@@ -16,8 +16,8 @@ import {
 export const csvEscapeCell = (v: unknown): string => {
 	if (v === null || v === undefined) return "";
 	let s = typeof v === "string" ? v : String(v);
-	// Neutralize spreadsheet formula injection (=, +, -, @, tab, CR).
-	if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`;
+	// Neutralize spreadsheet formula injection (=, +, -, @, leading whitespace/tab/CR/LF).
+	if (/^(?:[\t\r\n]|\s*[=+\-@])/.test(s)) s = `'${s}`;
 	if (/[",\r\n]/.test(s)) return `"${s.replaceAll('"', '""')}"`;
 	return s;
 };
@@ -63,8 +63,8 @@ export const auditExport = () => ({
 		if (this.busy) return;
 		this.busy = true;
 		this.statusText = "Exporting… 0 rows";
+		const collected: AuditExportRow[] = [];
 		try {
-			const collected: AuditExportRow[] = [];
 			let cursor: string | null = null;
 			let capped = false;
 			for (let page = 0; page < this.maxPages; page++) {
@@ -118,8 +118,12 @@ export const auditExport = () => ({
 			this.statusText = `Exported ${collected.length} row(s)${capNote}`;
 			dispatchToast(this, `Exported ${collected.length} audit row(s)${capNote}`);
 		} catch (e) {
-			this.statusText = "";
-			dispatchToast(this, errMessage(e, "Export failed"), "bad");
+			const msg = errMessage(e, "Export failed");
+			this.statusText =
+				collected.length > 0
+					? `Export interrupted after ${collected.length} rows: ${msg}`
+					: "";
+			dispatchToast(this, this.statusText || msg, "bad");
 		} finally {
 			this.busy = false;
 		}

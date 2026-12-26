@@ -68,7 +68,7 @@ describe("PR 2c — Audit target links & paginated export", () => {
 		expect(html).toContain('x-data="auditExport"');
 	});
 
-	it("exports 500-row cursor pages, enforces admin-only, and audits only page 1", async () => {
+	it("exports 500-row cursor pages, enforces admin-only, rejects null body, and audits every page", async () => {
 		const h = adminHarness();
 		const ins = h.sqlite.prepare(
 			`INSERT INTO audit_log (id, admin_id, action, target_kind, target_id, reason, meta, created_at)
@@ -109,14 +109,27 @@ describe("PR 2c — Audit target links & paginated export", () => {
 		expect(p2.rows).toHaveLength(5);
 		expect(p2.next_cursor).toBeNull();
 
-		// Audited strictly once (page 1 only).
+		const badNull = await h.request("/admin/api/audit/export", {
+			method: "POST",
+			body: null as unknown as Record<string, unknown>,
+		});
+		expect(badNull.status).toBe(400);
+		expect(await badNull.json()).toEqual({ error: "invalid_body" });
+
+		// Audited on every page with `continued` flag so forged cursors cannot bypass audit.
 		const exportAudits = h.sqlite
-			.prepare("SELECT action, meta FROM audit_log WHERE action = 'audit.export'")
+			.prepare("SELECT action, meta FROM audit_log WHERE action = 'audit.export' ORDER BY rowid")
 			.all() as { action: string; meta: string }[];
-		expect(exportAudits).toHaveLength(1);
+		expect(exportAudits).toHaveLength(2);
 		expect(JSON.parse(exportAudits[0]!.meta)).toEqual({
 			format: "csv",
 			filters: [],
+			continued: false,
+		});
+		expect(JSON.parse(exportAudits[1]!.meta)).toEqual({
+			format: "csv",
+			filters: [],
+			continued: true,
 		});
 	});
 });
