@@ -7,6 +7,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { commentDetail, userDetail } from "../src/admin-ui/client/details";
 import { confirmDialog } from "../src/admin-ui/client/http";
 import {
+	auditExport,
+	csvEscapeCell,
 	operatorImport,
 	operatorTestEmail,
 	postRow,
@@ -972,5 +974,71 @@ describe("operatorTestEmail", () => {
 		expect(comp.hasError).toBe(true);
 		expect(comp.statusText).toBe("");
 		expect(comp.busy).toBe(false);
+	});
+});
+
+describe("auditExport + csvEscapeCell", () => {
+	it("neutralizes spreadsheet formulas and paginates multi-page exports", async () => {
+		expect(csvEscapeCell("=CMD()")).toBe("'=CMD()");
+		expect(csvEscapeCell("+1")).toBe("'+1");
+		expect(csvEscapeCell("-1")).toBe("'-1");
+		expect(csvEscapeCell("@SUM(A1)")).toBe("'@SUM(A1)");
+		expect(csvEscapeCell('a, "b"')).toBe('"a, ""b"""');
+		expect(csvEscapeCell("plain")).toBe("plain");
+
+		const cursors: Array<string | undefined> = [];
+		globalThis.fetch = vi.fn(async (_u: string | URL | Request, init?: RequestInit) => {
+			const b = JSON.parse(String(init?.body ?? "{}")) as { cursor?: string };
+			cursors.push(b.cursor);
+			if (!b.cursor) {
+				return okJson({
+					rows: [{ created_at: 1_700_000_000_000, action: "approve", reason: "=evil" }],
+					next_cursor: "1700000000000|a1",
+				});
+			}
+			return okJson({
+				rows: [{ created_at: 1_700_000_001_000, action: "spam", reason: "ok" }],
+				next_cursor: null,
+			});
+		}) as typeof fetch;
+
+		const createdUrls: string[] = [];
+		const origUrl = globalThis.URL;
+		let capturedBlob: Blob | null = null;
+		globalThis.URL = Object.assign(origUrl, {
+			createObjectURL: (b: Blob) => {
+				capturedBlob = b;
+				createdUrls.push("blob:mock");
+				return "blob:mock";
+			},
+			revokeObjectURL: () => {},
+		});
+		const origDoc = globalThis.document;
+		globalThis.document = {
+			...origDoc,
+			createElement: () =>
+				({
+					href: "",
+					download: "",
+					click: () => {},
+					remove: () => {},
+				}) as unknown as HTMLElement,
+			body: { appendChild: () => {} } as unknown as HTMLElement,
+		} as unknown as Document;
+
+		try {
+			const comp = auditExport();
+			comp.$root = makeRoot({ filters: { action: "approve" }, maxPages: 5 });
+			comp.init();
+			await comp.exportCsv();
+			expect(cursors).toEqual([undefined, "1700000000000|a1"]);
+			expect(comp.statusText).toBe("Exported 2 row(s)");
+			expect(createdUrls).toHaveLength(1);
+			const text = await (capturedBlob as unknown as Blob).text();
+			expect(text).toContain("'=evil");
+		} finally {
+			globalThis.URL = origUrl;
+			globalThis.document = origDoc;
+		}
 	});
 });

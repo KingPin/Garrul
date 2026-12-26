@@ -9,6 +9,7 @@ import Alpine from "@alpinejs/csp";
 import type { RegisteredAlpineName } from "../alpine-names";
 import { commentDetail, ipSiblings, userDetail, userExport } from "./details";
 import {
+	auditExport,
 	discordLink,
 	discordLinked,
 	discordSettings,
@@ -57,6 +58,7 @@ export const REGISTERED_ALPINE_COMPONENTS: Record<
 	adminShell,
 	updateBanner,
 	toastTray,
+	auditExport,
 	embedCopy,
 	copyIdBtn,
 	usageRefresh,

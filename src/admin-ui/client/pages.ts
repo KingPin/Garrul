@@ -13,6 +13,119 @@ import {
 	parseConfig,
 } from "./http";
 
+export const csvEscapeCell = (v: unknown): string => {
+	if (v === null || v === undefined) return "";
+	let s = typeof v === "string" ? v : String(v);
+	// Neutralize spreadsheet formula injection (=, +, -, @, tab, CR).
+	if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`;
+	if (/[",\r\n]/.test(s)) return `"${s.replaceAll('"', '""')}"`;
+	return s;
+};
+
+type AuditExportRow = {
+	created_at?: number;
+	action?: string;
+	admin_id?: string;
+	admin_name?: string | null;
+	target_kind?: string;
+	target_id?: string | null;
+	reason?: string | null;
+	meta?: string | null;
+};
+
+export const auditExport = () => ({
+	$root: null as unknown as HTMLElement,
+	$dispatch: (_e: string, _d?: unknown) => {},
+	filters: {} as Record<string, string>,
+	maxPages: 5,
+	busy: false,
+	statusText: "",
+	init() {
+		const cfg = parseConfig<{
+			filters?: Record<string, string>;
+			maxPages?: number;
+		}>(this.$root);
+		this.filters = cfg.filters ?? {};
+		if (typeof cfg.maxPages === "number" && cfg.maxPages > 0) {
+			this.maxPages = cfg.maxPages;
+		}
+	},
+	get hasStatus() {
+		return Boolean(this.statusText);
+	},
+	exportCsv() {
+		return this.run("csv");
+	},
+	exportJson() {
+		return this.run("json");
+	},
+	async run(format: "csv" | "json") {
+		if (this.busy) return;
+		this.busy = true;
+		this.statusText = "Exporting… 0 rows";
+		try {
+			const collected: AuditExportRow[] = [];
+			let cursor: string | null = null;
+			let capped = false;
+			for (let page = 0; page < this.maxPages; page++) {
+				const j: { rows?: AuditExportRow[]; next_cursor?: string | null } =
+					await apiFetch(this, "/admin/api/audit/export", {
+						method: "POST",
+						body: JSON.stringify({
+							...this.filters,
+							...(cursor ? { cursor } : {}),
+							format,
+						}),
+					});
+				const batch = Array.isArray(j.rows) ? j.rows : [];
+				collected.push(...batch);
+				this.statusText = `Exporting… ${collected.length} rows`;
+				cursor = j.next_cursor ?? null;
+				if (!cursor || batch.length === 0) break;
+				if (page === this.maxPages - 1 && cursor) capped = true;
+			}
+			const day = new Date().toISOString().slice(0, 10);
+			if (format === "json") {
+				const blob = new Blob([JSON.stringify(collected, null, 2)], {
+					type: "application/json",
+				});
+				downloadBlob(blob, `garrul-audit-${day}.json`);
+			} else {
+				const header =
+					"created_at,action,admin_id,admin_name,target_kind,target_id,reason,meta\r\n";
+				const lines = collected.map((r) =>
+					[
+						r.created_at != null ? new Date(r.created_at).toISOString() : "",
+						r.action ?? "",
+						r.admin_id ?? "",
+						r.admin_name ?? "",
+						r.target_kind ?? "",
+						r.target_id ?? "",
+						r.reason ?? "",
+						r.meta ?? "",
+					]
+						.map(csvEscapeCell)
+						.join(","),
+				);
+				const blob = new Blob([header + lines.join("\r\n") + (lines.length ? "\r\n" : "")], {
+					type: "text/csv;charset=utf-8",
+				});
+				downloadBlob(blob, `garrul-audit-${day}.csv`);
+			}
+			const capNote = capped
+				? " (capped at 2,500 — narrow filters for more)"
+				: "";
+			this.statusText = `Exported ${collected.length} row(s)${capNote}`;
+			dispatchToast(this, `Exported ${collected.length} audit row(s)${capNote}`);
+		} catch (e) {
+			this.statusText = "";
+			dispatchToast(this, errMessage(e, "Export failed"), "bad");
+		} finally {
+			this.busy = false;
+		}
+	},
+});
+
 // ── Users ───────────────────────────────────────────────────────────────────
 
 export const userRow = () => ({

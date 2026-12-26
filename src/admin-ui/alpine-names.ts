@@ -8,6 +8,7 @@ export const REGISTERED_ALPINE_NAMES = [
 	"adminShell",
 	"updateBanner",
 	"toastTray",
+	"auditExport",
 	"embedCopy",
 	"copyIdBtn",
 	"usageRefresh",

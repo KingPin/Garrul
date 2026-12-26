@@ -60,6 +60,7 @@ import {
 	type CommentAction,
 } from "../../lib/moderation";
 import { postModeratorReply } from "../../lib/opbot/reply";
+import { checkRateLimit } from "../../lib/ratelimit";
 import { loadSettings } from "../../lib/settings";
 import { bustSiteFeeds, bustTreeCache } from "../../lib/tree-cache";
 import { imageOriginFor } from "../../lib/uploads";
@@ -468,6 +469,104 @@ moderationRoutes.get("/audit", async (c) => {
 			{ queuePending: queueCounts.pending },
 		),
 	);
+});
+
+export const AUDIT_EXPORT_PAGE_SIZE = 500;
+export const AUDIT_EXPORT_MAX_PAGES = 5;
+
+moderationRoutes.post("/api/audit/export", async (c) => {
+	const user = await requireAdmin(c);
+	if (user instanceof Response) return user;
+	const rl = await checkRateLimit(c.req.url, `user:${user.id}`, {
+		scope: "audit_export",
+		env: c.env,
+		config: {
+			short: { max: 10, windowSec: 60 },
+			long: { max: 60, windowSec: 3600 },
+		},
+	});
+	if (!rl.ok) return c.json({ error: "rate_limited" }, 429);
+
+	const body = await c.req
+		.json<{
+			admin_id?: unknown;
+			action?: unknown;
+			target_kind?: unknown;
+			target_id?: unknown;
+			from?: unknown;
+			to?: unknown;
+			host?: unknown;
+			cursor?: unknown;
+			format?: unknown;
+		}>()
+		.catch(() => ({}) as Record<string, unknown>);
+
+	const adminId = typeof body.admin_id === "string" ? body.admin_id.trim() : "";
+	const actionRaw = typeof body.action === "string" ? body.action.trim() : "";
+	const targetKindRaw =
+		typeof body.target_kind === "string" ? body.target_kind.trim() : "";
+	const targetId = typeof body.target_id === "string" ? body.target_id.trim() : "";
+	const fromRaw = typeof body.from === "string" ? body.from : undefined;
+	const toRaw = typeof body.to === "string" ? body.to : undefined;
+	const fromMs = parseDateMs(fromRaw);
+	const toMs = parseDateMs(toRaw);
+	const toExclusive = toMs != null ? toMs + 86_400_000 : null;
+	const hostRaw = typeof body.host === "string" ? body.host.trim() : "";
+	const host = hostRaw.length > 0 && hostRaw.length <= 253 ? hostRaw : "";
+	const cursorRaw = typeof body.cursor === "string" ? body.cursor : undefined;
+	const cursor = parseCursor(cursorRaw);
+	const cursorTs = cursor?.ts ?? null;
+	const cursorId = cursor?.id ?? null;
+
+	const kindFilter: AuditTargetKind | undefined = (
+		AUDIT_TARGET_KINDS as ReadonlyArray<string>
+	).includes(targetKindRaw)
+		? (targetKindRaw as AuditTargetKind)
+		: undefined;
+	const actionFilter: AdminAction | undefined = (
+		ADMIN_ACTIONS as ReadonlyArray<string>
+	).includes(actionRaw)
+		? (actionRaw as AdminAction)
+		: undefined;
+
+	const filter: AdminAuditFilter = {};
+	if (adminId) filter.admin_id = adminId;
+	if (actionFilter) filter.action = actionFilter;
+	if (kindFilter) filter.target_kind = kindFilter;
+	if (targetId) filter.target_id = targetId;
+	if (fromMs != null) filter.from = fromMs;
+	if (toExclusive != null) filter.to = toExclusive;
+	if (host) filter.host = host;
+
+	const rows = await adminListAudit(
+		c.env.DB,
+		filter,
+		AUDIT_EXPORT_PAGE_SIZE + 1,
+		cursorTs,
+		cursorId,
+	);
+	const trimmed = rows.slice(0, AUDIT_EXPORT_PAGE_SIZE);
+	const last = trimmed[trimmed.length - 1];
+	const next_cursor =
+		rows.length > AUDIT_EXPORT_PAGE_SIZE && last
+			? `${last.created_at}|${last.id}`
+			: null;
+
+	if (cursorTs == null && cursorId == null) {
+		await adminInsertAudit(c.env.DB, {
+			admin_id: user.id,
+			action: "audit.export",
+			target_kind: "system",
+			target_id: "audit_log",
+			reason: null,
+			meta: {
+				format: body.format === "json" ? "json" : "csv",
+				filters: Object.keys(filter),
+			},
+		});
+	}
+
+	return c.json({ ok: true, rows: trimmed, next_cursor });
 });
 
 // --------------------------- Moderator notes -------------------------------
