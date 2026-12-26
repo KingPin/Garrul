@@ -78,64 +78,74 @@ import {
 
 export const moderationRoutes = adminRouter();
 
-// The dashboard's seven aggregates, per D1 binding, for DASHBOARD_MEMO_MS.
-// Several still count whole tables (totals, per-host breakdown), so a refresh
-// loop would otherwise re-read every comment each time. Counts lag a
-// moderation action by up to a minute; the queue itself is never memoized.
-const DASHBOARD_MEMO_MS = 60_000;
+// The dashboard's aggregates, resolved data only (never cache in-flight
+// Promises across Workers requests to avoid cross-request I/O errors).
+// 7d/30d stay warm for 60s; 90d stays warm for 5m to protect D1 row reads.
+type DashboardRange = 7 | 30 | 90;
+const DASHBOARD_MEMO_SHORT_MS = 60_000;
+const DASHBOARD_MEMO_LONG_MS = 300_000;
 const dashboardMemo = new WeakMap<
 	D1Database,
-	{ at: number; data: Promise<DashboardData> }
+	Map<DashboardRange, { at: number; data: DashboardData }>
 >();
 type DashboardData = Parameters<typeof renderDashboard>[0];
 
-const loadDashboardData = (db: D1Database): Promise<DashboardData> => {
+const parseDashboardRange = (raw: string | undefined): DashboardRange =>
+	raw === "7" ? 7 : raw === "90" ? 90 : 30;
+
+const loadDashboardData = async (
+	db: D1Database,
+	range: DashboardRange,
+): Promise<DashboardData> => {
 	const now = Date.now();
-	const hit = dashboardMemo.get(db);
-	if (hit && now - hit.at < DASHBOARD_MEMO_MS) return hit.data;
-	const data = Promise.all([
+	const ttl = range === 90 ? DASHBOARD_MEMO_LONG_MS : DASHBOARD_MEMO_SHORT_MS;
+	let byRange = dashboardMemo.get(db);
+	const hit = byRange?.get(range);
+	if (hit && now - hit.at < ttl) return hit.data;
+	const [
+		stats,
+		timeline,
+		topPosts,
+		topCommenters,
+		oldestPending,
+		spamRate,
+		byHost,
+		queueCounts,
+	] = await Promise.all([
 		adminStats(db),
-		adminTimeline(db, 30),
-		adminTopPosts(db, 30, 5),
-		adminTopCommenters(db, 30, 5),
+		adminTimeline(db, range),
+		adminTopPosts(db, range, 5),
+		adminTopCommenters(db, range, 5),
 		adminOldestPending(db),
-		adminSpamRate(db, 30),
+		adminSpamRate(db, range),
 		adminCommentsByHost(db),
 		adminBoundedQueueCounts(db),
-	]).then(
-		([
-			stats,
-			timeline,
-			topPosts,
-			topCommenters,
-			oldestPending,
-			spamRate,
-			byHost,
-			queueCounts,
-		]) => ({
-			stats,
-			timeline,
-			top_posts: topPosts,
-			top_commenters: topCommenters,
-			oldest_pending: oldestPending,
-			spam_rate: spamRate,
-			by_host: byHost,
-			open_reported_comments: queueCounts.reported,
-		}),
-	);
-	// A failed read must not stay memoized, nor evict a newer entry.
-	data.catch(() => {
-		if (dashboardMemo.get(db)?.data === data) dashboardMemo.delete(db);
-	});
-	dashboardMemo.set(db, { at: now, data });
+	]);
+	const data: DashboardData = {
+		stats,
+		timeline,
+		top_posts: topPosts,
+		top_commenters: topCommenters,
+		oldest_pending: oldestPending,
+		spam_rate: spamRate,
+		by_host: byHost,
+		open_reported_comments: queueCounts.reported,
+		range_days: range,
+	};
+	if (!byRange) {
+		byRange = new Map();
+		dashboardMemo.set(db, byRange);
+	}
+	byRange.set(range, { at: Date.now(), data });
 	return data;
 };
 
 moderationRoutes.get("/", async (c) => {
 	const user = await requireMod(c);
 	if (user instanceof Response) return user;
+	const range = parseDashboardRange(c.req.query("range"));
 	const [data, updateInfo, { flags, numbers, strings, texts }, queueCounts] = await Promise.all([
-		loadDashboardData(c.env.DB),
+		loadDashboardData(c.env.DB, range),
 		peekCachedLatestVersion(c.env),
 		// The anti-spam summary line reports the resolved heuristic dials, so it
 		// has to read them the same way evaluateSpam does.

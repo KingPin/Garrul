@@ -26,7 +26,7 @@ import {
 	replyComposer,
 } from "../src/admin-ui/client/queue";
 import { settingsPage } from "../src/admin-ui/client/settings";
-import { adminLogin, adminShell, copyIdBtn } from "../src/admin-ui/client/shell";
+import { adminLogin, adminShell, copyIdBtn, embedCopy } from "../src/admin-ui/client/shell";
 
 const makeRoot = (config?: unknown, extra: Partial<HTMLElement> = {}): HTMLElement =>
 	({
@@ -1175,5 +1175,29 @@ describe("replyComposer polish + opbot copy buttons", () => {
 				value: origNav,
 			});
 		}
+	});
+});
+
+describe("embedCopy inline snippet builder", () => {
+	it("builds canonical script and lazy-load snippets and strips unsafe slug chars", () => {
+		const comp = embedCopy();
+		comp.$root = makeRoot({ origin: "https://comments.example.com" });
+		comp.init();
+
+		expect(comp.snippet).toBe(
+			'<div id="garrul" data-slug="YOUR_PAGE_SLUG" data-api="https://comments.example.com"></div>\n<script src="https://comments.example.com/embed.js" defer></script>',
+		);
+
+		comp.slug = 'my-post"><script>';
+		comp.mode = "reactions";
+		comp.lang = "de";
+		comp.lazy = true;
+		const s = comp.snippet;
+		expect(s).toContain('data-slug="my-postscript"');
+		expect(s).not.toContain('"><script>');
+		expect(s).toContain('data-lang="de"');
+		expect(s).toContain('data-mode="reactions"');
+		expect(s).toContain("IntersectionObserver");
+		expect(s).toContain('"https://comments.example.com/embed.js"');
 	});
 });

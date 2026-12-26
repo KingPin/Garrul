@@ -17,7 +17,7 @@ import type {
 import { identiconSvg } from "../../lib/identicon";
 import { publicBaseUrl } from "../../lib/public-base";
 import { barChartSvg } from "../charts";
-import { escapeHtml, isHttpsUrl } from "../escape";
+import { dataConfig, escapeHtml, isHttpsUrl } from "../escape";
 
 export type DashboardData = {
 	stats: AdminStats;
@@ -28,6 +28,7 @@ export type DashboardData = {
 	spam_rate: SpamRate;
 	by_host: CommentsByHostRow[];
 	open_reported_comments?: number;
+	range_days?: 7 | 30 | 90;
 };
 
 const relAge = (ts: number, now: number = Date.now()): string => {
@@ -128,26 +129,63 @@ const byHostPanel = (rows: CommentsByHostRow[]): string => {
 const embedOrigin = (env: Bindings): string =>
 	publicBaseUrl(env) ?? "https://comments.example.com";
 
+const EMBED_LANGS = [
+	"",
+	"en",
+	"ar",
+	"de",
+	"es",
+	"fr",
+	"it",
+	"ja",
+	"nb",
+	"nl",
+	"pl",
+	"pt",
+	"ru",
+	"zh-Hans",
+	"zh-Hant",
+] as const;
+
 const embedCard = (env: Bindings, collapsed = false): string => {
-	const origin = escapeHtml(embedOrigin(env));
+	const rawOrigin = embedOrigin(env);
+	const origin = escapeHtml(rawOrigin);
+	const cfg = dataConfig({ origin: rawOrigin });
 	const snippet = `&lt;div id="garrul" data-slug="YOUR_PAGE_SLUG" data-api="${origin}"&gt;&lt;/div&gt;
 &lt;script src="${origin}/embed.js" defer&gt;&lt;/script&gt;`;
+	const langOpts = EMBED_LANGS.map(
+		(l) => `<option value="${l}">${l === "" ? "Auto (site default)" : l}</option>`,
+	).join("");
 	const inner = `
   <div class="card-head">
     ${collapsed ? "" : "<h3>Embed on your site</h3>"}
     <button type="button" class="btn btn-secondary" @click="copy">Copy</button>
   </div>
   <p class="muted">Paste this where comments should appear. Set <code>data-slug</code> to a stable per-page id.</p>
-  <pre class="embed-snippet" x-ref="embed"><code>${snippet}</code></pre>
+  <div class="filter-bar mb-2">
+    <label>Slug
+      <input type="text" x-model="slug" placeholder="YOUR_PAGE_SLUG" aria-label="Post slug"></label>
+    <label>Mode
+      <select x-model="mode" aria-label="Embed mode">
+        <option value="thread">Comments thread</option>
+        <option value="reactions">Reactions bar only</option>
+      </select></label>
+    <label>Language
+      <select x-model="lang" aria-label="Widget language">${langOpts}</select></label>
+    <label class="inline-check">
+      <input type="checkbox" x-model="lazy"> Lazy-load (IntersectionObserver)
+    </label>
+  </div>
+  <pre class="embed-snippet" x-ref="embed"><code x-text="snippet">${snippet}</code></pre>
   <p class="muted">Want a different look? The <a href="https://garrul.com/theme" target="_blank" rel="noopener">theme builder</a> previews presets and colors on the real widget and hands you the snippet to paste next to this one.</p>`;
 	if (collapsed) {
 		return `
-<details class="card" x-data="embedCopy">
+<details class="card" x-data="embedCopy" data-config="${cfg}">
   <summary class="cursor-pointer fw-bold">Embed on your site</summary>
   <div class="mt-3">${inner}</div>
 </details>`;
 	}
-	return `<div class="card" x-data="embedCopy">${inner}</div>`;
+	return `<div class="card" x-data="embedCopy" data-config="${cfg}">${inner}</div>`;
 };
 
 export const renderDashboard = (
@@ -169,6 +207,15 @@ export const renderDashboard = (
 	const bannedTile = isAdmin
 		? `<a class="stat${stats.banned_users > 0 ? " bad" : ""}" href="/admin/users?banned=yes"><div class="v">${stats.banned_users}</div><div class="l">banned</div></a>`
 		: `<div class="stat${stats.banned_users > 0 ? " bad" : ""}"><div class="v">${stats.banned_users}</div><div class="l">banned</div></div>`;
+	const range: 7 | 30 | 90 =
+		data.range_days === 7 || data.range_days === 90 ? data.range_days : 30;
+	const rangeLinks = ([7, 30, 90] as const)
+		.map((d) =>
+			d === range
+				? `<a class="pill active" href="/admin?range=${d}" aria-current="page">${d}d</a>`
+				: `<a class="pill" href="/admin?range=${d}">${d}d</a>`,
+		)
+		.join(" ");
 	const hasComments = stats.total_comments > 0;
 	return `
 <div class="card">
@@ -186,7 +233,7 @@ export const renderDashboard = (
     </div>
     <div class="stat">
       <div class="v">${spamRatePct(spam_rate)}</div>
-      <div class="l">spam rate (30d)</div>
+      <div class="l">spam rate (${range}d)</div>
     </div>
   </div>
   <p class="muted">Anti-spam: ${spamSummary(env, flags, numbers, strings, texts)}.${settingsHint}</p>
@@ -195,18 +242,21 @@ export const renderDashboard = (
 ${hasComments ? "" : embedCard(env, false)}
 
 <div class="card">
-  <h3>Comments per day (last 30 days)</h3>
-  <p class="muted chart-lead">Comments received each day. Hover a bar for the exact date and count.</p>
-  ${barChartSvg(timeline)}
+  <div class="card-head">
+    <h3>Comments per day (last ${range} days)</h3>
+    <nav aria-label="Dashboard date range">${rangeLinks}</nav>
+  </div>
+  <p class="muted chart-lead">Comments received each UTC day. Hover a bar for the date and count, or click to open that day in the queue.</p>
+  ${barChartSvg(timeline, (day) => `/admin/queue?status=all&from=${day}&to=${day}`)}
 </div>
 
 <div class="dash-cols">
   <div class="card">
-    <h3>Top posts (30d)</h3>
+    <h3>Top posts (${range}d)</h3>
     <ul class="dash-list">${topPostsList(top_posts)}</ul>
   </div>
   <div class="card">
-    <h3>Top commenters (30d)</h3>
+    <h3>Top commenters (${range}d)</h3>
     <ul class="dash-list">${topCommentersList(top_commenters, isAdmin)}</ul>
   </div>
 </div>

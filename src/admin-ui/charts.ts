@@ -27,7 +27,10 @@ const axisValue = (v: number): string =>
  * the stretched SVG, so text never distorts — the y labels are positioned at
  * the same pixel offsets as the baseline, midline and peak they annotate.
  */
-export const barChartSvg = (points: TimelinePoint[]): string => {
+export const barChartSvg = (
+	points: TimelinePoint[],
+	barHref?: (day: string) => string,
+): string => {
 	if (points.length === 0)
 		return '<div class="muted">No activity in this range.</div>';
 	const h = 120;
@@ -44,7 +47,13 @@ export const barChartSvg = (points: TimelinePoint[]): string => {
 			const x = i * (barW + gap);
 			// Keep a 1px stub for zero days so the baseline reads as data, not a gap.
 			const drawn = p.count > 0 ? Math.max(2, bh) : 1;
-			return `<rect x="${x.toFixed(1)}" y="${(h - pad - drawn).toFixed(1)}" width="${barW}" height="${drawn.toFixed(1)}" rx="1.5" fill="var(--accent)"${p.count === 0 ? ' opacity="0.25"' : ""}><title>${escapeHtml(p.day)} · ${p.count}</title></rect>`;
+			const rect = `<rect x="${x.toFixed(1)}" y="${(h - pad - drawn).toFixed(1)}" width="${barW}" height="${drawn.toFixed(1)}" rx="1.5" fill="var(--accent)"${p.count === 0 ? ' opacity="0.25"' : ""}><title>${escapeHtml(p.day)} · ${p.count}</title></rect>`;
+			if (barHref && /^\d{4}-\d{2}-\d{2}$/.test(p.day)) {
+				const href = escapeHtml(barHref(p.day));
+				const label = `${escapeHtml(p.day)}: ${p.count} comment${p.count === 1 ? "" : "s"}`;
+				return `<a href="${href}" aria-label="${label}">${rect}</a>`;
+			}
+			return rect;
 		})
 		.join("");
 	const midY = pad + innerH / 2;

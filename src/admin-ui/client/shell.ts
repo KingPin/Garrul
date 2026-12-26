@@ -246,8 +246,64 @@ export const embedCopy = () => ({
 	$root: null as unknown as HTMLElement,
 	$refs: {} as Record<string, HTMLElement | undefined>,
 	$dispatch: (_e: string, _d?: unknown) => {},
+	origin: "",
+	slug: "YOUR_PAGE_SLUG",
+	mode: "thread",
+	lang: "",
+	lazy: false,
+	init() {
+		const cfg = parseConfig<{ origin?: string }>(this.$root);
+		this.origin = typeof cfg.origin === "string" ? cfg.origin : "";
+	},
+	get snippet(): string {
+		if (!this.origin) return this.$refs.embed?.textContent ?? "";
+		const cleanSlug =
+			this.slug.replace(/["<>\\\r\n]/g, "").trim() || "YOUR_PAGE_SLUG";
+		const attrs = [
+			'id="garrul"',
+			`data-slug="${cleanSlug}"`,
+			`data-api="${this.origin}"`,
+		];
+		if (this.lang) attrs.push(`data-lang="${this.lang}"`);
+		if (this.mode === "reactions") attrs.push('data-mode="reactions"');
+		const div = `<div ${attrs.join(" ")}></div>`;
+		if (!this.lazy) {
+			return `${div}\n<script src="${this.origin}/embed.js" defer></script>`;
+		}
+		return `${div}
+<script>
+  (function () {
+    var mount = document.getElementById("garrul");
+    if (!mount) return;
+    var loaded = false;
+    function load() {
+      if (loaded) return;
+      loaded = true;
+      var s = document.createElement("script");
+      s.src = ${JSON.stringify(`${this.origin}/embed.js`)};
+      s.defer = true;
+      document.body.appendChild(s);
+    }
+    if (location.hash.indexOf("#garrul-comment-") === 0) { load(); return; }
+    window.addEventListener("hashchange", function () {
+      if (location.hash.indexOf("#garrul-comment-") === 0) load();
+    });
+    if ("IntersectionObserver" in window) {
+      var io = new IntersectionObserver(function (entries) {
+        if (entries.some(function (e) { return e.isIntersecting; })) {
+          io.disconnect();
+          load();
+        }
+      }, { rootMargin: "500px 0px" });
+      io.observe(mount);
+    } else {
+      load();
+    }
+  })();
+</script>`;
+	},
 	async copy() {
-		const text = this.$refs.embed?.textContent ?? "";
+		const text = this.origin ? this.snippet : (this.$refs.embed?.textContent ?? "");
 		if (!text) return;
 		await copyText(this, text, "Embed code copied");
 	},

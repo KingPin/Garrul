@@ -161,3 +161,29 @@ describe("PR 2c — 401 direct OAuth popup sign-in", () => {
 		expect(setCookie).toContain("=");
 	});
 });
+
+describe("PR 2c — Dashboard range toggle & clickable SVG day bars", () => {
+	it("supports 7d/30d/90d ranges, falls back to 30d, and emits UTC day links", async () => {
+		const h = adminHarness();
+		h.sqlite.exec(
+			`INSERT INTO posts (slug, title, url, created_at) VALUES ('p1', 'P1', NULL, 1);
+			 INSERT INTO comments (id, post_slug, parent_id, user_id, body_md, body_html, status, created_at, depth)
+			   VALUES ('c1', 'p1', NULL, '${ADMIN_ID}', 'hi', '<p>hi</p>', 'approved', ${Date.now()}, 1);`,
+		);
+
+		const r7 = await h.request("/admin?range=7", { headers: { accept: "text/html" } });
+		expect(r7.status).toBe(200);
+		const html7 = await r7.text();
+		expect(html7).toContain("Comments per day (last 7 days)");
+		expect(html7).toContain("spam rate (7d)");
+		expect(html7).toContain('href="/admin?range=7" aria-current="page"');
+		expect(html7).toMatch(/<a href="\/admin\/queue\?status=all&amp;from=\d{4}-\d{2}-\d{2}&amp;to=\d{4}-\d{2}-\d{2}"/);
+		expect(html7).toContain('x-data="embedCopy"');
+
+		const r90 = await h.request("/admin?range=90", { headers: { accept: "text/html" } });
+		expect(await r90.text()).toContain("Comments per day (last 90 days)");
+
+		const rBad = await h.request("/admin?range=999", { headers: { accept: "text/html" } });
+		expect(await rBad.text()).toContain("Comments per day (last 30 days)");
+	});
+});
