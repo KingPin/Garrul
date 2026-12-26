@@ -1339,7 +1339,7 @@ describe("queue keyboard shortcuts", () => {
 
 	it("keeps typing, modifiers and the open modal out of the handler", () => {
 		const clientSrc = readFileSync(join(__dirname, "../src/admin-ui/client/queue.ts"), "utf8");
-		expect(clientSrc).toContain("if (e.metaKey || e.ctrlKey || e.altKey) return;");
+		expect(clientSrc).toContain("if (e.isComposing || e.metaKey || e.ctrlKey || e.altKey) return;");
 		expect(clientSrc).toContain("dialog[open]");
 		expect(clientSrc).toContain("closest(");
 	});

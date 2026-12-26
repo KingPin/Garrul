@@ -584,7 +584,8 @@ moderationRoutes.post("/api/comments/bulk", async (c) => {
 		{
 			adminId: user.id,
 			action: bulkAction,
-			allowReviveAuthorDeleted: action === "restore",
+			// Never revive author-deleted rows in a mixed bulk selection.
+			allowReviveAuthorDeleted: false,
 		},
 	);
 	const touched = changed.map((r) => r.id);

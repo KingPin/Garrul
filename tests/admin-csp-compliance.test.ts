@@ -414,6 +414,7 @@ describe("ADMIN_CSP header", () => {
 		expect(ADMIN_CSP).toContain("script-src 'self' https://static.cloudflareinsights.com");
 		expect(ADMIN_CSP).toContain("style-src 'self'");
 		expect(ADMIN_CSP).toContain("img-src 'self' https:");
+		expect(ADMIN_CSP).toContain("object-src 'none'");
 		expect(ADMIN_CSP).not.toContain("'unsafe-eval'");
 		expect(ADMIN_CSP).not.toContain("'unsafe-inline'");
 		expect(ADMIN_CSP).not.toContain("data:");

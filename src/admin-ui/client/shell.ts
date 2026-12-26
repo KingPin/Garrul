@@ -28,6 +28,22 @@ export type AdminShellData = AlpineHost & {
 	onKey(e: KeyboardEvent): void;
 };
 
+const readStorage = (key: string): string | null => {
+	try {
+		return localStorage.getItem(key);
+	} catch {
+		return null;
+	}
+};
+
+const writeStorage = (key: string, value: string): void => {
+	try {
+		localStorage.setItem(key, value);
+	} catch {
+		// Private browsing / blocked storage must not break the admin shell.
+	}
+};
+
 export const adminShell = (): AdminShellData => ({
 	$root: null as unknown as HTMLElement,
 	$dispatch: () => {},
@@ -37,7 +53,7 @@ export const adminShell = (): AdminShellData => ({
 	sessionExpired: false,
 	signingOut: false,
 	init() {
-		const stored = localStorage.getItem("garrul.theme");
+		const stored = readStorage("garrul.theme");
 		const prefersDark =
 			typeof window.matchMedia === "function" &&
 			window.matchMedia("(prefers-color-scheme: dark)").matches;
@@ -46,7 +62,7 @@ export const adminShell = (): AdminShellData => ({
 	},
 	setTheme(t: string) {
 		this.theme = t;
-		localStorage.setItem("garrul.theme", t);
+		writeStorage("garrul.theme", t);
 		document.documentElement.setAttribute("data-theme", t);
 	},
 	toggleTheme() {
@@ -96,6 +112,7 @@ export const adminShell = (): AdminShellData => ({
 		);
 	},
 	onKey(e: KeyboardEvent) {
+		if (e.isComposing) return;
 		if (e.key === "Escape") {
 			this.helpOpen = false;
 			this.navOpen = false;
@@ -130,10 +147,10 @@ export const updateBanner = () => ({
 	init() {
 		const cfg = parseConfig<UpdateBannerConfig>(this.$root);
 		this.key = cfg.key ?? "";
-		this.shown = this.key ? localStorage.getItem(this.key) !== "1" : false;
+		this.shown = this.key ? readStorage(this.key) !== "1" : false;
 	},
 	dismiss() {
-		if (this.key) localStorage.setItem(this.key, "1");
+		if (this.key) writeStorage(this.key, "1");
 		this.shown = false;
 	},
 });

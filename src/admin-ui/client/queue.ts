@@ -365,7 +365,7 @@ export const queuePage = () => ({
 		return false;
 	},
 	onKey(e: KeyboardEvent) {
-		if (e.metaKey || e.ctrlKey || e.altKey) return;
+		if (e.isComposing || e.metaKey || e.ctrlKey || e.altKey) return;
 		if (this.isOverlayOpen()) return;
 		const t = e.target as HTMLElement | null;
 		if (
@@ -482,7 +482,7 @@ export const queuePage = () => ({
 				"/admin/api/comments/bulk",
 				{ method: "POST", body: JSON.stringify({ ids, action }) },
 			);
-			const doneIds = Array.isArray(j.touched) ? j.touched : ids;
+			const doneIds = Array.isArray(j.touched) ? j.touched : [];
 			const skipped = ids.length - doneIds.length;
 			if (skipped > 0) {
 				dispatchToast(

@@ -8,6 +8,7 @@ export const ADMIN_CSP = [
 	"style-src 'self'",
 	"img-src 'self' https:",
 	"connect-src 'self' https://cloudflareinsights.com",
+	"object-src 'none'",
 	"base-uri 'none'",
 	"form-action 'self'",
 	"frame-ancestors 'none'",

@@ -218,6 +218,20 @@ describe("POST /admin/api/comments/bulk — delete keeps a hidden parent masked"
 		expect(
 			h.sqlite.prepare("SELECT target_id, action FROM audit_log ORDER BY rowid").all(),
 		).toEqual([{ target_id: "live", action: "bulk.delete" }]);
+
+		// Bulk restore must never revive an author-deleted comment in a mixed selection.
+		const restoreRes = await bulk({ ids: ["auth-del", "live"], action: "restore" });
+		expect(restoreRes.status).toBe(200);
+		expect(await restoreRes.json()).toEqual({
+			ok: true,
+			status: "approved",
+			touched: ["live"],
+			unchanged: ["auth-del"],
+			resolved_reports: [],
+		});
+		expect(
+			h.sqlite.prepare("SELECT status, deleted_by FROM comments WHERE id = 'auth-del'").get(),
+		).toEqual({ status: "deleted", deleted_by: "author" });
 	});
 
 	it("approve_and_dismiss approves pending comments and resolves reports even on already-approved rows", async () => {

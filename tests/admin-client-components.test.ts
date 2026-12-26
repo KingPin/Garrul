@@ -496,5 +496,30 @@ describe("adminShell", () => {
 		const deadSlash = makeKeyEvent("/");
 		shell.onKey(deadSlash);
 		expect(deadSlash.prevented).toBe(false);
+
+		// IME composition ignores Escape and shortcuts
+		shell.helpOpen = true;
+		shell.onKey(makeKeyEvent("Escape", { isComposing: true }));
+		expect(shell.helpOpen).toBe(true);
+	});
+
+	it("survives blocked localStorage on init and setTheme", () => {
+		globalThis.localStorage = {
+			getItem: () => {
+				throw new Error("SecurityError");
+			},
+			setItem: () => {
+				throw new Error("SecurityError");
+			},
+			removeItem: () => {},
+			clear: () => {},
+			key: () => null,
+			length: 0,
+		} as Storage;
+		const shell = adminShell();
+		shell.$root = makeRoot();
+		expect(() => shell.init()).not.toThrow();
+		expect(() => shell.setTheme("dark")).not.toThrow();
+		expect(shell.theme).toBe("dark");
 	});
 });
