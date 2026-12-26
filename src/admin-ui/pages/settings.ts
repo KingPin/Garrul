@@ -671,26 +671,26 @@ export const renderSettings = (
       audit log. Typing here does not mark settings as unsaved.</p>
       <div class="mt-2">
         <label class="muted fs-sm" for="spam-test-body">Sample comment markdown</label><br>
-        <textarea id="spam-test-body" x-model="spamTestBody" rows="4" maxlength="10000" placeholder="Enter sample text to test…" class="input-pad w-full"></textarea>
+        <textarea id="spam-test-body" x-model="spamTestBody" @input="clearSpamTestResult" rows="4" maxlength="10000" placeholder="Enter sample text to test…" class="input-pad w-full"></textarea>
       </div>
       <div class="mt-2">
         <label class="muted fs-sm" for="spam-test-author">Author name</label><br>
-        <input id="spam-test-author" type="text" x-model="spamTestAuthor" maxlength="100" placeholder="Test Author" class="max-w-420 input-pad">
+        <input id="spam-test-author" type="text" x-model="spamTestAuthor" @input="clearSpamTestResult" maxlength="100" placeholder="Test Author" class="max-w-420 input-pad">
       </div>
       <div class="mt-2">
         <label class="muted fs-sm" for="spam-test-url">Post URL (optional, never fetched)</label><br>
-        <input id="spam-test-url" type="text" x-model="spamTestUrl" maxlength="2048" placeholder="https://example.com/post" class="max-w-420 input-pad">
+        <input id="spam-test-url" type="text" x-model="spamTestUrl" @input="clearSpamTestResult" maxlength="2048" placeholder="https://example.com/post" class="max-w-420 input-pad">
       </div>
       <div class="mt-2">
         <label class="fs-sm">
-          <input type="checkbox" x-model="spamTestFirstComment">
+          <input type="checkbox" x-model="spamTestFirstComment" @change="clearSpamTestResult">
           Simulate first-time commenter
         </label>
       </div>
       <div class="mt-2" x-show="hasSpamProvider" x-cloak>
         <label class="fs-sm">
-          <input type="checkbox" x-model="spamTestRunClassifier" :disabled="spamProviderDisabled">
-          Also test live classifier (sends sample text to <code x-text="spamProvider"></code>; rate-limited to 50/day globally; writes audit entry without sample text)
+          <input type="checkbox" x-model="spamTestRunClassifier" @change="clearSpamTestResult" :disabled="spamProviderDisabled">
+          Also test live classifier (sends sample text to <code x-text="spamProvider"></code>; rate-limited to 5/min, 50/day; writes audit entry without sample text)
         </label>
       </div>
       <div class="actions mt-2 max-w-none">

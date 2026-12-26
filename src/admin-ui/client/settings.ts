@@ -272,10 +272,33 @@ export const settingsPage = () => ({
 			: "";
 		return `${cl.provider ?? "classifier"}: ${cl.verdict ?? "no_opinion"}${score}${skipNote}`;
 	},
+	clearSpamTestResult() {
+		this.spamTestResult = null;
+		this.spamTestError = "";
+	},
 	async runSpamTest() {
 		if (this.spamTestBusy) return;
 		if (!this.spamTestBody.trim()) {
 			this.spamTestError = "Enter sample comment text to test.";
+			return;
+		}
+		const parseOptionalInt = (raw: unknown): number | null | "invalid" => {
+			if (raw === undefined || raw === null) return null;
+			const s = String(raw).trim();
+			if (s === "") return null;
+			const n = Number(s);
+			return Number.isInteger(n) ? n : "invalid";
+		};
+		const linkThreshold = parseOptionalInt(this.nums.spam_link_threshold);
+		const aiThreshold = parseOptionalInt(this.nums.spam_ai_threshold);
+		const honeypotMinMs = parseOptionalInt(this.nums.spam_honeypot_min_ms);
+		if (
+			linkThreshold === "invalid" ||
+			aiThreshold === "invalid" ||
+			honeypotMinMs === "invalid"
+		) {
+			this.spamTestError =
+				"Enter valid whole numbers for spam thresholds before testing.";
 			return;
 		}
 		this.spamTestBusy = true;
@@ -290,10 +313,11 @@ export const settingsPage = () => ({
 				this.spamTestRunClassifier && !this.spamProviderDisabled,
 			),
 			blocklist: this.texts.spam_blocklist ?? "",
-			link_threshold: Number(this.nums.spam_link_threshold),
+			...(linkThreshold !== null ? { link_threshold: linkThreshold } : {}),
 			first_comment_moderate: Boolean(this.flags.spam_first_comment_moderate),
 			provider_enabled: Boolean(this.flags.spam_provider_enabled),
-			ai_threshold: Number(this.nums.spam_ai_threshold),
+			...(aiThreshold !== null ? { ai_threshold: aiThreshold } : {}),
+			...(honeypotMinMs !== null ? { honeypot_min_ms: honeypotMinMs } : {}),
 			ai_model: this.strs.spam_ai_model ?? "clef-flash",
 			decisions_model: this.texts.spam_decisions_model ?? "",
 		};
@@ -307,7 +331,7 @@ export const settingsPage = () => ({
 			const code = err instanceof Error ? err.message : "";
 			if (code === "classifier_rate_limited") {
 				this.spamTestError =
-					"Daily live classifier test limit reached (50/day). Uncheck live classifier to test local rules.";
+					"Live classifier test limit reached (5/min, 50/day). Uncheck live classifier to test local rules.";
 			} else if (code === "rate_limited") {
 				this.spamTestError = "Too many test requests. Please wait a moment.";
 			} else {

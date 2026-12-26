@@ -305,12 +305,15 @@ describe("PATCH /admin/api/comments/:id/body — admin/mod edit & redaction", ()
 		};
 		expect(afterJson.threads[0]?.edited_by).toBe("moderator");
 
-		// Author GET /source -> 403 redacted_by_moderator
+		// Author GET /source -> 403 redacted_by_moderator (human-readable error + code)
 		const srcRes = await s.publicReq("/api/v1/comments/c-pub/source", {
 			sid: AUTHOR_SID,
 		});
 		expect(srcRes.status).toBe(403);
-		expect(await srcRes.json()).toEqual({ error: "redacted_by_moderator" });
+		expect(await srcRes.json()).toEqual({
+			error: "This comment was edited by a moderator and cannot be modified.",
+			code: "redacted_by_moderator",
+		});
 
 		// Author PATCH -> 403 redacted_by_moderator
 		const patchRes = await s.publicReq("/api/v1/comments/c-pub", {
@@ -319,7 +322,10 @@ describe("PATCH /admin/api/comments/:id/body — admin/mod edit & redaction", ()
 			body: { body: "restore original" },
 		});
 		expect(patchRes.status).toBe(403);
-		expect(await patchRes.json()).toEqual({ error: "redacted_by_moderator" });
+		expect(await patchRes.json()).toEqual({
+			error: "This comment was edited by a moderator and cannot be modified.",
+			code: "redacted_by_moderator",
+		});
 
 		// Direct SQL guards also refuse overwrite
 		const updRes = await updateCommentBodyStmt(
@@ -361,6 +367,82 @@ describe("PATCH /admin/api/comments/:id/body — admin/mod edit & redaction", ()
 		expect(html).toContain("edited by moderator");
 		expect(html).toContain("Edit / redact");
 		expect(html).toContain("Insert [redacted by moderator]");
+	});
+
+	it("blocks moderators from editing admin or staff comments and rejects foreign image keys", async () => {
+		const s = setup({
+			IMAGES: { delete: vi.fn(async () => {}) },
+			IMAGE_PUBLIC_URL: IMG_ORIGIN,
+		});
+		// Seed a comment authored by the admin and a staff comment authored by a normal user.
+		s.sqlite
+			.prepare(
+				`INSERT INTO comments (id, post_slug, parent_id, user_id, body_md, body_html, renderer_version, status, as_staff, created_at, depth)
+				 VALUES ('c-admin', 'post-1', NULL, ?, 'Admin note', '<p>Admin note</p>', 3, 'approved', 0, ?, 1)`,
+			)
+			.run(ADMIN_ID, s.now);
+		s.sqlite
+			.prepare(
+				`INSERT INTO comments (id, post_slug, parent_id, user_id, body_md, body_html, renderer_version, status, as_staff, created_at, depth)
+				 VALUES ('c-staff', 'post-1', NULL, ?, 'Staff note', '<p>Staff note</p>', 3, 'approved', 1, ?, 1)`,
+			)
+			.run(AUTHOR_ID, s.now);
+		s.seedComment("c-target", "User comment", "approved");
+
+		// Moderator blocked on admin comment and staff comment
+		const modOnAdmin = await s.request("/admin/api/comments/c-admin/body", {
+			method: "PATCH",
+			sid: MOD_SID,
+			body: { body_md: "tampered" },
+		});
+		expect(modOnAdmin.status).toBe(403);
+		expect(await modOnAdmin.json()).toEqual({
+			error: "cannot_edit_admin_comment",
+		});
+
+		const modOnStaff = await s.request("/admin/api/comments/c-staff/body", {
+			method: "PATCH",
+			sid: MOD_SID,
+			body: { body_md: "tampered" },
+		});
+		expect(modOnStaff.status).toBe(403);
+
+		// Moderator UI hides Edit / redact on admin comment
+		const adminRow = (await getComment(s.env.DB, "c-admin"))!;
+		const modHtml = renderCommentDetail(
+			{
+				comment: {
+					...adminRow,
+					author_name: "Op",
+					author_email: null,
+					author_avatar_url: null,
+					author_provider: "github",
+					author_is_admin: true,
+					author_is_banned: false,
+					host: "example.com",
+					post_url: null,
+					post_title: null,
+					reply_count: 0,
+				},
+				parent: null,
+				replies: [],
+				ip_siblings: [],
+				user_recent: [],
+				verdicts: [],
+				reports: [],
+				audit: [],
+			},
+			false,
+		);
+		expect(modHtml).not.toContain("Edit / redact");
+
+		// Reject adding an image key not already attached to this comment
+		const foreign = await s.request("/admin/api/comments/c-target/body", {
+			method: "PATCH",
+			body: { body_md: `![x](${IMG_ORIGIN}/${IMG_DROP})` },
+		});
+		expect(foreign.status).toBe(400);
+		expect(await foreign.json()).toEqual({ error: "foreign_image_key" });
 	});
 });
 
@@ -420,6 +502,7 @@ describe("POST /admin/api/ops/spam-test — dry-run spam rule tester", () => {
 				is_first_comment: true,
 				blocklist: "draftterm\nbadname\n*promo*",
 				link_threshold: 1,
+				honeypot_min_ms: 2500,
 				first_comment_moderate: true,
 			},
 		});
@@ -429,6 +512,7 @@ describe("POST /admin/api/ops/spam-test — dry-run spam rule tester", () => {
 			using_draft: boolean;
 			reasons: string[];
 			checks: {
+				form_ts: { status: string; min_ms: number };
 				link_count: { flagged: boolean };
 				blocklist: { term: string; field: string; flagged: boolean };
 				first_comment: { is_first: boolean; flagged: boolean };
@@ -436,6 +520,7 @@ describe("POST /admin/api/ops/spam-test — dry-run spam rule tester", () => {
 		};
 		expect(draftJson.verdict).toBe("pending");
 		expect(draftJson.using_draft).toBe(true);
+		expect(draftJson.checks.form_ts.min_ms).toBe(2500);
 		expect(draftJson.checks.link_count.flagged).toBe(true);
 		expect(draftJson.checks.blocklist).toEqual({
 			term: "draftterm",

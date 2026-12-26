@@ -270,7 +270,9 @@ export const renderCommentDetail = (
 	   </div>`;
 
 	const hasOpenReports = reports.some((r) => r.status === "open");
-	const canEdit = comment.status !== "deleted";
+	const canEdit =
+		comment.status !== "deleted" &&
+		(isAdmin || (!comment.author_is_admin && comment.as_staff !== 1));
 	const detailCfg = dataConfig({
 		id: comment.id,
 		authorId: comment.user_id,

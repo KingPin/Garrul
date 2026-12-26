@@ -475,6 +475,7 @@ describe("commentDetail.unbanAuthor", () => {
 		nextPayload = { ok: true };
 		await cd.saveRedact();
 		expect(cd.redactError).toBe("");
+		expect(cd.redactBusy).toBe(true);
 		expect(toasts.at(-1)?.text).toBe("Comment updated");
 
 		cd.cancelRedact();
@@ -787,7 +788,7 @@ describe("settingsPage", () => {
 		nextPayload = { error: "classifier_rate_limited" };
 		s.spamTestRunClassifier = true;
 		await s.runSpamTest();
-		expect(s.spamTestError).toContain("50/day");
+		expect(s.spamTestError).toContain("5/min, 50/day");
 		expect(s.spamTestResult).toBeNull();
 	});
 });

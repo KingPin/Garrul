@@ -455,6 +455,21 @@ settingsRoutes.post("/api/ops/spam-test", async (c) => {
 		effectiveAiModel = body.ai_model as ClefModel;
 	}
 
+	let effectiveHoneypotMinMs = numbers.spam_honeypot_min_ms;
+	if (body.honeypot_min_ms !== undefined) {
+		const b = numberBounds("spam_honeypot_min_ms");
+		if (
+			typeof body.honeypot_min_ms !== "number" ||
+			!Number.isInteger(body.honeypot_min_ms) ||
+			body.honeypot_min_ms < b.min ||
+			body.honeypot_min_ms > b.max
+		) {
+			return c.json({ error: "invalid_honeypot_min_ms" }, 400);
+		}
+		if (body.honeypot_min_ms !== numbers.spam_honeypot_min_ms) usingDraft = true;
+		effectiveHoneypotMinMs = body.honeypot_min_ms;
+	}
+
 	let effectiveDecisionsModel = texts.spam_decisions_model;
 	if (body.decisions_model !== undefined) {
 		if (
@@ -515,7 +530,10 @@ settingsRoutes.post("/api/ops/spam-test", async (c) => {
 			},
 		});
 		if (!liveRl.ok) {
-			return c.json({ error: "classifier_rate_limited" }, 429);
+			return c.json(
+				{ error: "classifier_rate_limited", reason: liveRl.reason ?? "limit" },
+				429,
+			);
 		}
 		const cv = await checkSpam(
 			c.env,
@@ -566,10 +584,8 @@ settingsRoutes.post("/api/ops/spam-test", async (c) => {
 			form_ts: {
 				status: "skipped",
 				reason: "submission_only",
-				active: Boolean(
-					numbers.spam_honeypot_min_ms > 0 && c.env.SPAM_FORM_TS_SECRET,
-				),
-				min_ms: numbers.spam_honeypot_min_ms,
+				active: Boolean(effectiveHoneypotMinMs > 0 && c.env.SPAM_FORM_TS_SECRET),
+				min_ms: effectiveHoneypotMinMs,
 			},
 			link_count: local.linkCount,
 			blocklist: local.blocklist,

@@ -1426,7 +1426,13 @@ comments.get("/:id/source", async (c) => {
 		return c.json({ error: t("err.not_found") }, 404);
 	}
 	if (existing.edited_by === "moderator") {
-		return c.json({ error: "redacted_by_moderator" }, 403);
+		return c.json(
+			{
+				error: "This comment was edited by a moderator and cannot be modified.",
+				code: "redacted_by_moderator",
+			},
+			403,
+		);
 	}
 
 	const numbers = await loadNumbers(c.env);
@@ -1478,7 +1484,13 @@ comments.patch("/:id", async (c) => {
 		return c.json({ error: t("err.not_found") }, 404);
 	}
 	if (existing.edited_by === "moderator") {
-		return c.json({ error: "redacted_by_moderator" }, 403);
+		return c.json(
+			{
+				error: "This comment was edited by a moderator and cannot be modified.",
+				code: "redacted_by_moderator",
+			},
+			403,
+		);
 	}
 
 	// Same single read as the POST path: the edit window needs `numbers`, and the
@@ -1579,7 +1591,13 @@ comments.patch("/:id", async (c) => {
 				(after.status === "approved" || after.status === "pending") &&
 				after.edited_by === "moderator"
 			) {
-				return c.json({ error: "redacted_by_moderator" }, 403);
+				return c.json(
+					{
+						error: "This comment was edited by a moderator and cannot be modified.",
+						code: "redacted_by_moderator",
+					},
+					403,
+				);
 			}
 			return c.json({ error: t("err.not_found") }, 404);
 		}
@@ -1602,7 +1620,13 @@ comments.patch("/:id", async (c) => {
 				return c.json({ error: t("err.not_found") }, 404);
 			}
 			if (after.edited_by === "moderator") {
-				return c.json({ error: "redacted_by_moderator" }, 403);
+				return c.json(
+					{
+						error: "This comment was edited by a moderator and cannot be modified.",
+						code: "redacted_by_moderator",
+					},
+					403,
+				);
 			}
 			if (!isGuardError(err)) throw err;
 			log.info("comment.images.conflict", { comment_id: id, images: keys.length });

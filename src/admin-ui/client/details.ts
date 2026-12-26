@@ -118,11 +118,15 @@ export const commentDetail = () => ({
 					"This comment was edited elsewhere. Reload the page to review the latest text before saving.";
 			} else if (code === "comment_deleted") {
 				this.redactError = "This comment was deleted and cannot be edited.";
+			} else if (code === "cannot_edit_admin_comment") {
+				this.redactError = "Moderators cannot edit administrator or staff comments.";
+			} else if (code === "foreign_image_key") {
+				this.redactError =
+					"You cannot attach uploaded images from other comments. Remove new image URLs and try again.";
 			} else {
 				this.redactError = errMessage(e, "Failed to update comment");
 			}
 			dispatchToast(this, this.redactError, "bad");
-		} finally {
 			this.redactBusy = false;
 		}
 	},
