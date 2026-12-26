@@ -564,6 +564,7 @@ export const renderSettings = (
 		vocab: VOCAB_SEED,
 		hasFormTsSecret,
 		maxBlocklistTerms: MAX_TERMS,
+		spamProvider: env.SPAM_PROVIDER ?? "",
 	});
 
 	return `
@@ -661,6 +662,57 @@ export const renderSettings = (
       <code>SPAM_BLOCKLIST</code> your deploy ships. "Reset to defaults" is the
       way back to that.</p>
       ${reservedNamesTextarea}
+    </div>
+
+    <div class="card">
+      <h2>Spam rule tester (dry-run)</h2>
+      <p class="muted">Test a sample comment against the current settings above —
+      including unsaved edits. Local checks write nothing to the database or
+      audit log. Typing here does not mark settings as unsaved.</p>
+      <div class="mt-2">
+        <label class="muted fs-sm" for="spam-test-body">Sample comment markdown</label><br>
+        <textarea id="spam-test-body" x-model="spamTestBody" rows="4" maxlength="10000" placeholder="Enter sample text to test…" class="input-pad w-full"></textarea>
+      </div>
+      <div class="mt-2">
+        <label class="muted fs-sm" for="spam-test-author">Author name</label><br>
+        <input id="spam-test-author" type="text" x-model="spamTestAuthor" maxlength="100" placeholder="Test Author" class="max-w-420 input-pad">
+      </div>
+      <div class="mt-2">
+        <label class="muted fs-sm" for="spam-test-url">Post URL (optional, never fetched)</label><br>
+        <input id="spam-test-url" type="text" x-model="spamTestUrl" maxlength="2048" placeholder="https://example.com/post" class="max-w-420 input-pad">
+      </div>
+      <div class="mt-2">
+        <label class="fs-sm">
+          <input type="checkbox" x-model="spamTestFirstComment">
+          Simulate first-time commenter
+        </label>
+      </div>
+      <div class="mt-2" x-show="hasSpamProvider" x-cloak>
+        <label class="fs-sm">
+          <input type="checkbox" x-model="spamTestRunClassifier" :disabled="spamProviderDisabled">
+          Also test live classifier (sends sample text to <code x-text="spamProvider"></code>; rate-limited to 50/day globally; writes audit entry without sample text)
+        </label>
+      </div>
+      <div class="actions mt-2 max-w-none">
+        <button type="button" class="secondary" :disabled="spamTestDisabled" @click="runSpamTest">Test rules</button>
+      </div>
+      <p class="bad fs-sm mt-2" role="alert" x-show="hasSpamTestError" x-cloak x-text="spamTestError"></p>
+      <div class="mt-2" role="status" aria-live="polite" x-show="hasSpamTestResult" x-cloak>
+        <p>
+          Result: <span class="pill" :class="spamTestVerdictClass" x-text="spamTestVerdictLabel"></span>
+          <span class="pill pending" x-show="spamTestUsedDraft" x-cloak>unsaved draft rules</span>
+        </p>
+        <div class="table-wrap mt-2"><table>
+          <thead><tr><th>Check</th><th>Outcome</th></tr></thead>
+          <tbody>
+            <tr><td>Fill-time check</td><td class="muted" x-text="spamTestFormTsText"></td></tr>
+            <tr><td>Link count</td><td x-text="spamTestLinkText"></td></tr>
+            <tr><td>Blocklist</td><td x-text="spamTestBlocklistText"></td></tr>
+            <tr><td>First comment</td><td x-text="spamTestFirstText"></td></tr>
+            <tr><td>Classifier</td><td x-text="spamTestClassifierText"></td></tr>
+          </tbody>
+        </table></div>
+      </div>
     </div>
 
     <div class="card">

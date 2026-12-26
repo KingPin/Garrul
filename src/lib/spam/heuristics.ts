@@ -9,6 +9,11 @@
  */
 
 import { constantTimeEqual, hmacHex } from "../hmac";
+import {
+	checkBlocklist,
+	type BlocklistHit,
+	type BlocklistTerm,
+} from "./blocklist";
 
 // Upper bound on form-token lifetime, applied by verifyFormTimestamp.
 // Stops a scripted attacker from minting one token, waiting `minMs`, and
@@ -97,4 +102,75 @@ export const isFirstComment = async (
 		.bind(userId)
 		.first<{ one: number } | null>();
 	return row == null;
+};
+
+export type LocalHeuristicsInput = {
+	bodyMd: string;
+	authorName: string;
+	postUrl: string | null;
+	isFirstComment: boolean;
+	linkThreshold: number;
+	blocklistTerms: readonly BlocklistTerm[];
+	firstCommentModerate: boolean;
+};
+
+export type LocalHeuristicsResult = {
+	linkCount: { count: number; threshold: number; flagged: boolean } | null;
+	blocklist: {
+		term: string | null;
+		field: BlocklistHit["field"] | null;
+		flagged: boolean;
+	} | null;
+	firstComment: { is_first: boolean; flagged: boolean } | null;
+	reasons: string[];
+	heuristicsRaw: Record<string, unknown>;
+};
+
+/**
+ * Pure local heuristic evaluation shared by production comment intake and the
+ * admin dry-run spam rule tester so both evaluate identical rules.
+ */
+export const evaluateLocalHeuristics = (
+	input: LocalHeuristicsInput,
+): LocalHeuristicsResult => {
+	const reasons: string[] = [];
+	const heuristicsRaw: Record<string, unknown> = {};
+
+	let linkCount: LocalHeuristicsResult["linkCount"] = null;
+	if (input.linkThreshold >= 0) {
+		const n = countLinks(input.bodyMd);
+		const flagged = n > input.linkThreshold;
+		linkCount = { count: n, threshold: input.linkThreshold, flagged };
+		heuristicsRaw.link_count = { count: n, threshold: input.linkThreshold };
+		if (flagged) reasons.push(`link_count:${n}`);
+	}
+
+	let blocklist: LocalHeuristicsResult["blocklist"] = null;
+	if (input.blocklistTerms.length > 0) {
+		const blocked = checkBlocklist(input.blocklistTerms, {
+			body_md: input.bodyMd,
+			author_name: input.authorName,
+			post_url: input.postUrl,
+		});
+		blocklist = {
+			term: blocked?.term ?? null,
+			field: blocked?.field ?? null,
+			flagged: blocked !== null,
+		};
+		heuristicsRaw.blocklist = {
+			term: blocked?.term ?? null,
+			field: blocked?.field ?? null,
+		};
+		if (blocked) reasons.push(`blocklist:${blocked.field}:${blocked.term}`);
+	}
+
+	let firstComment: LocalHeuristicsResult["firstComment"] = null;
+	if (input.firstCommentModerate) {
+		const flagged = input.isFirstComment;
+		firstComment = { is_first: input.isFirstComment, flagged };
+		heuristicsRaw.first_comment = { is_first: input.isFirstComment };
+		if (flagged) reasons.push("first_comment");
+	}
+
+	return { linkCount, blocklist, firstComment, reasons, heuristicsRaw };
 };

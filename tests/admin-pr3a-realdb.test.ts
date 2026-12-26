@@ -7,6 +7,7 @@ import {
 } from "../src/db/queries";
 import type { Bindings } from "../src/index";
 import { renderCommentDetail } from "../src/admin-ui/pages/comment-detail";
+import { checkBlocklist, compileBlocklist } from "../src/lib/spam/blocklist";
 import { comments } from "../src/routes/api.comments";
 import { ADMIN_ID, MOD_ID, MOD_SID, adminHarness } from "./helpers/admin-sqlite";
 import { installMockCaches, uninstallMockCaches } from "./helpers/mock-caches";
@@ -360,5 +361,270 @@ describe("PATCH /admin/api/comments/:id/body — admin/mod edit & redaction", ()
 		expect(html).toContain("edited by moderator");
 		expect(html).toContain("Edit / redact");
 		expect(html).toContain("Insert [redacted by moderator]");
+	});
+});
+
+describe("POST /admin/api/ops/spam-test — dry-run spam rule tester", () => {
+	it("evaluates saved and unsaved draft heuristics without DB writes or polluting compileBlocklist memo", async () => {
+		const s = setup();
+		// Prime compileBlocklist memo with the live saved rule.
+		const liveRaw = "savedspam";
+		compileBlocklist(liveRaw);
+		s.sqlite
+			.prepare(
+				"INSERT INTO settings (key, value, updated_at) VALUES ('spam_blocklist', ?, ?)",
+			)
+			.run(liveRaw, s.now);
+		s.sqlite
+			.prepare(
+				"INSERT INTO settings (key, value, updated_at) VALUES ('spam_link_threshold', '1', ?)",
+			)
+			.run(s.now);
+
+		// Local dry-run with saved rules (clean)
+		const clean = await s.request("/admin/api/ops/spam-test", {
+			method: "POST",
+			body: { body_md: "Hello https://ok.example" },
+		});
+		expect(clean.status).toBe(200);
+		const cleanJson = (await clean.json()) as {
+			ok: boolean;
+			verdict: string;
+			using_draft: boolean;
+			checks: {
+				form_ts: { status: string };
+				link_count: { count: number; threshold: number; flagged: boolean };
+				blocklist: { flagged: boolean };
+			};
+			classifier: { ran: boolean; skipped_reason: string };
+		};
+		expect(cleanJson.ok).toBe(true);
+		expect(cleanJson.verdict).toBe("approved");
+		expect(cleanJson.using_draft).toBe(false);
+		expect(cleanJson.checks.form_ts.status).toBe("skipped");
+		expect(cleanJson.checks.link_count).toEqual({
+			count: 1,
+			threshold: 1,
+			flagged: false,
+		});
+		expect(cleanJson.checks.blocklist.flagged).toBe(false);
+		expect(cleanJson.classifier.ran).toBe(false);
+
+		// Unsaved draft rules match blocklist on body, name, and url + link threshold + first_comment
+		const draft = await s.request("/admin/api/ops/spam-test", {
+			method: "POST",
+			body: {
+				body_md: "Visit https://a.example and https://b.example for draftterm",
+				author_name: "Alice",
+				post_url: "https://example.com/post",
+				is_first_comment: true,
+				blocklist: "draftterm\nbadname\n*promo*",
+				link_threshold: 1,
+				first_comment_moderate: true,
+			},
+		});
+		expect(draft.status).toBe(200);
+		const draftJson = (await draft.json()) as {
+			verdict: string;
+			using_draft: boolean;
+			reasons: string[];
+			checks: {
+				link_count: { flagged: boolean };
+				blocklist: { term: string; field: string; flagged: boolean };
+				first_comment: { is_first: boolean; flagged: boolean };
+			};
+		};
+		expect(draftJson.verdict).toBe("pending");
+		expect(draftJson.using_draft).toBe(true);
+		expect(draftJson.checks.link_count.flagged).toBe(true);
+		expect(draftJson.checks.blocklist).toEqual({
+			term: "draftterm",
+			field: "body",
+			flagged: true,
+		});
+		expect(draftJson.checks.first_comment).toEqual({
+			is_first: true,
+			flagged: true,
+		});
+
+		// Draft blocklist match on author_name and post_url
+		const nameHit = await s.request("/admin/api/ops/spam-test", {
+			method: "POST",
+			body: {
+				body_md: "Innocent text",
+				author_name: "BadName",
+				blocklist: "badname",
+			},
+		});
+		expect((await nameHit.json()) as Record<string, unknown>).toMatchObject({
+			verdict: "pending",
+			checks: { blocklist: { term: "badname", field: "name", flagged: true } },
+		});
+		const urlHit = await s.request("/admin/api/ops/spam-test", {
+			method: "POST",
+			body: {
+				body_md: "Innocent text",
+				post_url: "https://example.com/big-promo-deal",
+				blocklist: "*promo*",
+			},
+		});
+		expect((await urlHit.json()) as Record<string, unknown>).toMatchObject({
+			verdict: "pending",
+			checks: { blocklist: { term: "*promo*", field: "url", flagged: true } },
+		});
+
+		// compileBlocklist memo must still match savedspam, not draftterm
+		const memoTerms = compileBlocklist(liveRaw);
+		expect(
+			checkBlocklist(memoTerms, { body_md: "draftterm", author_name: "A" }),
+		).toBeNull();
+		expect(
+			checkBlocklist(memoTerms, { body_md: "savedspam", author_name: "A" }),
+		).toEqual({ term: "savedspam", field: "body" });
+
+		// Zero moderation/settings/audit rows written during local dry-runs
+		expect(
+			s.sqlite.prepare("SELECT COUNT(*) AS n FROM comments").get(),
+		).toEqual({ n: 0 });
+		expect(
+			s.sqlite.prepare("SELECT COUNT(*) AS n FROM spam_verdicts").get(),
+		).toEqual({ n: 0 });
+		expect(
+			s.sqlite.prepare("SELECT COUNT(*) AS n FROM audit_log").get(),
+		).toEqual({ n: 0 });
+		expect(
+			s.sqlite.prepare("SELECT COUNT(*) AS n FROM settings").get(),
+		).toEqual({ n: 2 });
+	});
+
+	it("runs opt-in live Akismet classifier with is_test=1 and audits provider/verdict only", async () => {
+		const s = setup({
+			SPAM_PROVIDER: "akismet",
+			AKISMET_API_KEY: "test-key",
+			AKISMET_SITE_URL: "https://blog.example.com",
+		});
+		const origFetch = globalThis.fetch;
+		let sentBody = "";
+		globalThis.fetch = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+			sentBody = String(init?.body ?? "");
+			return new Response("true", {
+				status: 200,
+				headers: { "x-akismet-pro-tip": "discard" },
+			});
+		}) as typeof fetch;
+		try {
+			const res = await s.request("/admin/api/ops/spam-test", {
+				method: "POST",
+				body: {
+					body_md: "Sensitive sample text https://a.example",
+					author_name: "Secret Author",
+					post_url: "https://blog.example.com/secret-post",
+					provider_enabled: true,
+					link_threshold: 0,
+					run_classifier: true,
+				},
+			});
+			expect(res.status).toBe(200);
+			const json = (await res.json()) as {
+				verdict: string;
+				classifier: {
+					ran: boolean;
+					provider: string;
+					verdict: string;
+					reason: string;
+					would_be_skipped_in_prod: boolean;
+				};
+			};
+			expect(json.verdict).toBe("pending");
+			expect(json.classifier).toEqual({
+				ran: true,
+				provider: "akismet",
+				verdict: "spam",
+				score: null,
+				reason: "akismet.discard",
+				would_be_skipped_in_prod: true,
+			});
+			const params = new URLSearchParams(sentBody);
+			expect(params.get("is_test")).toBe("1");
+
+			const audit = s.sqlite
+				.prepare(
+					"SELECT admin_id, action, meta FROM audit_log WHERE action = 'ops.spam_test_live'",
+				)
+				.get() as { admin_id: string; action: string; meta: string };
+			expect(audit.admin_id).toBe(ADMIN_ID);
+			expect(audit.meta).not.toContain("Sensitive sample text");
+			expect(audit.meta).not.toContain("Secret Author");
+			expect(audit.meta).not.toContain("secret-post");
+			expect(JSON.parse(audit.meta)).toEqual({
+				provider: "akismet",
+				verdict: "spam",
+			});
+		} finally {
+			globalThis.fetch = origFetch;
+		}
+	});
+
+	it("enforces admin role, input validation, and rate limits", async () => {
+		const s = setup({
+			SPAM_PROVIDER: "akismet",
+			AKISMET_API_KEY: "test-key",
+			AKISMET_SITE_URL: "https://blog.example.com",
+		});
+
+		// Non-admin moderator -> 403
+		const modRes = await s.request("/admin/api/ops/spam-test", {
+			method: "POST",
+			sid: MOD_SID,
+			body: { body_md: "hello" },
+		});
+		expect(modRes.status).toBe(403);
+
+		// Invalid post_url schemes / lengths
+		for (const badUrl of [
+			"javascript:alert(1)",
+			"ftp://example.com/file",
+			`https://example.com/${"a".repeat(2050)}`,
+		]) {
+			const res = await s.request("/admin/api/ops/spam-test", {
+				method: "POST",
+				body: { body_md: "hello", post_url: badUrl },
+			});
+			expect(res.status).toBe(400);
+		}
+
+		// Oversized blocklist and out-of-range link_threshold
+		const bigBlock = await s.request("/admin/api/ops/spam-test", {
+			method: "POST",
+			body: { body_md: "hello", blocklist: "a".repeat(100_000) },
+		});
+		expect(bigBlock.status).toBe(400);
+
+		const badThreshold = await s.request("/admin/api/ops/spam-test", {
+			method: "POST",
+			body: { body_md: "hello", link_threshold: -999 },
+		});
+		expect(badThreshold.status).toBe(400);
+
+		// Global live classifier short burst limit (5/60s -> 6th returns 429)
+		const origFetch = globalThis.fetch;
+		globalThis.fetch = vi.fn(async () => new Response("false", { status: 200 })) as typeof fetch;
+		try {
+			let lastStatus = 0;
+			for (let i = 0; i < 6; i++) {
+				const res = await s.request("/admin/api/ops/spam-test", {
+					method: "POST",
+					body: {
+						body_md: "hello",
+						provider_enabled: true,
+						run_classifier: true,
+					},
+				});
+				lastStatus = res.status;
+			}
+			expect(lastStatus).toBe(429);
+		} finally {
+			globalThis.fetch = origFetch;
+		}
 	});
 });

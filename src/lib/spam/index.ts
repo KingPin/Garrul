@@ -22,6 +22,8 @@ export type SpamCheckInput = {
 	user_agent: string | null;
 	post_url: string | null;
 	is_first_comment: boolean;
+	/** True for dry-run checks from the admin spam rule tester. */
+	is_test?: boolean;
 };
 
 export type SpamVerdict = {

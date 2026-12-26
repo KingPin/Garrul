@@ -702,6 +702,94 @@ describe("settingsPage", () => {
 		expect(s.dirty).toBe(false);
 		expect(dispatched).toContain("toast");
 	});
+
+	it("runs dry-run spam tester with unsaved draft rules without marking settings dirty", async () => {
+		const calls: Array<{ url: string; body: Record<string, unknown> }> = [];
+		let nextStatus = 200;
+		let nextPayload: Record<string, unknown> = {
+			ok: true,
+			verdict: "pending",
+			reasons: ["blocklist:body:spamword"],
+			using_draft: true,
+			checks: {
+				form_ts: { status: "skipped", reason: "submission_only", active: true, min_ms: 1500 },
+				link_count: { count: 1, threshold: 2, flagged: false },
+				blocklist: { term: "spamword", field: "body", flagged: true },
+				first_comment: { is_first: true, flagged: true },
+			},
+			classifier: {
+				ran: false,
+				provider: "akismet",
+				skipped_reason: "not_requested",
+			},
+		};
+		globalThis.fetch = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+			calls.push({
+				url: String(url),
+				body: JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>,
+			});
+			return new Response(JSON.stringify(nextPayload), {
+				status: nextStatus,
+				headers: { "content-type": "application/json" },
+			});
+		}) as typeof fetch;
+
+		const s = settingsPage();
+		s.$root = makeRoot({
+			flags: { spam_first_comment_moderate: false, spam_provider_enabled: true },
+			nums: { spam_link_threshold: 2, spam_ai_threshold: 70 },
+			strs: { spam_ai_model: "clef-flash" },
+			texts: { spam_blocklist: "", spam_decisions_model: "" },
+			overridden: {},
+			vocab: {},
+			hasFormTsSecret: true,
+			maxBlocklistTerms: 200,
+			spamProvider: "akismet",
+		});
+		s.init();
+
+		// Typing in tester fields never marks settings dirty.
+		s.spamTestBody = "Check spamword https://a.example";
+		s.spamTestAuthor = "Bob";
+		s.spamTestUrl = "https://example.com/p";
+		s.spamTestFirstComment = true;
+		expect(s.dirty).toBe(false);
+
+		// Draft rule edits are forwarded without saving.
+		s.texts.spam_blocklist = "spamword";
+		s.flags.spam_first_comment_moderate = true;
+		await s.runSpamTest();
+		expect(calls[0]).toEqual({
+			url: "/admin/api/ops/spam-test",
+			body: {
+				body_md: "Check spamword https://a.example",
+				author_name: "Bob",
+				post_url: "https://example.com/p",
+				is_first_comment: true,
+				run_classifier: false,
+				blocklist: "spamword",
+				link_threshold: 2,
+				first_comment_moderate: true,
+				provider_enabled: true,
+				ai_threshold: 70,
+				ai_model: "clef-flash",
+				decisions_model: "",
+			},
+		});
+		expect(s.spamTestVerdictLabel).toBe("Would queue (pending)");
+		expect(s.spamTestUsedDraft).toBe(true);
+		expect(s.spamTestBlocklistText).toBe('Flagged ("spamword" in body)');
+		expect(s.spamTestFormTsText).toContain("1500 ms");
+		expect(s.spamTestClassifierText).toContain("not requested");
+
+		// 429 classifier_rate_limited shows helpful message.
+		nextStatus = 429;
+		nextPayload = { error: "classifier_rate_limited" };
+		s.spamTestRunClassifier = true;
+		await s.runSpamTest();
+		expect(s.spamTestError).toContain("50/day");
+		expect(s.spamTestResult).toBeNull();
+	});
 });
 
 describe("webhookForm", () => {

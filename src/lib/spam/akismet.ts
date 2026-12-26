@@ -49,6 +49,7 @@ export const checkAkismet = async (
 	form.set("comment_content", input.body_md);
 	if (input.post_url) form.set("permalink", input.post_url);
 	if (input.user_agent) form.set("user_agent", input.user_agent);
+	if (input.is_test) form.set("is_test", "1");
 	// Akismet expects user_ip; we don't send the real IP for privacy reasons,
 	// but a missing value makes the call less accurate. Send 127.0.0.1 as a
 	// neutral placeholder so the request passes Akismet's required-fields
