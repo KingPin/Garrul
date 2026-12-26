@@ -20,7 +20,7 @@ const renderNavSection = (
 					? activePath === "/admin"
 					: activePath === l.href || activePath.startsWith(`${l.href}/`));
 			const badge = l.badge
-				? ` <span class="nav-badge" aria-label="${escapeHtml(l.badge)} pending">${escapeHtml(l.badge)}</span>`
+				? ` <span class="nav-badge">${escapeHtml(l.badge)}<span class="sr-only"> pending</span></span>`
 				: "";
 			return `<a href="${l.href}" class="nav-link${isActive ? " active" : ""}"
        ${isActive ? 'aria-current="page"' : ""}

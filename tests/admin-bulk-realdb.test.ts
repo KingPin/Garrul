@@ -10,6 +10,7 @@ import { bustSettingsCache } from "../src/lib/settings";
 import { ADMIN_ID, adminHarness } from "./helpers/admin-sqlite";
 import { installMockCaches, uninstallMockCaches } from "./helpers/mock-caches";
 import {
+	adminBulkUpdateCommentStatus,
 	adminLatestVerdictByComment,
 	adminListComments,
 	invalidateQueueCountsCache,
@@ -525,6 +526,81 @@ describe("PR 2a queue triage helpers & conditional bulk undo", () => {
 		);
 		expect(sanitizeQueueBackUrl("//evil.com/admin/queue")).toBe("/admin/queue");
 		expect(sanitizeQueueBackUrl("/admin/users?q=x")).toBe("/admin/queue");
+		expect(sanitizeQueueBackUrl("/admin/queue?before=123|c1&sort=old")).toBe(
+			"/admin/queue?before=123%7Cc1&sort=old",
+		);
 		expect(sanitizeQueueBackUrl(undefined)).toBe("/admin/queue");
+	});
+
+	it("rejects expected_status on approve_and_dismiss with 400", async () => {
+		const { h, bulk } = seeded(0);
+		h.sqlite.exec(
+			`INSERT INTO comments (id, post_slug, parent_id, user_id, body_md, body_html, status, created_at, depth)
+			 VALUES ('c1', 'p', NULL, 'u1', 'a', '<p>a</p>', 'pending', 1, 1)`,
+		);
+		const res = await bulk({
+			ids: ["c1"],
+			action: "approve_and_dismiss",
+			expected_status: "pending",
+		});
+		expect(res.status).toBe(400);
+		expect(await res.json()).toEqual({ error: "expected_status_not_supported" });
+	});
+
+	it("does not report or audit rows raced between SELECT and UPDATE batch", async () => {
+		const { h } = seeded(0);
+		h.sqlite.exec(
+			`INSERT INTO comments (id, post_slug, parent_id, user_id, body_md, body_html, status, created_at, depth)
+			 VALUES ('c1', 'p', NULL, 'u1', 'a', '<p>a</p>', 'pending', 1, 1),
+			        ('c2', 'p', NULL, 'u1', 'b', '<p>b</p>', 'pending', 2, 1)`,
+		);
+		// Wrap db.batch so another moderator flips c2 to spam right after SELECT.
+		const origBatch = h.env.DB.batch.bind(h.env.DB);
+		const racingDb = Object.create(h.env.DB) as D1Database;
+		racingDb.batch = async (stmts) => {
+			h.sqlite.exec("UPDATE comments SET status = 'spam' WHERE id = 'c2'");
+			return origBatch(stmts);
+		};
+		const res = await adminBulkUpdateCommentStatus(
+			racingDb,
+			["c1", "c2"],
+			"approved",
+			{ adminId: ADMIN_ID, action: "bulk.approve", allowReviveAuthorDeleted: false },
+		);
+		expect(res.changed.map((r) => r.id)).toEqual(["c1"]);
+		expect(res.unchanged).toEqual(["c2"]);
+		const audits = h.sqlite
+			.prepare("SELECT target_id FROM audit_log WHERE action = 'bulk.approve'")
+			.all();
+		expect(audits).toEqual([{ target_id: "c1" }]);
+		// c2's concurrent spam status must NOT be overwritten.
+		expect(
+			h.sqlite.prepare("SELECT id, status FROM comments ORDER BY id").all(),
+		).toEqual([
+			{ id: "c1", status: "approved" },
+			{ id: "c2", status: "spam" },
+		]);
+	});
+
+	it("drives sort=reported from open reports index without scanning comments", () => {
+		const { h } = seeded(0);
+		const plan = h.sqlite
+			.prepare(
+				`EXPLAIN QUERY PLAN
+				 SELECT c.id
+				   FROM comments c
+				   JOIN (
+				     SELECT comment_id, COUNT(*) AS open_report_count
+				       FROM reports
+				      WHERE status = 'open'
+				      GROUP BY comment_id
+				   ) rr ON rr.comment_id = c.id
+				  ORDER BY rr.open_report_count DESC, c.created_at DESC, c.id DESC
+				  LIMIT 51`,
+			)
+			.all() as { detail: string }[];
+		const details = plan.map((p) => p.detail).join(" | ");
+		expect(details).toContain("reports");
+		expect(details).not.toMatch(/SCAN (c|comments)\b/);
 	});
 });

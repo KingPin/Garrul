@@ -312,6 +312,86 @@ describe("queuePage", () => {
 		expect(toast).toBeDefined();
 		expect((toast!.detail as { undo?: { event: string } }).undo?.event).toBe("undo-bulk");
 	});
+
+	it("tracks keyboard action + undo counts accurately without corrupting totals", async () => {
+		globalThis.fetch = vi.fn(async () =>
+			okJson({ prev_status: "pending", status: "approved" }),
+		) as typeof fetch;
+		const { q, dispatched } = makeQueue({
+			allIds: ["c1"],
+			rowCtx: { c1: { name: "A", post: "P", status: "pending", reported: true } },
+			rowActions: { pending: { approve: "Approved" } },
+			pendingCount: 5,
+			reportedCount: 3,
+		});
+		q.cursor = 0;
+		await q.keyAct("approve");
+		// Simulate Alpine receiving the dispatched bulk-done event.
+		const doneEv = dispatched.find((d) => d.event === "bulk-done");
+		expect(doneEv).toBeDefined();
+		q.onBulkDone({ detail: doneEv!.detail } as CustomEvent);
+		expect(q.pendingCount).toBe(4);
+		// Plain approve does NOT resolve reports.
+		expect(q.reportedCount).toBe(3);
+
+		await q.undoRow({
+			detail: { id: "c1", prevStatus: "pending", expectedStatus: "approved" },
+		} as CustomEvent);
+		expect(q.pendingCount).toBe(5);
+		expect(q.reportedCount).toBe(3);
+	});
+
+	it("decrements reportedCount only on approve_and_dismiss and clears bulkReason on clearSelection", () => {
+		const { q } = makeQueue({
+			allIds: ["c1", "c2"],
+			rowCtx: {
+				c1: { name: "A", post: "P", status: "approved", reported: true },
+				c2: { name: "B", post: "P", status: "pending", reported: true },
+			},
+			rowActions: {},
+			pendingCount: 4,
+			reportedCount: 6,
+		});
+		q.selected = ["c1"];
+		q.bulkReason = "old note";
+		q.clearSelection();
+		expect(q.selected).toEqual([]);
+		expect(q.bulkReason).toBe("");
+
+		q.onBulkDone({ detail: { ids: ["c1"], action: "spam" } } as CustomEvent);
+		expect(q.reportedCount).toBe(6);
+
+		q.onBulkDone({
+			detail: { ids: ["c2"], action: "approve_and_dismiss" },
+		} as CustomEvent);
+		expect(q.reportedCount).toBe(5);
+		expect(q.pendingCount).toBe(3);
+	});
+
+	it("guards undoBulk against concurrent double-submit", async () => {
+		let resolveFetch!: () => void;
+		const fetchSpy = vi.fn(
+			() =>
+				new Promise<Response>((r) => {
+					resolveFetch = () => r(okJson({ touched: ["c1"], unchanged: [] }));
+				}),
+		);
+		globalThis.fetch = fetchSpy as typeof fetch;
+		const { q } = makeQueue({
+			allIds: ["c1"],
+			rowCtx: { c1: { name: "A", post: "P", status: "pending" } },
+			rowActions: {},
+		});
+		const ev = {
+			detail: { ids: ["c1"], prevStatus: "pending", expectedStatus: "approved" },
+		} as CustomEvent;
+		const p1 = q.undoBulk(ev);
+		const p2 = q.undoBulk(ev);
+		resolveFetch();
+		await Promise.all([p1, p2]);
+		expect(fetchSpy).toHaveBeenCalledTimes(1);
+		expect(q.bulkBusy).toBe(false);
+	});
 });
 
 describe("commentDetail.unbanAuthor", () => {

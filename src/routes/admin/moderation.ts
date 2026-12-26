@@ -167,6 +167,7 @@ const ALLOWED_BACK_KEYS = new Set([
 	"to",
 	"host",
 	"sort",
+	"before",
 ]);
 
 /**
@@ -620,6 +621,9 @@ moderationRoutes.post("/api/comments/bulk", async (c) => {
 	}
 	const execCtx = tryExecutionCtx(c);
 	if (action === "approve_and_dismiss") {
+		if (expectedStatus !== undefined) {
+			return c.json({ error: "expected_status_not_supported" }, 400);
+		}
 		const res = await adminBulkApproveAndDismiss(c.env.DB, ids, {
 			adminId: user.id,
 			reason,

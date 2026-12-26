@@ -2081,17 +2081,26 @@ export const adminListComments = async (
 		where.push(`${hostExpr("p.url")} = ?`);
 		binds.push(filter.host);
 	}
-	if (filter.reported) {
+	const reportedSort = sort === "reported";
+	if (filter.reported && !reportedSort) {
 		where.push(
 			"EXISTS (SELECT 1 FROM reports r WHERE r.comment_id = c.id AND r.status = 'open')",
 		);
 	}
 
+	const reportedJoin = reportedSort
+		? `JOIN (
+		       SELECT comment_id, COUNT(*) AS open_report_count
+		         FROM reports
+		        WHERE status = 'open'
+		        GROUP BY comment_id
+		     ) rr ON rr.comment_id = c.id`
+		: "";
 	const orderBy =
 		sort === "old"
 			? "c.created_at ASC, c.id ASC"
-			: sort === "reported"
-				? "(SELECT COUNT(*) FROM reports r WHERE r.comment_id = c.id AND r.status = 'open') DESC, c.created_at DESC, c.id DESC"
+			: reportedSort
+				? "rr.open_report_count DESC, c.created_at DESC, c.id DESC"
 				: "c.created_at DESC, c.id DESC";
 	const sql = `
 		SELECT c.id, c.post_slug, c.parent_id, c.user_id, c.body_md, c.body_html,
@@ -2108,6 +2117,7 @@ export const adminListComments = async (
 		       p.title      AS post_title,
 		       (SELECT COUNT(*) FROM comments r WHERE r.parent_id = c.id) AS reply_count
 		  FROM comments c
+		  ${reportedJoin}
 		  LEFT JOIN users u ON u.id = c.user_id
 		  LEFT JOIN posts p ON p.slug = c.post_slug
 		 WHERE ${where.join(" AND ")}
@@ -4504,14 +4514,44 @@ export const adminBulkUpdateCommentStatus = async (
 	const reviveFlag = allowRevive ? 1 : 0;
 	const reason = audit.reason ?? null;
 	const expected = audit.expectedStatus ?? null;
-	await db.batch([
+	const [, updateRes] = await db.batch([
+		// Insert audit rows FIRST while comments still hold their pre-update
+		// status so we only record rows that match prev_status and pass every
+		// guard the UPDATE enforces (preventing phantom credits on races).
 		db
 			.prepare(
-				`UPDATE comments SET status = ?1, deleted_at = ?2, deleted_by = ?3
-				  WHERE id IN (SELECT value ->> 'id' FROM json_each(?4))
-				    AND status != ?1
-				    AND (?5 IS NULL OR status = ?5)
-				    AND (?6 = 1 OR NOT (status = 'deleted' AND deleted_by IS 'author'))`,
+				`INSERT INTO audit_log
+				   (id, admin_id, action, target_kind, target_id, reason, meta, created_at)
+				 SELECT t.value ->> 'audit_id', ?1, ?2, 'comment', c.id, ?3,
+				        json_object('batch_size', CAST(?4 AS INTEGER), 'new_status', ?5, 'prev_status', t.value ->> 'prev_status'), ?6
+				   FROM json_each(?7) t JOIN comments c ON c.id = t.value ->> 'id'
+				  WHERE c.status = t.value ->> 'prev_status'
+				    AND c.status != ?5
+				    AND (?8 IS NULL OR c.status = ?8)
+				    AND (?9 = 1 OR NOT (c.status = 'deleted' AND c.deleted_by IS 'author'))`,
+			)
+			.bind(
+				audit.adminId,
+				audit.action,
+				reason,
+				eligible.length,
+				status,
+				now,
+				targets,
+				expected,
+				reviveFlag,
+			),
+		db
+			.prepare(
+				`UPDATE comments
+				    SET status = ?1, deleted_at = ?2, deleted_by = ?3
+				   FROM json_each(?4) t
+				  WHERE comments.id = t.value ->> 'id'
+				    AND comments.status = t.value ->> 'prev_status'
+				    AND comments.status != ?1
+				    AND (?5 IS NULL OR comments.status = ?5)
+				    AND (?6 = 1 OR NOT (comments.status = 'deleted' AND comments.deleted_by IS 'author'))
+				RETURNING comments.id AS id`,
 			)
 			.bind(
 				status,
@@ -4521,26 +4561,24 @@ export const adminBulkUpdateCommentStatus = async (
 				expected,
 				reviveFlag,
 			),
-		db
-			.prepare(
-				`INSERT INTO audit_log
-				   (id, admin_id, action, target_kind, target_id, reason, meta, created_at)
-				 SELECT t.value ->> 'audit_id', ?1, ?2, 'comment', c.id, ?3,
-				        json_object('batch_size', CAST(?4 AS INTEGER), 'new_status', ?5, 'prev_status', t.value ->> 'prev_status'), ?6
-				   FROM json_each(?7) t JOIN comments c ON c.id = t.value ->> 'id'
-				  WHERE c.status = ?5`,
-			)
-			.bind(audit.adminId, audit.action, reason, eligible.length, status, now, targets),
 	]);
-	return {
-		changed: eligible.map(({ id, post_slug, user_id, status: prev_status }) => ({
-			id,
-			post_slug,
-			user_id,
-			prev_status,
-		})),
-		unchanged,
-	};
+	const updatedIds = new Set(
+		((updateRes?.results ?? []) as { id: string }[]).map((r) => r.id),
+	);
+	const changed: BulkStatusResult["changed"] = [];
+	for (const r of eligible) {
+		if (updatedIds.has(r.id)) {
+			changed.push({
+				id: r.id,
+				post_slug: r.post_slug,
+				user_id: r.user_id,
+				prev_status: r.status,
+			});
+		} else {
+			unchanged.push(r.id);
+		}
+	}
+	return { changed, unchanged };
 };
 
 export type BulkApproveAndDismissResult = {
@@ -5133,6 +5171,7 @@ export const retryWebhookDelivery = async (
 	db: D1Database,
 	id: string,
 	now = Date.now(),
+	audit?: { adminId: string },
 ): Promise<RetryWebhookDeliveryResult> => {
 	const row = await db
 		.prepare(
@@ -5152,15 +5191,37 @@ export const retryWebhookDelivery = async (
 	if (!row) return { ok: false, error: "not_found" };
 	if (row.endpoint_enabled !== 1) return { ok: false, error: "endpoint_disabled" };
 	if (row.status !== "giveup") return { ok: false, error: "not_giveup" };
-	const res = await db
+	const updateStmt = db
 		.prepare(
 			`UPDATE webhook_deliveries
 			    SET status = 'pending', attempts = 0, next_attempt_at = ?
-			  WHERE id = ? AND status = 'giveup'`,
+			  WHERE id = ? AND status = 'giveup'
+			    AND EXISTS (SELECT 1 FROM webhook_endpoints e
+			                 WHERE e.id = webhook_deliveries.endpoint_id AND e.enabled = 1)`,
 		)
-		.bind(now, id)
-		.run();
-	if ((res.meta?.changes ?? 0) === 0) return { ok: false, error: "not_giveup" };
+		.bind(now, id);
+	let changes = 0;
+	if (audit) {
+		const [, updateRes] = await db.batch([
+			db
+				.prepare(
+					`INSERT INTO audit_log
+					   (id, admin_id, action, target_kind, target_id, reason, meta, created_at)
+					 SELECT ?, ?, 'webhook.retry', 'webhook', d.endpoint_id, NULL,
+					        json_object('delivery_id', d.id, 'prev_attempts', d.attempts, 'endpoint_id', d.endpoint_id), ?
+					   FROM webhook_deliveries d
+					   JOIN webhook_endpoints e ON e.id = d.endpoint_id
+					  WHERE d.id = ? AND d.status = 'giveup' AND e.enabled = 1`,
+				)
+				.bind(ulid(), audit.adminId, now, id),
+			updateStmt,
+		]);
+		changes = updateRes?.meta?.changes ?? 0;
+	} else {
+		const res = await updateStmt.run();
+		changes = res.meta?.changes ?? 0;
+	}
+	if (changes === 0) return { ok: false, error: "not_giveup" };
 	return { ok: true, prev_attempts: row.attempts, endpoint_id: row.endpoint_id };
 };
 

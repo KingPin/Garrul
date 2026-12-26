@@ -353,21 +353,12 @@ webhooksRoutes.post("/api/webhooks/deliveries/:id/retry", async (c) => {
 	});
 	if (!rl.ok) return c.json({ error: "rate_limited" }, 429);
 	const id = c.req.param("id");
-	const res = await retryWebhookDelivery(c.env.DB, id);
+	const res = await retryWebhookDelivery(c.env.DB, id, Date.now(), {
+		adminId: user.id,
+	});
 	if (!res.ok) {
 		return c.json({ error: res.error }, res.error === "not_found" ? 404 : 409);
 	}
-	await adminInsertAudit(c.env.DB, {
-		admin_id: user.id,
-		action: "webhook.retry",
-		target_kind: "webhook",
-		target_id: res.endpoint_id,
-		meta: {
-			delivery_id: id,
-			prev_attempts: res.prev_attempts,
-			endpoint_id: res.endpoint_id,
-		},
-	});
 	return c.json({ ok: true, id, status: "pending" });
 });
 

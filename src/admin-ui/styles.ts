@@ -588,6 +588,8 @@ a.tab:focus-visible { outline-offset: -2px; }
                    background: var(--surface); border: 1px solid var(--border);
                    border-radius: var(--radius); padding: 0.7rem 1rem;
                    box-shadow: var(--shadow-lg); }
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+           overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
 
 @media (max-width: 720px) {
   .topbar { padding: 0 0.75rem; }

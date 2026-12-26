@@ -180,6 +180,8 @@ export const queuePage = () => ({
 	reportedCount: 0,
 	cursor: -1,
 	done: {} as Record<string, boolean>,
+	countedDone: {} as Record<string, boolean>,
+	countedReported: {} as Record<string, boolean>,
 	init() {
 		const cfg = parseConfig<QueuePageConfig>(this.$root);
 		this.allIds = Array.isArray(cfg.allIds) ? cfg.allIds : [];
@@ -202,16 +204,30 @@ export const queuePage = () => ({
 	get reportedCountLabel() {
 		return this.reportedCount >= 100 ? "99+" : String(this.reportedCount);
 	},
-	adjustCounts(ids: string[], delta: -1 | 1) {
+	adjustCounts(ids: string[], delta: -1 | 1, action?: string) {
+		const resolveReports = action === "approve_and_dismiss";
 		for (const id of ids) {
 			const ctx = this.rowCtx[id];
 			if (!ctx) continue;
 			// Never decrement capped 99+ counters since the true total is unknown.
-			if (ctx.status === "pending" && this.pendingCount < 100) {
-				this.pendingCount = Math.max(0, this.pendingCount + delta);
-			}
-			if (ctx.reported && this.reportedCount < 100) {
-				this.reportedCount = Math.max(0, this.reportedCount + delta);
+			if (delta === -1) {
+				if (!this.countedDone[id]) {
+					this.countedDone[id] = true;
+					if (ctx.status === "pending" && this.pendingCount < 100) {
+						this.pendingCount = Math.max(0, this.pendingCount - 1);
+					}
+				}
+				if (resolveReports && ctx.reported && !this.countedReported[id]) {
+					this.countedReported[id] = true;
+					if (this.reportedCount < 100) {
+						this.reportedCount = Math.max(0, this.reportedCount - 1);
+					}
+				}
+			} else if (this.countedDone[id]) {
+				delete this.countedDone[id];
+				if (ctx.status === "pending" && this.pendingCount < 100) {
+					this.pendingCount = Math.max(0, this.pendingCount + 1);
+				}
 			}
 		}
 	},
@@ -328,7 +344,7 @@ export const queuePage = () => ({
 					}
 				: undefined;
 			dispatchToast(this, resolved.label, "ok", undo);
-			this.$dispatch("bulk-done", { ids: [id] });
+			this.$dispatch("bulk-done", { ids: [id], action: resolved.action });
 			this.advance();
 		} catch (e) {
 			this.done[id] = false;
@@ -371,7 +387,8 @@ export const queuePage = () => ({
 		};
 		const rev = d.prevStatus ? map[d.prevStatus] : undefined;
 		const ids = Array.isArray(d.ids) ? d.ids : [];
-		if (!rev || ids.length === 0) return;
+		if (!rev || ids.length === 0 || this.bulkBusy) return;
+		this.bulkBusy = true;
 		try {
 			const j = await apiFetch<{ touched?: string[]; unchanged?: string[] }>(
 				this,
@@ -401,16 +418,18 @@ export const queuePage = () => ({
 			);
 		} catch (err) {
 			dispatchToast(this, errMessage(err, "Undo failed"), "bad");
+		} finally {
+			this.bulkBusy = false;
 		}
 	},
 	onBulkDone(e: CustomEvent) {
-		const d = (e.detail ?? {}) as { ids?: string[] };
+		const d = (e.detail ?? {}) as { ids?: string[]; action?: string };
 		const ids = Array.isArray(d.ids) ? d.ids : [];
-		const newlyDone = ids.filter((i) => !this.done[i]);
 		const currentId = this.cursor >= 0 ? this.allIds[this.cursor] : "";
 		for (const i of ids) this.done[i] = true;
-		this.adjustCounts(newlyDone, -1);
+		this.adjustCounts(ids, -1, d.action);
 		this.selected = this.selected.filter((i) => !this.done[i]);
+		if (this.selected.length === 0) this.bulkReason = "";
 		if (currentId && this.done[currentId]) {
 			this.advance();
 		}
@@ -524,6 +543,7 @@ export const queuePage = () => ({
 	},
 	clearSelection() {
 		this.selected = [];
+		this.bulkReason = "";
 	},
 	act(
 		id: string,
@@ -553,7 +573,7 @@ export const queuePage = () => ({
 					}
 				: undefined;
 			dispatchToast(this, text, "ok", undo);
-			this.$dispatch("bulk-done", { ids: [id] });
+			this.$dispatch("bulk-done", { ids: [id], action });
 		} catch (e) {
 			dispatchToast(this, errMessage(e), "bad");
 		} finally {
@@ -625,7 +645,7 @@ export const queuePage = () => ({
 				dispatchToast(this, `${verb} ${doneIds.length} comment(s)`, "ok", undo);
 			}
 			this.bulkReason = "";
-			this.$dispatch("bulk-done", { ids: doneIds });
+			this.$dispatch("bulk-done", { ids: doneIds, action });
 		} catch (e) {
 			dispatchToast(this, errMessage(e, "Bulk failed"), "bad");
 		} finally {
@@ -675,7 +695,7 @@ export const queueRow = () => ({
 					}
 				: undefined;
 			dispatchToast(this, text, "ok", undo);
-			this.$dispatch("bulk-done", { ids: [id] });
+			this.$dispatch("bulk-done", { ids: [id], action });
 		} catch (err) {
 			dispatchToast(this, errMessage(err), "bad");
 		} finally {
