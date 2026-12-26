@@ -14,5 +14,5 @@
 		"forceConsistentCasingInFileNames": true,
 		"noEmit": true
 	},
-	"include": ["src/admin-ui/client/**/*"]
+	"include": ["src/admin-ui/client/**/*", "tests/admin-client-components.test.ts"]
 }

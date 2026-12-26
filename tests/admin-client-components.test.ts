@@ -1,0 +1,500 @@
+/**
+ * Direct unit tests for the `@alpinejs/csp` admin client component factories
+ * in `src/admin-ui/client/*`. Exercises behavior directly instead of regex-
+ * matching HTML-embedded script strings.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { userDetail } from "../src/admin-ui/client/details";
+import { operatorImport, webhookForm } from "../src/admin-ui/client/pages";
+import {
+	queueModal,
+	queuePage,
+	replyComposer,
+} from "../src/admin-ui/client/queue";
+import { settingsPage } from "../src/admin-ui/client/settings";
+import { adminShell } from "../src/admin-ui/client/shell";
+
+const makeRoot = (config?: unknown, extra: Partial<HTMLElement> = {}): HTMLElement =>
+	({
+		dataset: config !== undefined ? { config: JSON.stringify(config) } : {},
+		closest: () => null,
+		querySelectorAll: () => [],
+		querySelector: () => null,
+		...extra,
+	}) as unknown as HTMLElement;
+
+const okJson = (body: unknown, status = 200): Response =>
+	new Response(JSON.stringify(body), {
+		status,
+		headers: { "content-type": "application/json" },
+	});
+
+const makeKeyEvent = (
+	key: string,
+	over: Partial<KeyboardEvent> = {},
+): KeyboardEvent & { prevented: boolean } => {
+	const ev = {
+		key,
+		ctrlKey: false,
+		metaKey: false,
+		altKey: false,
+		target: { closest: () => null },
+		prevented: false,
+		preventDefault() {
+			this.prevented = true;
+		},
+		...over,
+	};
+	return ev as unknown as KeyboardEvent & { prevented: boolean };
+};
+
+const origFetch = globalThis.fetch;
+const origConfirm = globalThis.confirm;
+const origDocument = globalThis.document;
+const origWindow = globalThis.window;
+const origLocalStorage = globalThis.localStorage;
+const origLocation = globalThis.location;
+const origFormData = globalThis.FormData;
+
+beforeEach(() => {
+	vi.restoreAllMocks();
+	globalThis.confirm = (() => true) as typeof confirm;
+	globalThis.document = {
+		activeElement: null,
+		documentElement: { setAttribute: vi.fn() },
+		querySelector: () => null,
+		querySelectorAll: () => [],
+	} as unknown as Document;
+	globalThis.window = {
+		matchMedia: () => ({ matches: false }),
+		confirm: () => true,
+	} as unknown as Window & typeof globalThis;
+	globalThis.location = { href: "/admin", hash: "" } as Location;
+	const store = new Map<string, string>();
+	globalThis.localStorage = {
+		getItem: (k: string) => store.get(k) ?? null,
+		setItem: (k: string, v: string) => {
+			store.set(k, v);
+		},
+		removeItem: (k: string) => {
+			store.delete(k);
+		},
+		clear: () => store.clear(),
+		key: () => null,
+		length: 0,
+	} as Storage;
+});
+
+afterEach(() => {
+	globalThis.fetch = origFetch;
+	globalThis.confirm = origConfirm;
+	globalThis.document = origDocument;
+	globalThis.window = origWindow;
+	globalThis.localStorage = origLocalStorage;
+	globalThis.location = origLocation;
+	globalThis.FormData = origFormData;
+});
+
+describe("queuePage", () => {
+	const makeQueue = (cfg: Record<string, unknown>) => {
+		const dispatched: Array<{ event: string; detail: unknown }> = [];
+		const q = queuePage();
+		q.$root = makeRoot(cfg);
+		q.$dispatch = (event: string, detail?: unknown) => {
+			dispatched.push({ event, detail });
+		};
+		q.init();
+		return { q, dispatched };
+	};
+
+	it("prunes done IDs on select-all / bulk-done and advances cursor off hidden rows", () => {
+		const { q } = makeQueue({
+			allIds: ["c1", "c2", "c3"],
+			rowCtx: {
+				c1: { name: "A", post: "P", status: "pending" },
+				c2: { name: "B", post: "P", status: "pending" },
+				c3: { name: "C", post: "P", status: "pending" },
+			},
+			rowActions: { pending: { approve: "Approved", delete: "Deleted" } },
+		});
+		q.selected = ["c1", "c2"];
+		q.cursor = 1;
+		q.onBulkDone({ detail: { ids: ["c2"] } } as CustomEvent);
+		expect(q.done.c2).toBe(true);
+		expect(q.selected).toEqual(["c1"]);
+		expect(q.cursor).toBe(2);
+		expect(q.liveIds()).toEqual(["c1", "c3"]);
+	});
+
+	it("treats o and r shortcuts as no-ops when the cursor row is done", () => {
+		const { q, dispatched } = makeQueue({
+			allIds: ["c1"],
+			rowCtx: { c1: { name: "A", post: "P", status: "pending" } },
+			rowActions: {},
+		});
+		q.cursor = 0;
+		q.done.c1 = true;
+		globalThis.location = { href: "/admin/queue" } as Location;
+		q.keyOpen();
+		expect(globalThis.location.href).toBe("/admin/queue");
+		q.keyReply();
+		expect(dispatched).toEqual([]);
+	});
+
+	it("maps shortcut 'a' on an already-approved reported comment to approve_and_dismiss", async () => {
+		const calls: Array<{ url: string; body: string }> = [];
+		globalThis.fetch = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+			calls.push({ url: String(url), body: String(init?.body ?? "") });
+			return okJson({ prev_status: "approved", status: "approved" });
+		}) as typeof fetch;
+
+		const { q, dispatched } = makeQueue({
+			allIds: ["c1"],
+			rowCtx: { c1: { name: "A", post: "P", status: "approved", reported: true } },
+			rowActions: { approved: { spam: "Marked as spam", delete: "Deleted" } },
+			reportedView: true,
+		});
+		q.cursor = 0;
+		await q.keyAct("approve");
+		expect(calls).toHaveLength(1);
+		expect(JSON.parse(calls[0]!.body)).toEqual({ action: "approve_and_dismiss" });
+		const toast = dispatched.find((d) => d.event === "toast");
+		expect(toast).toBeDefined();
+		expect((toast!.detail as { undo?: unknown }).undo).toBeUndefined();
+	});
+
+	it("ignores keys when a dialog/overlay is open or focus is in a field, except Escape closes cursor", () => {
+		const { q } = makeQueue({
+			allIds: ["c1", "c2"],
+			rowCtx: {
+				c1: { name: "A", post: "P", status: "pending" },
+				c2: { name: "B", post: "P", status: "pending" },
+			},
+			rowActions: {},
+		});
+		q.cursor = 0;
+
+		// Typing in input ignores 'j'
+		const fieldEv = makeKeyEvent("j", {
+			target: { closest: () => ({}) } as unknown as EventTarget,
+		});
+		q.onKey(fieldEv);
+		expect(q.cursor).toBe(0);
+
+		// Open dialog blocks 'j'
+		globalThis.document = {
+			...globalThis.document,
+			querySelector: (sel: string) =>
+				sel === "dialog[open]" ? ({} as Element) : null,
+		} as unknown as Document;
+		q.onKey(makeKeyEvent("j"));
+		expect(q.cursor).toBe(0);
+
+		// No overlay: Escape clears cursor
+		globalThis.document = {
+			...globalThis.document,
+			querySelector: () => null,
+		} as unknown as Document;
+		q.onKey(makeKeyEvent("Escape"));
+		expect(q.cursor).toBe(-1);
+	});
+
+	it("confirms delete but not approve or spam", async () => {
+		const confirmSpy = vi.fn(() => false);
+		globalThis.window.confirm = confirmSpy as typeof confirm;
+		const fetchSpy = vi.fn(async () =>
+			okJson({ prev_status: "pending", status: "approved" }),
+		);
+		globalThis.fetch = fetchSpy as typeof fetch;
+
+		const { q } = makeQueue({
+			allIds: ["c1", "c2"],
+			rowCtx: {
+				c1: { name: "A", post: "P", status: "pending" },
+				c2: { name: "B", post: "P", status: "pending" },
+			},
+			rowActions: { pending: { approve: "Approved", spam: "Spam", delete: "Deleted" } },
+		});
+		q.cursor = 0;
+		await q.keyAct("delete");
+		expect(confirmSpy).toHaveBeenCalledTimes(1);
+		expect(fetchSpy).not.toHaveBeenCalled();
+
+		await q.keyAct("approve");
+		expect(confirmSpy).toHaveBeenCalledTimes(1);
+		expect(fetchSpy).toHaveBeenCalledTimes(1);
+	});
+
+	it("omits Undo for delete / deleted prev_status and forwards expected_status on undo", async () => {
+		const { q } = makeQueue({ allIds: [], rowCtx: {}, rowActions: {} });
+		expect(q.canUndo("delete", { prev_status: "pending", status: "deleted" })).toBe(false);
+		expect(q.canUndo("approve", { prev_status: "deleted", status: "approved" })).toBe(false);
+		expect(q.canUndo("approve", { prev_status: "pending", status: "approved" })).toBe(true);
+
+		const bodies: unknown[] = [];
+		globalThis.fetch = vi.fn(async (_u: string | URL | Request, init?: RequestInit) => {
+			bodies.push(JSON.parse(String(init?.body ?? "{}")));
+			return okJson({ ok: true });
+		}) as typeof fetch;
+		q.done.c1 = true;
+		await q.undoRow({
+			detail: { id: "c1", prevStatus: "pending", expectedStatus: "approved" },
+		} as CustomEvent);
+		expect(bodies).toEqual([{ action: "requeue", expected_status: "approved" }]);
+		expect(q.done.c1).toBeUndefined();
+	});
+});
+
+describe("queueModal + replyComposer", () => {
+	it("hands row context via dialog.dataset and substitutes {name}/{post} with asStaff true", () => {
+		const dlgDataset: Record<string, string> = {};
+		const dlgObj = {
+			dataset: dlgDataset,
+			open: false,
+			showModal() {
+				dlgObj.open = true;
+			},
+			close() {
+				dlgObj.open = false;
+			},
+			querySelector: () => null,
+		};
+		const dlg = dlgObj as unknown as HTMLDialogElement;
+
+		const modal = queueModal();
+		modal.$root = makeRoot();
+		modal.$refs = { replyDialog: dlg };
+		modal.showReply({
+			detail: { id: "c42", name: "Ada", post: "Rolling Oasis" },
+		} as CustomEvent);
+
+		expect(dlgDataset).toEqual({
+			commentId: "c42",
+			authorName: "Ada",
+			postTitle: "Rolling Oasis",
+		});
+
+		const composer = replyComposer();
+		composer.$root = makeRoot(
+			{ modName: "Mod", reloadOnPost: false, closeModalOnPost: true },
+			{ closest: () => dlg } as unknown as Partial<HTMLElement>,
+		);
+		composer.init();
+		expect(composer.commentId).toBe("c42");
+		expect(composer.authorName).toBe("Ada");
+		expect(composer.postTitle).toBe("Rolling Oasis");
+		expect(composer.asStaff).toBe(true);
+
+		composer.pick({ id: "sr1", title: "Hi", body_md: "Hello {name} on {post}!", scope: "shared" });
+		expect(composer.body).toBe("Hello Ada on Rolling Oasis!");
+	});
+});
+
+describe("userDetail", () => {
+	it("tracks canErase off savedRole, not unsaved role selection", () => {
+		const u = userDetail();
+		u.$root = makeRoot({
+			userId: "u1",
+			banned: false,
+			role: "admin",
+			viewerCanErase: true,
+		});
+		u.init();
+		expect(u.canErase).toBe(false);
+		u.role = "user"; // unsaved change in UI
+		expect(u.canErase).toBe(false);
+		u.savedRole = "user"; // after server confirms
+		expect(u.canErase).toBe(true);
+	});
+});
+
+describe("operatorImport", () => {
+	it("populates selectedFile without auto-submitting and confirms live imports", async () => {
+		const fetchSpy = vi.fn(async () => okJson({ imported: 1 }));
+		globalThis.fetch = fetchSpy as typeof fetch;
+		const confirmSpy = vi.fn(() => false);
+		globalThis.window.confirm = confirmSpy as typeof confirm;
+
+		const op = operatorImport();
+		op.$root = makeRoot({ maxImportBytes: 1024, maxImportMb: 1 });
+		op.init();
+
+		const file = {
+			name: "backup.xml",
+			size: 100,
+			arrayBuffer: async () => new ArrayBuffer(10),
+		} as unknown as File;
+		const input = { files: [file], value: "C:\\fakepath\\backup.xml" };
+		op.onFileChange({ target: input } as unknown as Event);
+		expect(op.selectedFileName).toBe("backup.xml");
+		expect(fetchSpy).not.toHaveBeenCalled();
+
+		// Live import requires confirm()
+		op.dryRun = false;
+		await op.runSelected();
+		expect(confirmSpy).toHaveBeenCalledTimes(1);
+		expect(fetchSpy).not.toHaveBeenCalled();
+	});
+
+	it("resolves endpoint, accept, contentType, and flags for every offered source", () => {
+		const op = operatorImport();
+		op.$root = makeRoot();
+		op.init();
+		for (const source of ["disqus", "remark42", "comentario", "isso", "cusdis"]) {
+			op.source = source;
+			expect(op.endpoint).toBe(`/admin/api/ops/import-${source}`);
+			expect(op.contentType).toMatch(/^[a-z]+\/[a-z0-9.+-]+$/);
+			expect(op.accept.length).toBeGreaterThan(0);
+			expect(op.spec.cli).toContain(`npm run import-${source}`);
+		}
+		op.source = "remark42";
+		expect(op.cli).toContain("userbackup");
+		op.source = "comentario";
+		expect(op.showDomainFlag).toBe(true);
+		expect(op.showSiteFlag).toBe(false);
+		op.source = "isso";
+		expect(op.showDomainFlag).toBe(false);
+		expect(op.showSiteFlag).toBe(true);
+		op.source = "cusdis";
+		expect(op.showDomainFlag).toBe(true);
+		expect(op.showSiteFlag).toBe(true);
+	});
+});
+
+describe("settingsPage", () => {
+	it("sends diff-only payload, blocks overlapping saves, and preserves in-flight edits", async () => {
+		let resolveFetch!: (res: Response) => void;
+		const bodies: Array<Record<string, unknown>> = [];
+		globalThis.fetch = vi.fn((_u: string | URL | Request, init?: RequestInit) => {
+			bodies.push(JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>);
+			return new Promise<Response>((r) => {
+				resolveFetch = r;
+			});
+		}) as typeof fetch;
+
+		const s = settingsPage();
+		s.$root = makeRoot({
+			flags: { comments_enabled: true },
+			nums: { comments_per_page: 10 },
+			strs: { default_sort: "new" },
+			texts: { spam_blocklist: "" },
+			overridden: {},
+			vocab: {},
+			hasFormTsSecret: false,
+			maxBlocklistTerms: 200,
+		});
+		s.init();
+
+		s.nums.comments_per_page = 20;
+		const savePromise = s.save();
+		expect(s.busy).toBe(true);
+		await s.save();
+		expect(bodies).toHaveLength(1);
+		expect(bodies[0]).toEqual({ numbers: { comments_per_page: 20 } });
+
+		// Edit the same field while the save is in flight.
+		s.nums.comments_per_page = 35;
+		resolveFetch(okJson({ numbers: { comments_per_page: 20 } }));
+		await savePromise;
+
+		expect(s.nums.comments_per_page).toBe(35);
+		expect(s.initialNums.comments_per_page).toBe(20);
+		expect(s.overridden.comments_per_page).toBe(true);
+		expect(s.dirty).toBe(true);
+		expect(s.busy).toBe(false);
+	});
+});
+
+describe("webhookForm", () => {
+	it("keeps clearSecret and rotate mutually exclusive and omits blank secret on PATCH", async () => {
+		const w = webhookForm();
+		w.$root = makeRoot({ action: "/admin/api/webhooks/w1", method: "PATCH" });
+		w.init();
+
+		w.clearSecret = true;
+		w.toggleRotate();
+		expect(w.rotate).toBe(true);
+		expect(w.clearSecret).toBe(false);
+
+		w.clearSecret = true;
+		w.onClearSecretChange();
+		expect(w.rotate).toBe(false);
+		expect(w.secretInput).toBe("");
+
+		const bodies: Array<Record<string, unknown>> = [];
+		globalThis.fetch = vi.fn(async (_u: string | URL | Request, init?: RequestInit) => {
+			bodies.push(JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>);
+			return okJson({ ok: true });
+		}) as typeof fetch;
+		globalThis.location = { href: "/admin/webhooks/w1" } as Location;
+		const fields = new Map<string, string>([
+			["url", "https://hooks.example.com"],
+			["adapter", "generic"],
+			["enabled", "on"],
+			["secret", ""],
+		]);
+		globalThis.FormData = class {
+			get(k: string) {
+				return fields.get(k) ?? null;
+			}
+		} as unknown as typeof FormData;
+
+		w.clearSecret = false;
+		await w.submit({ preventDefault() {}, target: {} } as unknown as Event);
+		expect(bodies).toHaveLength(1);
+		expect("secret" in bodies[0]!).toBe(false);
+	});
+});
+
+describe("adminShell", () => {
+	it("handles ?, /, and Escape while ignoring modifiers and field typing (never Escape)", () => {
+		const shell = adminShell();
+		shell.$root = makeRoot();
+		shell.init();
+
+		const focus = vi.fn();
+		globalThis.document = {
+			...globalThis.document,
+			querySelectorAll: () => [{ offsetParent: {}, focus }],
+		} as unknown as Document;
+
+		// '?' toggles help and prevents default
+		const qEv = makeKeyEvent("?");
+		shell.onKey(qEv);
+		expect(shell.helpOpen).toBe(true);
+		expect(qEv.prevented).toBe(true);
+
+		// Typing in a field blocks '?' but NOT Escape
+		const fieldQ = makeKeyEvent("?", {
+			target: { closest: () => ({}) } as unknown as EventTarget,
+		});
+		shell.onKey(fieldQ);
+		expect(shell.helpOpen).toBe(true);
+		const fieldEsc = makeKeyEvent("Escape", {
+			target: { closest: () => ({}) } as unknown as EventTarget,
+		});
+		shell.onKey(fieldEsc);
+		expect(shell.helpOpen).toBe(false);
+
+		// Modifier blocks '/'
+		const modSlash = makeKeyEvent("/", { ctrlKey: true });
+		shell.onKey(modSlash);
+		expect(modSlash.prevented).toBe(false);
+		expect(focus).not.toHaveBeenCalled();
+
+		// Visible input gets focused and prevents default
+		const slash = makeKeyEvent("/");
+		shell.onKey(slash);
+		expect(slash.prevented).toBe(true);
+		expect(focus).toHaveBeenCalledTimes(1);
+
+		// No visible input: '/' is NOT swallowed
+		globalThis.document = {
+			...globalThis.document,
+			querySelectorAll: () => [{ offsetParent: null, focus }],
+		} as unknown as Document;
+		const deadSlash = makeKeyEvent("/");
+		shell.onKey(deadSlash);
+		expect(deadSlash.prevented).toBe(false);
+	});
+});
