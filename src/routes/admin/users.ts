@@ -13,6 +13,7 @@ import {
 	adminListHosts,
 	adminListSubscriptions,
 	adminListUsers,
+	adminPruneUnconfirmedSubscriptions,
 	adminRotateSubscriptionConfirmToken,
 	countActiveAdmins,
 	exportUserData,
@@ -20,8 +21,10 @@ import {
 	getUser,
 	isUserRole,
 	listModeratorNotes,
+	MAX_PRUNE_UNCONFIRMED_SUBS,
 	peekCachedQueueCounts,
 	markSubscriptionUnsubscribed,
+	PRUNE_UNCONFIRMED_AGE_DAYS,
 	setUserRole,
 	type AdminAction,
 	type AdminUsersFilter,
@@ -499,6 +502,32 @@ const randomToken = (): string => {
 	crypto.getRandomValues(bytes);
 	return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
 };
+
+usersRoutes.post("/api/subscriptions/prune-unconfirmed", async (c) => {
+	const user = await requireAdmin(c);
+	if (user instanceof Response) return user;
+	const rl = await checkRateLimit(c.req.url, `user:${user.id}`, {
+		scope: "sub_prune",
+		env: c.env,
+		config: {
+			short: { max: 3, windowSec: 30 },
+			long: { max: 20, windowSec: 3600 },
+		},
+	});
+	if (!rl.ok) return c.json({ error: "rate_limited" }, 429);
+	const cutoff = Date.now() - PRUNE_UNCONFIRMED_AGE_DAYS * 86_400_000;
+	const deleted = await adminPruneUnconfirmedSubscriptions(
+		c.env.DB,
+		cutoff,
+		MAX_PRUNE_UNCONFIRMED_SUBS,
+		{ adminId: user.id },
+	);
+	return c.json({
+		ok: true,
+		deleted,
+		has_more: deleted === MAX_PRUNE_UNCONFIRMED_SUBS,
+	});
+});
 
 usersRoutes.post("/api/subscriptions/:id", async (c) => {
 	const user = await requireAdmin(c);

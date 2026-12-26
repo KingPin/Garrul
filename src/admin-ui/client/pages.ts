@@ -291,12 +291,39 @@ export const subscriptionRow = () => ({
 	$root: null as unknown as HTMLElement,
 	$dispatch: (_e: string, _d?: unknown) => {},
 	id: "",
+	status: "pending" as "pending" | "confirmed" | "unsubscribed",
 	busy: false,
 	init() {
-		this.id = this.$root.dataset.id ?? "";
+		const cfg = parseConfig<{ id?: string; status?: string }>(this.$root);
+		this.id = cfg.id ?? this.$root.dataset.id ?? "";
+		if (
+			cfg.status === "pending" ||
+			cfg.status === "confirmed" ||
+			cfg.status === "unsubscribed"
+		) {
+			this.status = cfg.status;
+		}
+	},
+	get pillClass() {
+		if (this.status === "unsubscribed") return "banned";
+		if (this.status === "confirmed") return "approved";
+		return "pending";
+	},
+	get canUnsubscribe() {
+		return this.status !== "unsubscribed";
+	},
+	get canResend() {
+		return this.status === "pending";
 	},
 	async run(action: "unsubscribe" | "resend") {
 		if (this.busy || !this.id) return;
+		if (
+			action === "unsubscribe" &&
+			!(await confirmDialog("Unsubscribe this email from this post?"))
+		) {
+			return;
+		}
+		if (this.busy) return;
 		this.busy = true;
 		try {
 			await apiFetch(
@@ -304,11 +331,12 @@ export const subscriptionRow = () => ({
 				`/admin/api/subscriptions/${encodeURIComponent(this.id)}`,
 				{ method: "POST", body: JSON.stringify({ action }) },
 			);
-			dispatchToast(
-				this,
-				action === "unsubscribe" ? "Unsubscribed" : "Confirmation resent",
-			);
-			setTimeout(() => location.reload(), 500);
+			if (action === "unsubscribe") {
+				this.status = "unsubscribed";
+				dispatchToast(this, "Unsubscribed");
+			} else {
+				dispatchToast(this, "Confirmation resent");
+			}
 		} catch (e) {
 			dispatchToast(this, errMessage(e), "bad");
 		} finally {
@@ -320,6 +348,47 @@ export const subscriptionRow = () => ({
 	},
 	resend() {
 		return this.run("resend");
+	},
+});
+
+export const subscriptionsPrune = () => ({
+	$root: null as unknown as HTMLElement,
+	$dispatch: (_e: string, _d?: unknown) => {},
+	busy: false,
+	async prune() {
+		if (
+			this.busy ||
+			!(await confirmDialog(
+				"Delete up to 500 unconfirmed subscriptions older than 7 days?",
+			))
+		) {
+			return;
+		}
+		if (this.busy) return;
+		this.busy = true;
+		try {
+			const j = await apiFetch<{ deleted?: number; has_more?: boolean }>(
+				this,
+				"/admin/api/subscriptions/prune-unconfirmed",
+				{ method: "POST", body: "{}" },
+			);
+			const deleted = typeof j.deleted === "number" ? j.deleted : 0;
+			if (deleted === 0) {
+				dispatchToast(this, "No stale pending subscriptions to prune");
+				this.busy = false;
+				return;
+			}
+			dispatchToast(
+				this,
+				j.has_more
+					? `Pruned ${deleted} stale pending subscription(s) — more remain`
+					: `Pruned ${deleted} stale pending subscription(s)`,
+			);
+			setTimeout(() => location.reload(), 400);
+		} catch (e) {
+			dispatchToast(this, errMessage(e, "Prune failed"), "bad");
+			this.busy = false;
+		}
 	},
 });
 

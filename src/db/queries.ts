@@ -3719,6 +3719,7 @@ export const ADMIN_ACTIONS = [
 	"audit_retention.sweep",
 	"sub.unsubscribe",
 	"sub.resend",
+	"sub.prune_unconfirmed",
 	"bulk.approve",
 	"bulk.spam",
 	"bulk.delete",
@@ -4997,6 +4998,72 @@ export const adminRotateSubscriptionConfirmToken = async (
 		)
 		.bind(new_token, id)
 		.run();
+};
+
+export const MAX_PRUNE_UNCONFIRMED_SUBS = 500;
+export const PRUNE_UNCONFIRMED_AGE_DAYS = 7;
+
+/**
+ * Prune up to `limit` stale unconfirmed, non-unsubscribed subscriptions older
+ * than `olderThanMs`. Deletes any referencing `notifications` rows first in the
+ * same batch because `notifications.subscription_id` has no ON DELETE CASCADE.
+ */
+export const adminPruneUnconfirmedSubscriptions = async (
+	db: D1Database,
+	olderThanMs: number,
+	limit = MAX_PRUNE_UNCONFIRMED_SUBS,
+	audit?: { adminId: string; now?: number },
+): Promise<number> => {
+	const safeLimit = Math.max(1, Math.min(MAX_PRUNE_UNCONFIRMED_SUBS, Math.trunc(limit)));
+	const rows = await db
+		.prepare(
+			`SELECT id FROM subscriptions
+			  WHERE confirmed_at IS NULL
+			    AND unsubscribed_at IS NULL
+			    AND created_at < ?
+			  ORDER BY created_at ASC, id ASC
+			  LIMIT ?`,
+		)
+		.bind(olderThanMs, safeLimit)
+		.all<{ id: string }>();
+	const ids = (rows.results ?? []).map((r) => r.id);
+	if (ids.length === 0) return 0;
+	const idsJson = JSON.stringify(ids);
+	const [, delRes] = await db.batch([
+		db
+			.prepare(
+				`DELETE FROM notifications
+				  WHERE subscription_id IN (
+				    SELECT id FROM subscriptions
+				     WHERE id IN (SELECT value FROM json_each(?1))
+				       AND confirmed_at IS NULL
+				       AND unsubscribed_at IS NULL
+				       AND created_at < ?2
+				  )`,
+			)
+			.bind(idsJson, olderThanMs),
+		db
+			.prepare(
+				`DELETE FROM subscriptions
+				  WHERE id IN (SELECT value FROM json_each(?1))
+				    AND confirmed_at IS NULL
+				    AND unsubscribed_at IS NULL
+				    AND created_at < ?2
+				RETURNING id`,
+			)
+			.bind(idsJson, olderThanMs),
+	]);
+	const deleted = ((delRes?.results ?? []) as { id: string }[]).length;
+	if (audit && deleted > 0) {
+		await adminInsertAudit(db, {
+			admin_id: audit.adminId,
+			action: "sub.prune_unconfirmed",
+			target_kind: "system",
+			target_id: "subscriptions",
+			meta: { deleted, older_than_days: PRUNE_UNCONFIRMED_AGE_DAYS },
+		});
+	}
+	return deleted;
 };
 
 // -----------------------------------------------------------------------------

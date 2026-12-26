@@ -10,6 +10,8 @@ import {
 	operatorImport,
 	postRow,
 	postsPage,
+	subscriptionRow,
+	subscriptionsPrune,
 	webhookDeliveryRow,
 	webhookForm,
 } from "../src/admin-ui/client/pages";
@@ -906,5 +908,37 @@ describe("postsPage bulk open/close + postRow", () => {
 		row.init();
 		row.onBulkClosed({ detail: updatedEv!.detail } as CustomEvent);
 		expect(row.closed).toBe(true);
+	});
+});
+
+describe("subscriptionRow + subscriptionsPrune", () => {
+	it("confirms unsubscribe, updates status reactively, and runs prune-unconfirmed", async () => {
+		const confirmSpy = vi.fn(() => true);
+		globalThis.window.confirm = confirmSpy as typeof confirm;
+		const calls: Array<{ url: string; body: string }> = [];
+		globalThis.fetch = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+			calls.push({ url: String(url), body: String(init?.body ?? "") });
+			if (String(url).includes("prune-unconfirmed")) {
+				return okJson({ ok: true, deleted: 0, has_more: false });
+			}
+			return okJson({ ok: true, status: "unsubscribed" });
+		}) as typeof fetch;
+
+		const row = subscriptionRow();
+		row.$root = makeRoot({ id: "sub1", status: "pending" });
+		row.init();
+		expect(row.canUnsubscribe).toBe(true);
+		expect(row.canResend).toBe(true);
+
+		await row.unsubscribe();
+		expect(confirmSpy).toHaveBeenCalledTimes(1);
+		expect(row.status).toBe("unsubscribed");
+		expect(row.canUnsubscribe).toBe(false);
+		expect(row.canResend).toBe(false);
+
+		const prune = subscriptionsPrune();
+		await prune.prune();
+		expect(calls.some((c) => c.url === "/admin/api/subscriptions/prune-unconfirmed")).toBe(true);
+		expect(prune.busy).toBe(false);
 	});
 });

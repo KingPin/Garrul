@@ -26,6 +26,7 @@ export const REGISTERED_ALPINE_NAMES = [
 	"postsPage",
 	"postRow",
 	"subscriptionRow",
+	"subscriptionsPrune",
 	"savedReplyForm",
 	"webhookRow",
 	"webhookDeliveryRow",

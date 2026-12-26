@@ -12,6 +12,7 @@ import {
 	adminBoundedCommentCountsByUsers,
 	adminGetUserDetail,
 	MAX_BULK_POST_SLUGS,
+	MAX_PRUNE_UNCONFIRMED_SUBS,
 } from "../src/db/queries";
 import { adminHarness, MOD_SID } from "./helpers/admin-sqlite";
 
@@ -190,5 +191,55 @@ describe("PR 2b — Users bounded counts and detail breakdown", () => {
 		const detailHtml = await (await h.request("/admin/users/u_mix")).text();
 		expect(detailHtml).toContain("Comments (4):");
 		expect(detailHtml).toContain("/admin/queue?status=pending&user_id=u_mix");
+	});
+});
+
+describe("PR 2b — Subscriptions stale-pending prune", () => {
+	it("prunes only >7d unconfirmed active subscriptions, handles notifications FK, and audits", async () => {
+		const h = adminHarness();
+		const now = Date.now();
+		const oldTs = now - 10 * 86_400_000;
+		const freshTs = now - 2 * 86_400_000;
+		h.sqlite.exec(
+			`INSERT INTO posts (slug, title, url, created_at) VALUES ('p1', 'P1', NULL, 1);
+			 INSERT INTO comments (id, post_slug, parent_id, user_id, body_md, body_html, status, created_at, depth)
+			   VALUES ('c_n', 'p1', NULL, '${"01HADMIN0000000000000000AB"}', 'hi', '<p>hi</p>', 'approved', 1, 1);
+			 INSERT INTO subscriptions (id, post_slug, email, token, created_at, confirmed_at, unsubscribed_at) VALUES
+			   ('s_stale', 'p1', 'stale@example.com', 't1', ${oldTs}, NULL, NULL),
+			   ('s_fresh', 'p1', 'fresh@example.com', 't2', ${freshTs}, NULL, NULL),
+			   ('s_conf', 'p1', 'conf@example.com', 't3', ${oldTs}, ${oldTs}, NULL),
+			   ('s_unsub', 'p1', 'unsub@example.com', 't4', ${oldTs}, NULL, ${oldTs});
+			 INSERT INTO notifications (id, subscription_id, comment_id, created_at)
+			   VALUES ('n1', 's_stale', 'c_n', ${oldTs});`,
+		);
+
+		const modDenied = await h.request("/admin/api/subscriptions/prune-unconfirmed", {
+			method: "POST",
+			sid: MOD_SID,
+			body: {},
+		});
+		expect(modDenied.status).toBe(403);
+
+		const res = await h.request("/admin/api/subscriptions/prune-unconfirmed", {
+			method: "POST",
+			body: {},
+		});
+		expect(res.status).toBe(200);
+		expect(await res.json()).toEqual({ ok: true, deleted: 1, has_more: false });
+
+		const remaining = h.sqlite
+			.prepare("SELECT id FROM subscriptions ORDER BY id")
+			.all();
+		expect(remaining).toEqual([
+			{ id: "s_conf" },
+			{ id: "s_fresh" },
+			{ id: "s_unsub" },
+		]);
+		const audit = h.sqlite
+			.prepare("SELECT action, meta FROM audit_log WHERE action = 'sub.prune_unconfirmed'")
+			.get() as { action: string; meta: string } | undefined;
+		expect(audit).toBeDefined();
+		expect(JSON.parse(audit!.meta)).toEqual({ deleted: 1, older_than_days: 7 });
+		expect(MAX_PRUNE_UNCONFIRMED_SUBS).toBe(500);
 	});
 });
