@@ -1,0 +1,1210 @@
+/**
+ * Users, Posts, Subscriptions, Saved Replies, Webhooks, Telegram, Discord,
+ * and Operator Alpine components (`@alpinejs/csp`).
+ */
+import {
+	apiFetch,
+	apiFetchBlob,
+	confirmAction,
+	copyText,
+	dispatchToast,
+	downloadBlob,
+	errMessage,
+	parseConfig,
+} from "./http";
+
+// ── Users ───────────────────────────────────────────────────────────────────
+
+export const userRow = () => ({
+	$root: null as unknown as HTMLElement,
+	$dispatch: (_e: string, _d?: unknown) => {},
+	id: "",
+	warning: "Ban this user? Continue?",
+	busy: false,
+	banned: false,
+	init() {
+		const cfg = parseConfig<{
+			id?: string;
+			banned?: boolean;
+			warning?: string;
+		}>(this.$root);
+		this.id = cfg.id ?? "";
+		this.banned = Boolean(cfg.banned);
+		if (cfg.warning) this.warning = cfg.warning;
+	},
+	get notBanned() {
+		return !this.banned;
+	},
+	async ban() {
+		if (this.busy || !this.id || !confirmAction(this.warning)) return;
+		this.busy = true;
+		try {
+			await apiFetch(this, `/admin/api/users/${encodeURIComponent(this.id)}`, {
+				method: "POST",
+				body: JSON.stringify({ banned: true }),
+			});
+			this.banned = true;
+			dispatchToast(this, "User banned");
+		} catch (e) {
+			dispatchToast(this, errMessage(e), "bad");
+		} finally {
+			this.busy = false;
+		}
+	},
+	async unban() {
+		if (this.busy || !this.id) return;
+		this.busy = true;
+		try {
+			await apiFetch(this, `/admin/api/users/${encodeURIComponent(this.id)}`, {
+				method: "POST",
+				body: JSON.stringify({ banned: false }),
+			});
+			this.banned = false;
+			dispatchToast(this, "User unbanned");
+		} catch (e) {
+			dispatchToast(this, errMessage(e), "bad");
+		} finally {
+			this.busy = false;
+		}
+	},
+});
+
+// ── Posts ───────────────────────────────────────────────────────────────────
+
+export const postsPage = () => ({
+	$root: null as unknown as HTMLElement,
+	$refs: {} as Record<string, HTMLElement | undefined>,
+	$dispatch: (_e: string, _d?: unknown) => {},
+	edit: { slug: "", title: "", url: "", published_at: "" },
+	initialEdit: { title: "", url: "", published_at: "" },
+	saving: false,
+	editError: "",
+	lastTrigger: null as HTMLElement | null,
+	openEditFromEl(e: Event) {
+		const btn = e.currentTarget as HTMLElement | null;
+		const ds = btn?.dataset ?? {};
+		this.openEdit(
+			ds.slug ?? "",
+			ds.title ?? "",
+			ds.url ?? "",
+			ds.publishedAt ?? "",
+		);
+	},
+	openEdit(slug: string, title: string, url: string, published_at: string) {
+		this.lastTrigger = document.activeElement as HTMLElement | null;
+		this.edit = { slug, title, url, published_at };
+		this.initialEdit = { title, url, published_at };
+		this.editError = "";
+		const dlg = this.$refs.editDialog as HTMLDialogElement | undefined;
+		if (dlg && !dlg.open && typeof dlg.showModal === "function") dlg.showModal();
+	},
+	closeEdit() {
+		const dlg = this.$refs.editDialog as HTMLDialogElement | undefined;
+		if (dlg && dlg.open && typeof dlg.close === "function") dlg.close();
+		const prev = this.lastTrigger;
+		this.lastTrigger = null;
+		if (prev && prev.isConnected && typeof prev.focus === "function") {
+			prev.focus();
+		}
+	},
+	onBackdropClick(e: MouseEvent) {
+		if (e.target === this.$refs.editDialog) this.closeEdit();
+	},
+	clearPublished() {
+		this.edit.published_at = "";
+	},
+	get notSaving() {
+		return !this.saving;
+	},
+	get hasPublished() {
+		return Boolean(this.edit.published_at);
+	},
+	get hasError() {
+		return Boolean(this.editError);
+	},
+	async saveEdit() {
+		if (this.saving) return;
+		const body: Record<string, string | null> = { slug: this.edit.slug };
+		if (this.edit.title !== this.initialEdit.title) body.title = this.edit.title;
+		if (this.edit.url !== this.initialEdit.url) body.url = this.edit.url;
+		if (this.edit.published_at !== this.initialEdit.published_at) {
+			body.published_at = this.edit.published_at || null;
+		}
+		if (Object.keys(body).length === 1) {
+			this.closeEdit();
+			return;
+		}
+		this.saving = true;
+		this.editError = "";
+		try {
+			await apiFetch(this, "/admin/api/posts", {
+				method: "PATCH",
+				body: JSON.stringify(body),
+			});
+			dispatchToast(this, "Post updated");
+			this.closeEdit();
+			setTimeout(() => location.reload(), 300);
+		} catch (e) {
+			const msg =
+				e instanceof Error && e.message === "url_origin_not_allowed"
+					? "URL origin must be in ALLOWED_ORIGINS"
+					: errMessage(e, "Save failed");
+			this.editError = msg;
+		} finally {
+			this.saving = false;
+		}
+	},
+});
+
+export const postRow = () => ({
+	$root: null as unknown as HTMLElement,
+	$dispatch: (_e: string, _d?: unknown) => {},
+	slug: "",
+	closed: false,
+	busy: false,
+	init() {
+		const cfg = parseConfig<{ slug?: string; closed?: boolean }>(this.$root);
+		this.slug = cfg.slug ?? "";
+		this.closed = Boolean(cfg.closed);
+	},
+	get statusClass() {
+		return this.closed ? "spam" : "approved";
+	},
+	get statusText() {
+		return this.closed ? "closed" : "open";
+	},
+	get toggleText() {
+		return this.closed ? "Open" : "Close";
+	},
+	async toggle() {
+		if (this.busy || !this.slug) return;
+		this.busy = true;
+		try {
+			const j = await apiFetch<{ closed?: boolean }>(
+				this,
+				"/admin/api/posts/close",
+				{
+					method: "POST",
+					body: JSON.stringify({ slug: this.slug, closed: !this.closed }),
+				},
+			);
+			this.closed = Boolean(j.closed);
+			dispatchToast(
+				this,
+				this.closed ? "Comments closed" : "Comments reopened",
+			);
+		} catch (e) {
+			dispatchToast(this, errMessage(e), "bad");
+		} finally {
+			this.busy = false;
+		}
+	},
+});
+
+// ── Subscriptions ───────────────────────────────────────────────────────────
+
+export const subscriptionRow = () => ({
+	$root: null as unknown as HTMLElement,
+	$dispatch: (_e: string, _d?: unknown) => {},
+	id: "",
+	busy: false,
+	init() {
+		this.id = this.$root.dataset.id ?? "";
+	},
+	async run(action: "unsubscribe" | "resend") {
+		if (this.busy || !this.id) return;
+		this.busy = true;
+		try {
+			await apiFetch(
+				this,
+				`/admin/api/subscriptions/${encodeURIComponent(this.id)}`,
+				{ method: "POST", body: JSON.stringify({ action }) },
+			);
+			dispatchToast(
+				this,
+				action === "unsubscribe" ? "Unsubscribed" : "Confirmation resent",
+			);
+			setTimeout(() => location.reload(), 500);
+		} catch (e) {
+			dispatchToast(this, errMessage(e), "bad");
+		} finally {
+			this.busy = false;
+		}
+	},
+	unsubscribe() {
+		return this.run("unsubscribe");
+	},
+	resend() {
+		return this.run("resend");
+	},
+});
+
+// ── Saved Replies ───────────────────────────────────────────────────────────
+
+export const savedReplyForm = () => ({
+	$root: null as unknown as HTMLElement,
+	$refs: {} as Record<string, HTMLElement | undefined>,
+	$dispatch: (_e: string, _d?: unknown) => {},
+	action: "/admin/api/saved-replies",
+	method: "POST",
+	replyId: "",
+	busy: false,
+	previewing: false,
+	init() {
+		const cfg = parseConfig<{
+			action?: string;
+			method?: string;
+			id?: string;
+		}>(this.$root);
+		this.action = cfg.action ?? "/admin/api/saved-replies";
+		this.method = cfg.method ?? "POST";
+		this.replyId = cfg.id ?? "";
+	},
+	get previewLabel() {
+		return this.previewing ? "Hide preview" : "Preview";
+	},
+	clearPreview() {
+		this.previewing = false;
+		const host = this.$refs.preview?.firstElementChild;
+		if (host) host.innerHTML = "";
+	},
+	async togglePreview() {
+		if (this.previewing) {
+			this.clearPreview();
+			return;
+		}
+		const field = this.$refs.bodyField as HTMLTextAreaElement | undefined;
+		const md = field?.value ?? "";
+		if (!md.trim()) return;
+		this.busy = true;
+		try {
+			const j = await apiFetch<{ html?: string }>(this, "/admin/api/preview", {
+				method: "POST",
+				body: JSON.stringify({ body_md: md }),
+			});
+			const host = this.$refs.preview?.firstElementChild;
+			if (host) host.innerHTML = j.html ?? "";
+			this.previewing = true;
+		} catch (err) {
+			dispatchToast(this, errMessage(err, "Preview failed"), "bad");
+		} finally {
+			this.busy = false;
+		}
+	},
+	async submit(e: Event) {
+		if (this.busy) return;
+		const form = e.target as HTMLFormElement | null;
+		if (!form) return;
+		this.busy = true;
+		try {
+			const fd = new FormData(form);
+			await apiFetch(this, this.action, {
+				method: this.method,
+				body: JSON.stringify({
+					title: String(fd.get("title") ?? ""),
+					body_md: String(fd.get("body_md") ?? ""),
+					scope: String(fd.get("scope") ?? "private"),
+				}),
+			});
+			dispatchToast(this, "Saved");
+			setTimeout(() => {
+				location.href = "/admin/saved-replies";
+			}, 300);
+		} catch (err) {
+			dispatchToast(this, errMessage(err, "Save failed"), "bad");
+			this.busy = false;
+		}
+	},
+	async del() {
+		if (!this.replyId || !confirmAction("Delete this saved reply?")) return;
+		this.busy = true;
+		try {
+			await apiFetch(
+				this,
+				`/admin/api/saved-replies/${encodeURIComponent(this.replyId)}`,
+				{ method: "DELETE", body: "{}" },
+			);
+			dispatchToast(this, "Deleted");
+			setTimeout(() => {
+				location.href = "/admin/saved-replies";
+			}, 300);
+		} catch (err) {
+			dispatchToast(this, errMessage(err, "Delete failed"), "bad");
+			this.busy = false;
+		}
+	},
+});
+
+// ── Webhooks ────────────────────────────────────────────────────────────────
+
+const WEBHOOK_EVENTS = [
+	"comment.posted",
+	"comment.edited",
+	"comment.deleted",
+	"comment.approved",
+	"comment.spam",
+	"comment.reported",
+] as const;
+
+export const webhookRow = () => ({
+	$root: null as unknown as HTMLElement,
+	$dispatch: (_e: string, _d?: unknown) => {},
+	id: "",
+	busy: false,
+	enabled: true,
+	init() {
+		const cfg = parseConfig<{ id?: string; enabled?: boolean }>(this.$root);
+		this.id = cfg.id ?? "";
+		this.enabled = Boolean(cfg.enabled);
+	},
+	get disabled() {
+		return !this.enabled;
+	},
+	get statusClass() {
+		return this.enabled ? "approved" : "spam";
+	},
+	get statusText() {
+		return this.enabled ? "enabled" : "disabled";
+	},
+	get toggleText() {
+		return this.enabled ? "Disable" : "Enable";
+	},
+	async toggle() {
+		if (this.busy || !this.id) return;
+		const next = !this.enabled;
+		this.busy = true;
+		try {
+			const j = await apiFetch<{ enabled?: boolean }>(
+				this,
+				`/admin/api/webhooks/${encodeURIComponent(this.id)}`,
+				{ method: "PATCH", body: JSON.stringify({ enabled: next }) },
+			);
+			this.enabled = Boolean(j.enabled);
+			dispatchToast(this, next ? "Endpoint enabled" : "Endpoint disabled");
+		} catch (e) {
+			dispatchToast(this, errMessage(e, "Toggle failed"), "bad");
+		} finally {
+			this.busy = false;
+		}
+	},
+	async test() {
+		if (this.busy || !this.id) return;
+		this.busy = true;
+		try {
+			const j = await apiFetch<{
+				ok?: boolean;
+				status?: number;
+				error?: string;
+			}>(this, `/admin/api/webhooks/${encodeURIComponent(this.id)}/test`, {
+				method: "POST",
+				body: "{}",
+			});
+			if (j.ok) {
+				dispatchToast(this, `Test delivered (HTTP ${j.status ?? 200})`);
+			} else {
+				const detail =
+					j.error || (j.status ? `HTTP ${j.status}` : "delivery failed");
+				dispatchToast(this, `Test failed: ${detail}`, "bad");
+			}
+		} catch (e) {
+			dispatchToast(this, errMessage(e, "Test failed"), "bad");
+		} finally {
+			this.busy = false;
+		}
+	},
+	async remove() {
+		if (
+			this.busy ||
+			!this.id ||
+			!confirmAction(
+				"Delete this webhook endpoint? Pending retries will be cancelled.",
+			)
+		) {
+			return;
+		}
+		this.busy = true;
+		try {
+			await apiFetch(
+				this,
+				`/admin/api/webhooks/${encodeURIComponent(this.id)}`,
+				{ method: "DELETE", body: "{}" },
+			);
+			dispatchToast(this, "Endpoint deleted");
+			setTimeout(() => location.reload(), 300);
+		} catch (e) {
+			dispatchToast(this, errMessage(e, "Delete failed"), "bad");
+		} finally {
+			this.busy = false;
+		}
+	},
+});
+
+export const webhookForm = () => ({
+	$root: null as unknown as HTMLElement,
+	$dispatch: (_e: string, _d?: unknown) => {},
+	action: "/admin/api/webhooks",
+	method: "POST",
+	busy: false,
+	rotate: false,
+	clearSecret: false,
+	showSecret: false,
+	secretInput: "",
+	error: "",
+	init() {
+		const cfg = parseConfig<{
+			action?: string;
+			method?: string;
+			error?: string | null;
+		}>(this.$root);
+		this.action = cfg.action ?? "/admin/api/webhooks";
+		this.method = cfg.method ?? "POST";
+		this.error = cfg.error ?? "";
+	},
+	get notBusy() {
+		return !this.busy;
+	},
+	get notRotate() {
+		return !this.rotate;
+	},
+	get hasError() {
+		return Boolean(this.error);
+	},
+	get hasSecretInput() {
+		return Boolean(this.secretInput);
+	},
+	get rotateLabel() {
+		return this.rotate ? "cancel rotation" : "rotate…";
+	},
+	get secretFieldType() {
+		return this.showSecret ? "text" : "password";
+	},
+	get showSecretLabel() {
+		return this.showSecret ? "Hide" : "Show";
+	},
+	toggleRotate() {
+		this.rotate = !this.rotate;
+		if (this.rotate) {
+			this.clearSecret = false;
+		} else {
+			this.secretInput = "";
+			this.showSecret = false;
+		}
+	},
+	onClearSecretChange() {
+		if (this.clearSecret) {
+			this.rotate = false;
+			this.secretInput = "";
+			this.showSecret = false;
+		}
+	},
+	toggleShowSecret() {
+		this.showSecret = !this.showSecret;
+	},
+	genSecret() {
+		const bytes = new Uint8Array(24);
+		crypto.getRandomValues(bytes);
+		const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join(
+			"",
+		);
+		this.secretInput = `whsec_${hex}`;
+		this.showSecret = true;
+		this.clearSecret = false;
+	},
+	copySecret() {
+		if (!this.secretInput) return;
+		void copyText(this, this.secretInput, "Secret copied");
+	},
+	async submit(e: Event) {
+		e.preventDefault();
+		if (this.busy) return;
+		const formEl = e.target as HTMLFormElement | null;
+		if (!formEl) return;
+		this.busy = true;
+		this.error = "";
+		const form = new FormData(formEl);
+		const events = WEBHOOK_EVENTS.filter((ev) => form.get(`event_${ev}`));
+		const body: Record<string, unknown> = {
+			url: form.get("url"),
+			events: events.length === WEBHOOK_EVENTS.length ? null : events,
+			adapter: form.get("adapter"),
+			enabled: form.get("enabled") === "on",
+		};
+		const typed = form.get("secret");
+		if (this.clearSecret || form.get("clear_secret")) body.secret = null;
+		else if (typed) body.secret = typed;
+		try {
+			await apiFetch(this, this.action, {
+				method: this.method,
+				body: JSON.stringify(body),
+			});
+			dispatchToast(this, "Endpoint saved");
+			setTimeout(() => {
+				location.href = "/admin/webhooks";
+			}, 300);
+		} catch (err) {
+			this.error = errMessage(err, "Save failed");
+		} finally {
+			this.busy = false;
+		}
+	},
+});
+
+// ── Telegram & Discord ──────────────────────────────────────────────────────
+
+export const telegramLinked = () => ({
+	$root: null as unknown as HTMLElement,
+	$dispatch: (_e: string, _d?: unknown) => {},
+	busy: false,
+	digest: false,
+	init() {
+		const cfg = parseConfig<{ digest?: boolean }>(this.$root);
+		this.digest = Boolean(cfg.digest);
+	},
+	async toggleDigest() {
+		if (this.busy) return;
+		this.busy = true;
+		const next = !this.digest;
+		try {
+			await apiFetch(this, "/admin/api/telegram/digest", {
+				method: "POST",
+				body: JSON.stringify({ digest: next }),
+			});
+			this.digest = next;
+			dispatchToast(this, next ? "Daily digest on" : "Daily digest off");
+		} catch (e) {
+			dispatchToast(this, errMessage(e), "bad");
+		} finally {
+			this.busy = false;
+		}
+	},
+	async unlink() {
+		if (this.busy) return;
+		if (
+			!confirmAction(
+				"Unlink this Telegram account? You will stop receiving operator messages and can no longer moderate from Telegram.",
+			)
+		) {
+			return;
+		}
+		this.busy = true;
+		try {
+			await apiFetch(this, "/admin/api/telegram/link", {
+				method: "DELETE",
+				body: "{}",
+			});
+			dispatchToast(this, "Telegram account unlinked");
+			setTimeout(() => location.reload(), 300);
+		} catch (e) {
+			dispatchToast(this, errMessage(e), "bad");
+		} finally {
+			this.busy = false;
+		}
+	},
+});
+
+export const telegramLink = () => ({
+	$root: null as unknown as HTMLElement,
+	$dispatch: (_e: string, _d?: unknown) => {},
+	botUsername: "",
+	busy: false,
+	code: "",
+	deepLink: "",
+	init() {
+		const cfg = parseConfig<{ botUsername?: string }>(this.$root);
+		this.botUsername = cfg.botUsername ?? "";
+	},
+	get notBusy() {
+		return !this.busy;
+	},
+	get hasCode() {
+		return Boolean(this.code);
+	},
+	get hasDeepLink() {
+		return Boolean(this.deepLink);
+	},
+	async generate() {
+		if (this.busy) return;
+		this.busy = true;
+		this.code = "";
+		this.deepLink = "";
+		try {
+			const j = await apiFetch<{ code?: string }>(
+				this,
+				"/admin/api/telegram/link",
+				{ method: "POST", body: "{}" },
+			);
+			const code = j.code ?? "";
+			this.code = code;
+			this.deepLink =
+				this.botUsername && code
+					? `https://t.me/${encodeURIComponent(this.botUsername)}?start=${encodeURIComponent(code)}`
+					: "";
+		} catch (e) {
+			dispatchToast(this, errMessage(e), "bad");
+		} finally {
+			this.busy = false;
+		}
+	},
+});
+
+export const discordSettings = () => ({
+	$root: null as unknown as HTMLElement,
+	$dispatch: (_e: string, _d?: unknown) => {},
+	busy: false,
+	f: {
+		guild_id: "",
+		mod_role_id: "",
+		admin_role_id: "",
+		digest_channel_id: "",
+	},
+	init() {
+		const cfg = parseConfig<{
+			f?: {
+				guild_id?: string;
+				mod_role_id?: string;
+				admin_role_id?: string;
+				digest_channel_id?: string;
+			};
+		}>(this.$root);
+		if (cfg.f) {
+			this.f = {
+				guild_id: cfg.f.guild_id ?? "",
+				mod_role_id: cfg.f.mod_role_id ?? "",
+				admin_role_id: cfg.f.admin_role_id ?? "",
+				digest_channel_id: cfg.f.digest_channel_id ?? "",
+			};
+		}
+	},
+	async save() {
+		if (this.busy) return;
+		this.busy = true;
+		try {
+			await apiFetch(this, "/admin/api/discord/settings", {
+				method: "POST",
+				body: JSON.stringify(this.f),
+			});
+			dispatchToast(this, "Discord settings saved");
+		} catch (e) {
+			dispatchToast(this, errMessage(e), "bad");
+		} finally {
+			this.busy = false;
+		}
+	},
+	async register() {
+		if (this.busy) return;
+		this.busy = true;
+		try {
+			await apiFetch(this, "/admin/api/discord/commands", {
+				method: "POST",
+				body: "{}",
+			});
+			dispatchToast(this, "Slash commands registered");
+		} catch (e) {
+			dispatchToast(this, errMessage(e), "bad");
+		} finally {
+			this.busy = false;
+		}
+	},
+});
+
+export const discordLinked = () => ({
+	$dispatch: (_e: string, _d?: unknown) => {},
+	busy: false,
+	async unlink() {
+		if (this.busy) return;
+		if (
+			!confirmAction(
+				"Unlink this Discord account? You can no longer moderate from Discord.",
+			)
+		) {
+			return;
+		}
+		this.busy = true;
+		try {
+			await apiFetch(this, "/admin/api/discord/link", {
+				method: "DELETE",
+				body: "{}",
+			});
+			dispatchToast(this, "Discord account unlinked");
+			setTimeout(() => location.reload(), 300);
+		} catch (e) {
+			dispatchToast(this, errMessage(e), "bad");
+		} finally {
+			this.busy = false;
+		}
+	},
+});
+
+export const discordLink = () => ({
+	$dispatch: (_e: string, _d?: unknown) => {},
+	busy: false,
+	code: "",
+	get notBusy() {
+		return !this.busy;
+	},
+	get hasCode() {
+		return Boolean(this.code);
+	},
+	async generate() {
+		if (this.busy) return;
+		this.busy = true;
+		this.code = "";
+		try {
+			const j = await apiFetch<{ code?: string }>(
+				this,
+				"/admin/api/discord/link",
+				{ method: "POST", body: "{}" },
+			);
+			this.code = j.code ?? "";
+		} catch (e) {
+			dispatchToast(this, errMessage(e), "bad");
+		} finally {
+			this.busy = false;
+		}
+	},
+});
+
+// ── Operator ────────────────────────────────────────────────────────────────
+
+export const operatorRerender = () => ({
+	$root: null as unknown as HTMLElement,
+	$dispatch: (_e: string, _d?: unknown) => {},
+	busy: false,
+	processed: 0,
+	remaining: 0,
+	cursor: null as { created_at: number; id: string } | null,
+	error: "",
+	init() {
+		const cfg = parseConfig<{ remaining?: number }>(this.$root);
+		this.remaining = Number(cfg.remaining ?? 0);
+	},
+	get showIdle() {
+		return !this.busy && this.remaining > 0;
+	},
+	get showDone() {
+		return !this.busy && this.remaining === 0;
+	},
+	get hasError() {
+		return Boolean(this.error);
+	},
+	async step() {
+		if (this.busy) return;
+		this.busy = true;
+		this.error = "";
+		const body = this.cursor
+			? JSON.stringify({ cursor: this.cursor, batch: 50 })
+			: JSON.stringify({ batch: 50 });
+		try {
+			const j = await apiFetch<{
+				processed: number;
+				next_cursor: { created_at: number; id: string } | null;
+			}>(this, "/admin/api/ops/rerender", { method: "POST", body });
+			this.processed += j.processed;
+			this.remaining = Math.max(0, this.remaining - j.processed);
+			this.cursor = j.next_cursor;
+			this.busy = false;
+			if (j.next_cursor) {
+				await this.step();
+			}
+		} catch (e) {
+			this.error = errMessage(e);
+			this.busy = false;
+		}
+	},
+});
+
+export const operatorIpRetention = () => ({
+	$root: null as unknown as HTMLElement,
+	$dispatch: (_e: string, _d?: unknown) => {},
+	retentionDays: 0,
+	busy: false,
+	comments: 0,
+	reports: 0,
+	done: false,
+	error: "",
+	init() {
+		const cfg = parseConfig<{ retentionDays?: number }>(this.$root);
+		this.retentionDays = Number(cfg.retentionDays ?? 0);
+	},
+	get showIdle() {
+		return !this.busy && !this.done;
+	},
+	get showDone() {
+		return !this.busy && this.done;
+	},
+	get hasCounts() {
+		return this.comments > 0 || this.reports > 0;
+	},
+	get hasError() {
+		return Boolean(this.error);
+	},
+	start() {
+		return this.step(true);
+	},
+	async step(first: boolean) {
+		if (this.busy) return;
+		if (
+			first &&
+			!confirmAction(
+				`Clear stored IP hashes older than ${this.retentionDays} days? This cannot be undone.`,
+			)
+		) {
+			return;
+		}
+		this.busy = true;
+		this.error = "";
+		try {
+			const j = await apiFetch<{
+				comments: number;
+				reports: number;
+				more: boolean;
+			}>(this, "/admin/api/ops/ip-retention", { method: "POST", body: "{}" });
+			this.comments += j.comments;
+			this.reports += j.reports;
+			this.busy = false;
+			if (j.more) {
+				await this.step(false);
+				return;
+			}
+			this.done = true;
+		} catch (e) {
+			this.error = errMessage(e);
+			this.busy = false;
+		}
+	},
+});
+
+export const operatorAuditRetention = () => ({
+	$root: null as unknown as HTMLElement,
+	$dispatch: (_e: string, _d?: unknown) => {},
+	retentionDays: 0,
+	busy: false,
+	deleted: 0,
+	done: false,
+	error: "",
+	init() {
+		const cfg = parseConfig<{ retentionDays?: number }>(this.$root);
+		this.retentionDays = Number(cfg.retentionDays ?? 0);
+	},
+	get showIdle() {
+		return !this.busy && !this.done;
+	},
+	get showDone() {
+		return !this.busy && this.done;
+	},
+	get hasDeleted() {
+		return this.deleted > 0;
+	},
+	get hasError() {
+		return Boolean(this.error);
+	},
+	start() {
+		return this.step(true);
+	},
+	async step(first: boolean) {
+		if (this.busy) return;
+		if (
+			first &&
+			!confirmAction(
+				`Delete audit-log rows older than ${this.retentionDays} days? This cannot be undone.`,
+			)
+		) {
+			return;
+		}
+		this.busy = true;
+		this.error = "";
+		try {
+			const j = await apiFetch<{ deleted: number; more: boolean }>(
+				this,
+				"/admin/api/ops/audit-retention",
+				{ method: "POST", body: "{}" },
+			);
+			this.deleted += j.deleted;
+			this.busy = false;
+			if (j.more) {
+				await this.step(false);
+				return;
+			}
+			this.done = true;
+		} catch (e) {
+			this.error = errMessage(e);
+			this.busy = false;
+		}
+	},
+});
+
+export const operatorExport = () => ({
+	$dispatch: (_e: string, _d?: unknown) => {},
+	busy: false,
+	error: "",
+	get hasError() {
+		return Boolean(this.error);
+	},
+	downloadJson() {
+		return this.download("json");
+	},
+	downloadCsv() {
+		return this.download("csv");
+	},
+	async download(fmt: "json" | "csv") {
+		if (this.busy) return;
+		this.busy = true;
+		this.error = "";
+		try {
+			const r = await fetch(
+				`/admin/api/export?format=${encodeURIComponent(fmt)}`,
+				{
+					method: "POST",
+					credentials: "same-origin",
+					headers: { "content-type": "application/json" },
+					body: "{}",
+				},
+			);
+			if (r.status === 401) {
+				this.$dispatch("session-expired");
+				throw new Error("Session expired — sign in again");
+			}
+			if (!r.ok) {
+				const j = (await r.json().catch(() => ({}))) as { error?: string };
+				throw new Error(j.error || `Export failed: ${r.status}`);
+			}
+			const cd = r.headers.get("content-disposition") || "";
+			const m = /filename="([^"]+)"/.exec(cd);
+			const filename = m?.[1] ? m[1] : `garrul-export.${fmt}`;
+			const blob = await r.blob();
+			downloadBlob(blob, filename);
+			dispatchToast(this, `Exported ${filename}`);
+		} catch (e) {
+			this.error = errMessage(e, "Export failed");
+		} finally {
+			this.busy = false;
+		}
+	},
+});
+
+export const operatorSeed = () => ({
+	$dispatch: (_e: string, _d?: unknown) => {},
+	busy: false,
+	resultText: "",
+	error: "",
+	get notBusy() {
+		return !this.busy;
+	},
+	get hasResult() {
+		return Boolean(this.resultText);
+	},
+	get hasError() {
+		return Boolean(this.error);
+	},
+	async run() {
+		if (this.busy) return;
+		this.busy = true;
+		this.error = "";
+		this.resultText = "";
+		try {
+			const j = await apiFetch<{
+				skipped?: boolean;
+				comments_inserted?: number;
+				users_inserted?: number;
+			}>(this, "/admin/api/ops/seed-demo", { method: "POST", body: "{}" });
+			this.resultText = j.skipped
+				? "Already seeded — nothing changed."
+				: `Inserted ${j.comments_inserted ?? 0} comments, ${j.users_inserted ?? 0} users.`;
+		} catch (e) {
+			this.error = errMessage(e);
+		} finally {
+			this.busy = false;
+		}
+	},
+});
+
+type ImportSourceSpec = {
+	contentType: string;
+	accept: string;
+	cli: string;
+	domainFlag: boolean;
+	siteFlag: boolean;
+};
+
+const IMPORT_SOURCES: Record<string, ImportSourceSpec> = {
+	disqus: {
+		contentType: "application/xml",
+		accept: ".xml,.gz,application/xml,text/xml,application/gzip",
+		cli: "npm run import-disqus -- ./export.xml --dry-run",
+		domainFlag: false,
+		siteFlag: false,
+	},
+	remark42: {
+		contentType: "application/x-ndjson",
+		accept: ".json,.jsonl,.gz,application/json,application/gzip",
+		cli: "npm run import-remark42 -- ./userbackup.gz --dry-run",
+		domainFlag: false,
+		siteFlag: false,
+	},
+	comentario: {
+		contentType: "application/json",
+		accept: ".json,.gz,application/json,application/gzip",
+		cli: "npm run import-comentario -- ./export.json --dry-run",
+		domainFlag: true,
+		siteFlag: false,
+	},
+	isso: {
+		contentType: "application/json",
+		accept: ".json,.gz,application/json,application/gzip",
+		cli: "npm run import-isso -- ./isso-dump.json --dry-run",
+		domainFlag: false,
+		siteFlag: true,
+	},
+	cusdis: {
+		contentType: "application/json",
+		accept: ".json,.gz,application/json,application/gzip",
+		cli: "npm run import-cusdis -- ./cusdis-dump.json --dry-run",
+		domainFlag: true,
+		siteFlag: true,
+	},
+};
+
+export const operatorImport = () => ({
+	$root: null as unknown as HTMLElement,
+	$dispatch: (_e: string, _d?: unknown) => {},
+	maxImportBytes: 50 * 1024 * 1024,
+	maxImportMb: 50,
+	busy: false,
+	resultJson: "",
+	error: "",
+	selectedFile: null as File | null,
+	selectedFileName: "",
+	source: "disqus",
+	dryRun: true,
+	includeDeleted: false,
+	includeSpam: false,
+	domain: "",
+	site: "",
+	sources: IMPORT_SOURCES,
+	init() {
+		const cfg = parseConfig<{ maxImportBytes?: number; maxImportMb?: number }>(
+			this.$root,
+		);
+		if (cfg.maxImportBytes) this.maxImportBytes = cfg.maxImportBytes;
+		if (cfg.maxImportMb) this.maxImportMb = cfg.maxImportMb;
+	},
+	get spec(): ImportSourceSpec {
+		return this.sources[this.source] ?? IMPORT_SOURCES.disqus!;
+	},
+	get endpoint() {
+		return `/admin/api/ops/import-${this.source}`;
+	},
+	get contentType() {
+		return this.spec.contentType;
+	},
+	get accept() {
+		return this.spec.accept;
+	},
+	get cli() {
+		return this.spec.cli;
+	},
+	get isDisqus() {
+		return this.source === "disqus";
+	},
+	get isRemark42() {
+		return this.source === "remark42";
+	},
+	get isComentario() {
+		return this.source === "comentario";
+	},
+	get isIsso() {
+		return this.source === "isso";
+	},
+	get isCusdis() {
+		return this.source === "cusdis";
+	},
+	get showDomainFlag() {
+		return this.spec.domainFlag;
+	},
+	get showDomainHelp() {
+		return this.spec.domainFlag && this.source !== "cusdis";
+	},
+	get domainLabel() {
+		return this.source === "cusdis" ? "Project (optional)" : "Domain (optional)";
+	},
+	get domainPlaceholder() {
+		return this.source === "cusdis"
+			? "project id UUID"
+			: "domainId UUID, or a host for Commento v1";
+	},
+	get showSiteFlag() {
+		return this.spec.siteFlag;
+	},
+	get runDisabled() {
+		return this.busy || !this.selectedFile;
+	},
+	get hasSelectedFile() {
+		return Boolean(this.selectedFileName);
+	},
+	get hasResult() {
+		return Boolean(this.resultJson);
+	},
+	get hasError() {
+		return Boolean(this.error);
+	},
+	// Deliberately does NOT auto-run on file selection: operators must click
+	// "Run import", and live imports (dryRun off) require confirmation.
+	onFileChange(e: Event) {
+		const input = e.target as HTMLInputElement | null;
+		const f = input?.files?.[0] ?? null;
+		this.selectedFile = f;
+		this.selectedFileName = f ? f.name : "";
+		this.error = "";
+		if (input) input.value = "";
+	},
+	async runSelected() {
+		if (!this.selectedFile) return;
+		await this.run(this.selectedFile);
+	},
+	async run(file: File | null) {
+		if (!file || this.busy) return;
+		if (file.size > this.maxImportBytes) {
+			this.error = `file too large (max ${this.maxImportMb} MB)`;
+			return;
+		}
+		if (
+			!this.dryRun &&
+			!confirmAction(
+				`Run a LIVE ${this.source} import from "${file.name}"? This writes directly to the database.`,
+			)
+		) {
+			return;
+		}
+		this.busy = true;
+		this.error = "";
+		this.resultJson = "";
+		try {
+			const body = await file.arrayBuffer();
+			const headers: Record<string, string> = {
+				"content-type": this.contentType,
+				"x-dry-run": this.dryRun ? "1" : "0",
+				"x-include-deleted": this.includeDeleted ? "1" : "0",
+				"x-include-spam": this.includeSpam ? "1" : "0",
+			};
+			if (this.spec.domainFlag && this.domain.trim()) {
+				headers["x-import-domain"] = this.domain.trim();
+			}
+			if (this.spec.siteFlag && this.site.trim()) {
+				headers["x-import-site"] = this.site.trim();
+			}
+			const j = await apiFetch<Record<string, unknown>>(this, this.endpoint, {
+				method: "POST",
+				headers,
+				body,
+			});
+			this.resultJson = JSON.stringify(j, null, 2);
+		} catch (e) {
+			this.error = errMessage(e, "import failed");
+		} finally {
+			this.busy = false;
+		}
+	},
+});
+
+// Unused import suppression check for apiFetchBlob (kept in http.ts for userExport).
+void apiFetchBlob;
