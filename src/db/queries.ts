@@ -2009,6 +2009,8 @@ const toAdminComment = (row: AdminCommentRow): AdminComment => ({
 	author_is_banned: row.author_is_banned === 1,
 });
 
+export type AdminCommentSort = "new" | "old" | "reported";
+
 export type AdminCommentFilter = {
 	status?: CommentStatus | "all";
 	q?: string;
@@ -2019,6 +2021,8 @@ export type AdminCommentFilter = {
 	host?: string;
 	/** Restrict to comments that have at least one OPEN reader report. */
 	reported?: boolean;
+	/** Sort order. `"reported"` is only honored when `reported === true`. */
+	sort?: AdminCommentSort;
 };
 
 export const adminListComments = async (
@@ -2030,9 +2034,19 @@ export const adminListComments = async (
 ): Promise<AdminComment[]> => {
 	const where: string[] = ["1=1"];
 	const binds: (number | string)[] = [];
+	const sort: AdminCommentSort =
+		filter.sort === "old"
+			? "old"
+			: filter.sort === "reported" && filter.reported
+				? "reported"
+				: "new";
 
-	if (cursorCreatedAt != null && cursorId != null) {
-		where.push("(c.created_at, c.id) < (?, ?)");
+	if (sort !== "reported" && cursorCreatedAt != null && cursorId != null) {
+		where.push(
+			sort === "old"
+				? "(c.created_at, c.id) > (?, ?)"
+				: "(c.created_at, c.id) < (?, ?)",
+		);
 		binds.push(cursorCreatedAt, cursorId);
 	}
 	const status = filter.status ?? "all";
@@ -2073,6 +2087,12 @@ export const adminListComments = async (
 		);
 	}
 
+	const orderBy =
+		sort === "old"
+			? "c.created_at ASC, c.id ASC"
+			: sort === "reported"
+				? "(SELECT COUNT(*) FROM reports r WHERE r.comment_id = c.id AND r.status = 'open') DESC, c.created_at DESC, c.id DESC"
+				: "c.created_at DESC, c.id DESC";
 	const sql = `
 		SELECT c.id, c.post_slug, c.parent_id, c.user_id, c.body_md, c.body_html,
 		       c.renderer_version, c.status, c.edited_at, c.deleted_at, c.deleted_by,
@@ -2091,7 +2111,7 @@ export const adminListComments = async (
 		  LEFT JOIN users u ON u.id = c.user_id
 		  LEFT JOIN posts p ON p.slug = c.post_slug
 		 WHERE ${where.join(" AND ")}
-		 ORDER BY c.created_at DESC, c.id DESC
+		 ORDER BY ${orderBy}
 		 LIMIT ?`;
 	binds.push(limit);
 	const result = await db
@@ -2700,6 +2720,73 @@ export const adminBoundedQueueCounts = async (
 		pending: pendingRow?.n ?? 0,
 		reported: reportedRow?.n ?? 0,
 	};
+};
+
+// Isolate-local memo of resolved bounded queue counts (never cache in-flight
+// Promises across Workers requests to avoid cross-request I/O errors).
+const QUEUE_COUNTS_MEMO_MS = 30_000;
+const queueCountsMemo = new WeakMap<
+	D1Database,
+	{ at: number; counts: { pending: number; reported: number } }
+>();
+
+export const invalidateQueueCountsCache = (db: D1Database): void => {
+	queueCountsMemo.delete(db);
+};
+
+export const peekCachedQueueCounts = async (
+	db: D1Database,
+	cap = 100,
+): Promise<{ pending: number; reported: number }> => {
+	const now = Date.now();
+	const hit = queueCountsMemo.get(db);
+	if (hit && now - hit.at < QUEUE_COUNTS_MEMO_MS) return hit.counts;
+	const counts = await adminBoundedQueueCounts(db, cap);
+	queueCountsMemo.set(db, { at: Date.now(), counts });
+	return counts;
+};
+
+export type LatestSpamVerdict = {
+	source: string;
+	verdict: string;
+	score: number | null;
+};
+
+export const adminLatestVerdictByComment = async (
+	db: D1Database,
+	commentIds: string[],
+): Promise<Map<string, LatestSpamVerdict>> => {
+	const out = new Map<string, LatestSpamVerdict>();
+	if (commentIds.length === 0) return out;
+	const rs = await db
+		.prepare(
+			`SELECT comment_id, source, verdict, score
+			   FROM (
+			     SELECT v.comment_id, v.source, v.verdict, v.score,
+			            ROW_NUMBER() OVER (
+			              PARTITION BY v.comment_id
+			              ORDER BY v.created_at DESC, v.id DESC
+			            ) AS rn
+			       FROM spam_verdicts v
+			      WHERE v.comment_id IN (SELECT value FROM json_each(?))
+			   )
+			  WHERE rn = 1`,
+		)
+		.bind(JSON.stringify(commentIds))
+		.all<{
+			comment_id: string;
+			source: string;
+			verdict: string;
+			score: number | null;
+		}>();
+	for (const r of rs.results ?? []) {
+		out.set(r.comment_id, {
+			source: r.source,
+			verdict: r.verdict,
+			score: r.score,
+		});
+	}
+	return out;
 };
 
 export const softDeleteComment = async (
@@ -3523,6 +3610,7 @@ export const ADMIN_ACTIONS = [
 	"bulk.spam",
 	"bulk.delete",
 	"bulk.restore",
+	"bulk.requeue",
 	// Spam-thread cascade: one row per comment it touched. meta carries
 	// `{root_id, prev_status, batch_size}`; prev_status is what makes a manual
 	// undo possible from the audit log.
@@ -3531,6 +3619,7 @@ export const ADMIN_ACTIONS = [
 	"webhook.update",
 	"webhook.delete",
 	"webhook.test",
+	"webhook.retry",
 	"role.grant_mod",
 	"role.revoke_mod",
 	"role.grant_admin",
@@ -4355,7 +4444,12 @@ export const listSubtreeForCascade = async (
  * id: D1 caps a query at 100 bound parameters.
  */
 export type BulkStatusResult = {
-	changed: { id: string; post_slug: string; user_id: string }[];
+	changed: {
+		id: string;
+		post_slug: string;
+		user_id: string;
+		prev_status: CommentStatus;
+	}[];
 	unchanged: string[];
 };
 
@@ -4363,7 +4457,13 @@ export const adminBulkUpdateCommentStatus = async (
 	db: D1Database,
 	ids: string[],
 	status: CommentStatus,
-	audit: { adminId: string; action: AdminAction; allowReviveAuthorDeleted?: boolean },
+	audit: {
+		adminId: string;
+		action: AdminAction;
+		reason?: string | null;
+		expectedStatus?: CommentStatus;
+		allowReviveAuthorDeleted?: boolean;
+	},
 ): Promise<BulkStatusResult> => {
 	if (ids.length === 0) return { changed: [], unchanged: [] };
 	const existing = await db
@@ -4385,7 +4485,9 @@ export const adminBulkUpdateCommentStatus = async (
 	const unchanged: string[] = [];
 	for (const r of rows) {
 		const isAuthorDeleted = r.status === "deleted" && r.deleted_by === "author";
-		if (r.status === status || (isAuthorDeleted && !allowRevive)) {
+		const statusMismatch =
+			audit.expectedStatus !== undefined && r.status !== audit.expectedStatus;
+		if (r.status === status || statusMismatch || (isAuthorDeleted && !allowRevive)) {
 			unchanged.push(r.id);
 		} else {
 			eligible.push(r);
@@ -4394,43 +4496,48 @@ export const adminBulkUpdateCommentStatus = async (
 	if (eligible.length === 0) return { changed: [], unchanged };
 	const now = Date.now();
 	const targets = JSON.stringify(
-		eligible.map((r) => ({ id: r.id, audit_id: ulid() })),
+		eligible.map((r) => ({ id: r.id, audit_id: ulid(), prev_status: r.status })),
 	);
 	// Same attribution as updateCommentStatus: a bulk delete is a moderator
 	// removal, which the tree renders with the author masked.
 	const deleted = status === "deleted";
 	const reviveFlag = allowRevive ? 1 : 0;
+	const reason = audit.reason ?? null;
+	const expected = audit.expectedStatus ?? null;
 	await db.batch([
 		db
 			.prepare(
 				`UPDATE comments SET status = ?1, deleted_at = ?2, deleted_by = ?3
 				  WHERE id IN (SELECT value ->> 'id' FROM json_each(?4))
 				    AND status != ?1
-				    AND (?5 = 1 OR NOT (status = 'deleted' AND deleted_by IS 'author'))`,
+				    AND (?5 IS NULL OR status = ?5)
+				    AND (?6 = 1 OR NOT (status = 'deleted' AND deleted_by IS 'author'))`,
 			)
 			.bind(
 				status,
 				deleted ? now : null,
 				deleted ? "moderator" : null,
 				targets,
+				expected,
 				reviveFlag,
 			),
 		db
 			.prepare(
 				`INSERT INTO audit_log
 				   (id, admin_id, action, target_kind, target_id, reason, meta, created_at)
-				 SELECT t.value ->> 'audit_id', ?1, ?2, 'comment', c.id, NULL,
-				        json_object('batch_size', CAST(?3 AS INTEGER), 'new_status', ?4), ?5
-				   FROM json_each(?6) t JOIN comments c ON c.id = t.value ->> 'id'
-				  WHERE c.status = ?4`,
+				 SELECT t.value ->> 'audit_id', ?1, ?2, 'comment', c.id, ?3,
+				        json_object('batch_size', CAST(?4 AS INTEGER), 'new_status', ?5, 'prev_status', t.value ->> 'prev_status'), ?6
+				   FROM json_each(?7) t JOIN comments c ON c.id = t.value ->> 'id'
+				  WHERE c.status = ?5`,
 			)
-			.bind(audit.adminId, audit.action, eligible.length, status, now, targets),
+			.bind(audit.adminId, audit.action, reason, eligible.length, status, now, targets),
 	]);
 	return {
-		changed: eligible.map(({ id, post_slug, user_id }) => ({
+		changed: eligible.map(({ id, post_slug, user_id, status: prev_status }) => ({
 			id,
 			post_slug,
 			user_id,
+			prev_status,
 		})),
 		unchanged,
 	};
@@ -4452,7 +4559,7 @@ export type BulkApproveAndDismissResult = {
 export const adminBulkApproveAndDismiss = async (
 	db: D1Database,
 	ids: string[],
-	audit: { adminId: string },
+	audit: { adminId: string; reason?: string | null },
 ): Promise<BulkApproveAndDismissResult> => {
 	if (ids.length === 0) {
 		return { changed: [], resolvedReports: [], unchanged: [] };
@@ -4498,6 +4605,7 @@ export const adminBulkApproveAndDismiss = async (
 		};
 	}
 	const now = Date.now();
+	const reason = audit.reason ?? null;
 	const stmts: D1PreparedStatement[] = [];
 	let approveUpdateIdx = -1;
 	let resolveUpdateIdx = -1;
@@ -4512,12 +4620,12 @@ export const adminBulkApproveAndDismiss = async (
 				.prepare(
 					`INSERT INTO audit_log
 					   (id, admin_id, action, target_kind, target_id, reason, meta, created_at)
-					 SELECT t.value ->> 'audit_id', ?1, 'bulk.approve', 'comment', c.id, NULL,
-					        json_object('batch_size', CAST(?2 AS INTEGER), 'new_status', 'approved'), ?3
-					   FROM json_each(?4) t JOIN comments c ON c.id = t.value ->> 'id'
+					 SELECT t.value ->> 'audit_id', ?1, 'bulk.approve', 'comment', c.id, ?2,
+					        json_object('batch_size', CAST(?3 AS INTEGER), 'new_status', 'approved'), ?4
+					   FROM json_each(?5) t JOIN comments c ON c.id = t.value ->> 'id'
 					  WHERE c.status = 'pending'`,
 				)
-				.bind(audit.adminId, toApprove.length, now, approveTargets),
+				.bind(audit.adminId, reason, toApprove.length, now, approveTargets),
 			db
 				.prepare(
 					`UPDATE comments SET status = 'approved', deleted_at = NULL, deleted_by = NULL
@@ -4540,16 +4648,16 @@ export const adminBulkApproveAndDismiss = async (
 				.prepare(
 					`INSERT INTO audit_log
 					   (id, admin_id, action, target_kind, target_id, reason, meta, created_at)
-					 SELECT t.value ->> 'audit_id', ?1, 'report.resolve', 'comment', c.id, NULL,
-					        json_object('batch', 1), ?2
-					   FROM json_each(?3) t JOIN comments c ON c.id = t.value ->> 'id'
+					 SELECT t.value ->> 'audit_id', ?1, 'report.resolve', 'comment', c.id, ?2,
+					        json_object('batch', 1), ?3
+					   FROM json_each(?4) t JOIN comments c ON c.id = t.value ->> 'id'
 					  WHERE c.status = 'approved'
 					    AND EXISTS (
 					      SELECT 1 FROM reports r
 					       WHERE r.comment_id = c.id AND r.status = 'open'
 					    )`,
 				)
-				.bind(audit.adminId, now, resolveTargets),
+				.bind(audit.adminId, reason, now, resolveTargets),
 			db
 				.prepare(
 					`UPDATE reports SET status = 'resolved'

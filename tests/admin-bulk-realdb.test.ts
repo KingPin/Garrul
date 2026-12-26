@@ -9,6 +9,13 @@ import { comments } from "../src/routes/api.comments";
 import { bustSettingsCache } from "../src/lib/settings";
 import { ADMIN_ID, adminHarness } from "./helpers/admin-sqlite";
 import { installMockCaches, uninstallMockCaches } from "./helpers/mock-caches";
+import {
+	adminLatestVerdictByComment,
+	adminListComments,
+	invalidateQueueCountsCache,
+	peekCachedQueueCounts,
+} from "../src/db/queries";
+import { sanitizeQueueBackUrl } from "../src/routes/admin/moderation";
 import { siteFeedCacheKey } from "../src/lib/tree-cache";
 
 let cache: ReturnType<typeof installMockCaches>;
@@ -90,6 +97,7 @@ describe("POST /admin/api/comments/bulk — fixed query count", () => {
 			touched: big.ids,
 			unchanged: [],
 			resolved_reports: [],
+			undo_prev_status: "approved",
 		});
 		expect(big.spamCount()).toBe(100);
 		const audits = big.h.sqlite
@@ -102,7 +110,11 @@ describe("POST /admin/api/comments/bulk — fixed query count", () => {
 				target_kind: "comment",
 				target_id: id,
 				reason: null,
-				meta: JSON.stringify({ batch_size: 100, new_status: "spam" }),
+				meta: JSON.stringify({
+					batch_size: 100,
+					new_status: "spam",
+					prev_status: "approved",
+				}),
 			})),
 		);
 	});
@@ -397,5 +409,122 @@ describe("POST /admin/api/comments/bulk — site-feed busts", () => {
 		);
 		expect(keys).toHaveLength(6);
 		for (const k of keys) expect(deletes.get(k)).toBe(1);
+	});
+});
+
+describe("PR 2a queue triage helpers & conditional bulk undo", () => {
+	it("persists bulk reason, emits undo_prev_status, and enforces expected_status on requeue undo", async () => {
+		const { h, bulk } = seeded(0);
+		h.sqlite.exec(
+			`INSERT INTO comments (id, post_slug, parent_id, user_id, body_md, body_html, status, created_at, depth)
+			 VALUES ('c1', 'p', NULL, 'u1', 'a', '<p>a</p>', 'pending', 1, 1),
+			        ('c2', 'p', NULL, 'u1', 'b', '<p>b</p>', 'pending', 2, 1)`,
+		);
+		const res = await bulk({ ids: ["c1", "c2"], action: "approve", reason: "Looks good" });
+		expect(res.status).toBe(200);
+		expect(await res.json()).toEqual({
+			ok: true,
+			status: "approved",
+			touched: ["c1", "c2"],
+			unchanged: [],
+			resolved_reports: [],
+			undo_prev_status: "pending",
+		});
+		const reasons = h.sqlite
+			.prepare("SELECT reason FROM audit_log WHERE action = 'bulk.approve' ORDER BY target_id")
+			.all();
+		expect(reasons).toEqual([{ reason: "Looks good" }, { reason: "Looks good" }]);
+
+		// Simulate another mod moving c2 to spam before undo fires.
+		h.sqlite.exec("UPDATE comments SET status = 'spam' WHERE id = 'c2'");
+		const undoRes = await bulk({
+			ids: ["c1", "c2"],
+			action: "requeue",
+			expected_status: "approved",
+		});
+		expect(undoRes.status).toBe(200);
+		expect(await undoRes.json()).toEqual({
+			ok: true,
+			status: "pending",
+			touched: ["c1"],
+			unchanged: ["c2"],
+			resolved_reports: [],
+		});
+		expect(
+			h.sqlite.prepare("SELECT id, status FROM comments ORDER BY id").all(),
+		).toEqual([
+			{ id: "c1", status: "pending" },
+			{ id: "c2", status: "spam" },
+		]);
+	});
+
+	it("returns latest spam verdict per comment deterministically", async () => {
+		const { h } = seeded(0);
+		h.sqlite.exec(
+			`INSERT INTO comments (id, post_slug, parent_id, user_id, body_md, body_html, status, created_at, depth)
+			 VALUES ('c1', 'p', NULL, 'u1', 'a', '<p>a</p>', 'pending', 1, 1);
+			 INSERT INTO spam_verdicts (id, comment_id, source, verdict, score, raw, created_at)
+			 VALUES ('v1', 'c1', 'heuristic', 'ham', 0.1, NULL, 100),
+			        ('v2', 'c1', 'ai', 'spam', 0.92, NULL, 200);`,
+		);
+		const map = await adminLatestVerdictByComment(h.env.DB, ["c1", "missing"]);
+		expect(map.size).toBe(1);
+		expect(map.get("c1")).toEqual({ source: "ai", verdict: "spam", score: 0.92 });
+	});
+
+	it("sorts queue by old (flipped cursor) and reported (open report count desc)", async () => {
+		const { h } = seeded(0);
+		h.sqlite.exec(
+			`INSERT INTO comments (id, post_slug, parent_id, user_id, body_md, body_html, status, created_at, depth)
+			 VALUES ('c1', 'p', NULL, 'u1', 'a', '<p>a</p>', 'pending', 100, 1),
+			        ('c2', 'p', NULL, 'u1', 'b', '<p>b</p>', 'pending', 200, 1),
+			        ('c3', 'p', NULL, 'u1', 'c', '<p>c</p>', 'approved', 300, 1);
+			 INSERT INTO reports (id, comment_id, reporter_user_id, reporter_ip_hash, reason, status, created_at)
+			 VALUES ('r1', 'c1', NULL, 'ip1', 'bad', 'open', 1),
+			        ('r2', 'c1', NULL, 'ip2', 'bad', 'open', 2),
+			        ('r3', 'c3', NULL, 'ip3', 'bad', 'open', 3);`,
+		);
+		const oldPage1 = await adminListComments(h.env.DB, { status: "pending", sort: "old" }, 10, null, null);
+		expect(oldPage1.map((r) => r.id)).toEqual(["c1", "c2"]);
+		const oldPage2 = await adminListComments(h.env.DB, { status: "pending", sort: "old" }, 10, 100, "c1");
+		expect(oldPage2.map((r) => r.id)).toEqual(["c2"]);
+
+		const repSorted = await adminListComments(
+			h.env.DB,
+			{ status: "all", reported: true, sort: "reported" },
+			10,
+			null,
+			null,
+		);
+		expect(repSorted.map((r) => r.id)).toEqual(["c1", "c3"]);
+	});
+
+	it("caches resolved queue counts per D1 binding and invalidates cleanly", async () => {
+		const { h } = seeded(0);
+		h.sqlite.exec(
+			`INSERT INTO comments (id, post_slug, parent_id, user_id, body_md, body_html, status, created_at, depth)
+			 VALUES ('c1', 'p', NULL, 'u1', 'a', '<p>a</p>', 'pending', 1, 1)`,
+		);
+		expect(await peekCachedQueueCounts(h.env.DB)).toEqual({ pending: 1, reported: 0 });
+		h.sqlite.exec(
+			`INSERT INTO comments (id, post_slug, parent_id, user_id, body_md, body_html, status, created_at, depth)
+			 VALUES ('c2', 'p', NULL, 'u1', 'b', '<p>b</p>', 'pending', 2, 1)`,
+		);
+		// Cached value returned before invalidation.
+		expect(await peekCachedQueueCounts(h.env.DB)).toEqual({ pending: 1, reported: 0 });
+		invalidateQueueCountsCache(h.env.DB);
+		expect(await peekCachedQueueCounts(h.env.DB)).toEqual({ pending: 2, reported: 0 });
+	});
+
+	it("sanitizes back URLs strictly to allowlisted /admin/queue params", () => {
+		expect(sanitizeQueueBackUrl("/admin/queue?status=spam&q=hi&evil=1")).toBe(
+			"/admin/queue?status=spam&q=hi",
+		);
+		expect(sanitizeQueueBackUrl("https://evil.com/admin/queue?status=spam")).toBe(
+			"/admin/queue",
+		);
+		expect(sanitizeQueueBackUrl("//evil.com/admin/queue")).toBe("/admin/queue");
+		expect(sanitizeQueueBackUrl("/admin/users?q=x")).toBe("/admin/queue");
+		expect(sanitizeQueueBackUrl(undefined)).toBe("/admin/queue");
 	});
 });
