@@ -567,6 +567,66 @@ describe("settingsPage", () => {
 		expect(s.dirty).toBe(true);
 		expect(s.busy).toBe(false);
 	});
+
+	it("discards unsaved changes and resets a single override without losing unrelated dirty edits", async () => {
+		const bodies: Array<Record<string, unknown>> = [];
+		globalThis.fetch = vi.fn(async (_u: string | URL | Request, init?: RequestInit) => {
+			bodies.push(JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>);
+			return okJson({
+				ok: true,
+				reset_keys: ["comments_enabled"],
+				resolved: {
+					flags: { comments_enabled: true },
+					numbers: {},
+					strings: {},
+					texts: {},
+				},
+			});
+		}) as typeof fetch;
+		globalThis.window.confirm = vi.fn(() => true) as typeof confirm;
+
+		const s = settingsPage();
+		const dispatched: string[] = [];
+		s.$dispatch = (ev: string) => {
+			dispatched.push(ev);
+		};
+		s.$root = makeRoot({
+			flags: { comments_enabled: false },
+			nums: { comments_per_page: 25 },
+			strs: { default_sort: "new" },
+			texts: { spam_blocklist: "" },
+			overridden: { comments_enabled: true, comments_per_page: true },
+			vocab: {},
+			hasFormTsSecret: false,
+			maxBlocklistTerms: 200,
+		});
+		s.init();
+
+		// Make unrelated dirty edit.
+		s.nums.comments_per_page = 40;
+		const preventDefault = vi.fn();
+		const stopPropagation = vi.fn();
+		await s.resetOne({
+			preventDefault,
+			stopPropagation,
+			currentTarget: { dataset: { resetKey: "comments_enabled" } },
+		} as unknown as Event);
+
+		expect(preventDefault).toHaveBeenCalledTimes(1);
+		expect(stopPropagation).toHaveBeenCalledTimes(1);
+		expect(bodies).toEqual([{ reset_keys: ["comments_enabled"] }]);
+		expect(s.flags.comments_enabled).toBe(true);
+		expect(s.initialFlags.comments_enabled).toBe(true);
+		expect(s.overridden.comments_enabled).toBeUndefined();
+		// Unrelated dirty edit preserved!
+		expect(s.nums.comments_per_page).toBe(40);
+		expect(s.dirty).toBe(true);
+
+		s.discard();
+		expect(s.nums.comments_per_page).toBe(25);
+		expect(s.dirty).toBe(false);
+		expect(dispatched).toContain("toast");
+	});
 });
 
 describe("webhookForm", () => {

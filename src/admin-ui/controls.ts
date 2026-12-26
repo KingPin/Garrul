@@ -25,7 +25,7 @@ const overrideBadge = (key?: string): string => {
 	if (!SAFE_TAB_ID.test(key)) {
 		throw new Error(`overrideBadge: unsafe key ${JSON.stringify(key)}`);
 	}
-	return ` <span class="pill override-pill" x-show="isOverridden('${key}')" x-cloak title="Overridden in database (takes precedence over env/default)">overridden</span>`;
+	return ` <span class="pill override-pill" x-show="isOverridden('${key}')" x-cloak title="Overridden in database (takes precedence over env/default)">overridden</span> <button type="button" class="link-btn fs-xs" x-show="isOverridden('${key}')" x-cloak :disabled="busy" data-reset-key="${key}" @click="resetOne">reset</button>`;
 };
 
 export const renderSwitch = ({ name, model, label, help, overrideKey }: SwitchOpts): string => {

@@ -15,6 +15,7 @@ import {
 	loadSettings,
 	NUMBER_KEYS,
 	numberBounds,
+	reactionKinds,
 	resolveStringInput,
 	STRING_KEYS,
 	textMax,
@@ -58,12 +59,20 @@ settingsRoutes.get("/settings", async (c) => {
 //   { reset: true }                              — clear all overrides
 // The four groups are independent; any subset may be present.
 // Admin-only; same-origin CSRF check is enforced by the admin middleware.
+const ALL_SETTING_KEYS = new Set<string>([
+	...FLAG_KEYS,
+	...NUMBER_KEYS,
+	...STRING_KEYS,
+	...TEXT_KEYS,
+]);
+
 type SettingsBody = {
 	flags?: Record<string, unknown>;
 	numbers?: Record<string, unknown>;
 	strings?: Record<string, unknown>;
 	texts?: Record<string, unknown>;
 	reset?: unknown;
+	reset_keys?: unknown;
 };
 
 settingsRoutes.post("/settings", async (c) => {
@@ -98,7 +107,22 @@ settingsRoutes.post("/settings", async (c) => {
 		body.strings && typeof body.strings === "object" ? body.strings : null;
 	const textsObj =
 		body.texts && typeof body.texts === "object" ? body.texts : null;
-	if (!flagsObj && !numbersObj && !stringsObj && !textsObj) {
+
+	let resetKeys: string[] = [];
+	if (body.reset_keys !== undefined) {
+		if (
+			!Array.isArray(body.reset_keys) ||
+			body.reset_keys.length === 0 ||
+			!body.reset_keys.every(
+				(k): k is string => typeof k === "string" && ALL_SETTING_KEYS.has(k),
+			)
+		) {
+			return c.json({ error: "invalid_reset_keys" }, 400);
+		}
+		resetKeys = Array.from(new Set(body.reset_keys));
+	}
+
+	if (!flagsObj && !numbersObj && !stringsObj && !textsObj && resetKeys.length === 0) {
 		return c.json({ error: "settings_required" }, 400);
 	}
 
@@ -190,9 +214,22 @@ settingsRoutes.post("/settings", async (c) => {
 		Object.keys(writtenFlags).length === 0 &&
 		Object.keys(writtenNumbers).length === 0 &&
 		Object.keys(writtenStrings).length === 0 &&
-		Object.keys(writtenTexts).length === 0
+		Object.keys(writtenTexts).length === 0 &&
+		resetKeys.length === 0
 	) {
 		return c.json({ error: "settings_required" }, 400);
+	}
+
+	if (resetKeys.length > 0) {
+		const rawWrittenKeys = new Set<string>([
+			...Object.keys(writtenFlags),
+			...Object.keys(writtenNumbers),
+			...Object.keys(writtenStrings),
+			...Object.keys(writtenTexts),
+		]);
+		if (resetKeys.some((k) => rawWrittenKeys.has(k))) {
+			return c.json({ error: "reset_write_overlap" }, 400);
+		}
 	}
 
 	for (const [key, value] of Object.entries(writtenFlags)) {
@@ -207,15 +244,47 @@ settingsRoutes.post("/settings", async (c) => {
 	for (const [key, value] of Object.entries(writtenTexts)) {
 		await setSetting(c.env.DB, key, value);
 	}
-	// One memo holds all four groups, so a write to any of them
-	// invalidates it. Still conditional: a no-op save needn't bust it.
+	if (resetKeys.length > 0) {
+		await deleteSettings(c.env.DB, resetKeys);
+	}
+	// One memo holds all four groups, so a write or reset invalidates it.
 	const wrote =
 		Object.keys(writtenFlags).length > 0 ||
 		Object.keys(writtenNumbers).length > 0 ||
 		Object.keys(writtenStrings).length > 0 ||
-		Object.keys(writtenTexts).length > 0;
+		Object.keys(writtenTexts).length > 0 ||
+		resetKeys.length > 0;
 	if (wrote) {
 		await bustSettingsCache(c.env);
+	}
+	let resolvedReset:
+		| {
+				flags: Record<string, boolean>;
+				numbers: Record<string, number>;
+				strings: Record<string, string>;
+				texts: Record<string, string>;
+		  }
+		| undefined;
+	if (resetKeys.length > 0) {
+		const resolvedAll = await loadSettings(c.env);
+		const resetSet = new Set(resetKeys);
+		resolvedReset = { flags: {}, numbers: {}, strings: {}, texts: {} };
+		for (const k of FLAG_KEYS) {
+			if (resetSet.has(k)) resolvedReset.flags[k] = resolvedAll.flags[k];
+		}
+		for (const k of NUMBER_KEYS) {
+			if (resetSet.has(k)) resolvedReset.numbers[k] = resolvedAll.numbers[k];
+		}
+		for (const k of STRING_KEYS) {
+			if (resetSet.has(k)) resolvedReset.strings[k] = resolvedAll.strings[k];
+		}
+		for (const k of TEXT_KEYS) {
+			if (resetSet.has(k)) {
+				resolvedReset.texts[k] = isReactionKindsKey(k)
+					? reactionKinds(resolvedAll.texts, k).join(",")
+					: resolvedAll.texts[k];
+			}
+		}
 	}
 	await adminInsertAudit(c.env.DB, {
 		admin_id: user.id,
@@ -232,6 +301,7 @@ settingsRoutes.post("/settings", async (c) => {
 			...Object.fromEntries(
 				Object.entries(writtenTexts).map(([key, v]) => [key, `${v.length} chars`]),
 			),
+			...(resetKeys.length > 0 ? { reset_keys: resetKeys } : {}),
 		},
 	});
 	return c.json({
@@ -240,6 +310,7 @@ settingsRoutes.post("/settings", async (c) => {
 		numbers: writtenNumbers,
 		strings: writtenStrings,
 		texts: writtenTexts,
+		...(resolvedReset ? { reset_keys: resetKeys, resolved: resolvedReset } : {}),
 	});
 });
 

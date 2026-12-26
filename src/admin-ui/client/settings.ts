@@ -274,6 +274,64 @@ export const settingsPage = () => ({
 			this.busy = false;
 		}
 	},
+	discard() {
+		this.flags = { ...this.initialFlags };
+		this.nums = { ...this.initialNums };
+		this.strs = { ...this.initialStrs };
+		this.texts = { ...this.initialTexts };
+		dispatchToast(this, "Changes discarded");
+	},
+	async resetOne(e: Event) {
+		e.preventDefault();
+		e.stopPropagation();
+		const key =
+			(e.currentTarget as HTMLElement | null)?.dataset?.resetKey ?? "";
+		if (!key || this.busy) return;
+		if (
+			!(await confirmDialog(`Reset "${key}" to its env / default value?`))
+		) {
+			return;
+		}
+		if (this.busy) return;
+		this.busy = true;
+		try {
+			const res = await apiFetch<{
+				reset_keys?: string[];
+				resolved?: {
+					flags?: Record<string, boolean>;
+					numbers?: Record<string, number>;
+					strings?: Record<string, string>;
+					texts?: Record<string, string>;
+				};
+			}>(this, "/admin/settings", {
+				method: "POST",
+				body: JSON.stringify({ reset_keys: [key] }),
+			});
+			const r = res.resolved ?? {};
+			if (r.flags && Object.hasOwn(r.flags, key)) {
+				this.flags[key] = Boolean(r.flags[key]);
+				this.initialFlags[key] = Boolean(r.flags[key]);
+			}
+			if (r.numbers && Object.hasOwn(r.numbers, key)) {
+				this.nums[key] = Number(r.numbers[key]);
+				this.initialNums[key] = Number(r.numbers[key]);
+			}
+			if (r.strings && Object.hasOwn(r.strings, key)) {
+				this.strs[key] = String(r.strings[key]);
+				this.initialStrs[key] = String(r.strings[key]);
+			}
+			if (r.texts && Object.hasOwn(r.texts, key)) {
+				this.texts[key] = String(r.texts[key]);
+				this.initialTexts[key] = String(r.texts[key]);
+			}
+			delete this.overridden[key];
+			dispatchToast(this, "Reset to default");
+		} catch (err) {
+			dispatchToast(this, errMessage(err, "Reset failed"), "bad");
+		} finally {
+			this.busy = false;
+		}
+	},
 	async reset() {
 		if (
 			this.busy ||
