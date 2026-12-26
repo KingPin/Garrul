@@ -56,12 +56,16 @@ const commentCard = (
 					: ""
 			}`
 		: "";
+	const modEditedBadge =
+		c.edited_by === "moderator"
+			? ' <span class="pill mod-edited">edited by moderator</span>'
+			: "";
 	return `
 <div class="comment-card">
   <div class="muted fs-xs">${heading}</div>
   <div class="comment-card-head">
     ${authorBlock(c, isAdmin)}
-    <span class="pill ${c.status}">${c.status}</span>
+    <span><span class="pill ${c.status}">${c.status}</span>${modEditedBadge}</span>
   </div>
   <div class="muted fs-xs">
     ${formatTime(c.created_at)} · <a href="${postHref}" title="Filter queue by this post"><code>${escapeHtml(c.post_slug)}</code></a>
@@ -266,11 +270,49 @@ export const renderCommentDetail = (
 	   </div>`;
 
 	const hasOpenReports = reports.some((r) => r.status === "open");
+	const canEdit = comment.status !== "deleted";
 	const detailCfg = dataConfig({
 		id: comment.id,
 		authorId: comment.user_id,
 		banWarning: banAuthorWarning(comment),
+		bodyMd: comment.body_md,
+		editedAt: comment.edited_at,
+		canEdit,
+		hasImages: Boolean(imageOrigin),
 	});
+	const redactToggleBtn = canEdit
+		? `<button type="button" class="secondary" :disabled="busy" :aria-expanded="redactOpen" @click="toggleRedact">Edit / redact</button>`
+		: "";
+	const redactPanel = canEdit
+		? `
+  <div class="mt-2" x-show="redactOpen" x-cloak>
+    <h3>Edit / redact comment</h3>
+    <p class="muted fs-xs">Saving marks this comment as edited by a moderator and blocks the author from editing it back inside the edit window.</p>
+    <div class="mt-2">
+      <textarea x-model="redactBody" rows="6" maxlength="10000" aria-label="Edited comment markdown" class="input-pad w-full"></textarea>
+    </div>
+    <div class="actions mt-2 max-w-none">
+      <button type="button" class="secondary" :disabled="redactBusy" @click="insertRedactedMarker">Insert [redacted by moderator]</button>
+    </div>
+    <div class="mt-2">
+      <label class="muted fs-sm">Reason (optional, saved to audit log)<br>
+        <input type="text" x-model="redactReason" maxlength="300" placeholder="e.g. removed personal information" class="max-w-420 input-pad">
+      </label>
+      <p class="muted fs-xs">Warning: the audit reason is stored in the audit log — never paste redacted personal data or removed text here.</p>
+    </div>
+    <div class="mt-2" x-show="hasImages" x-cloak>
+      <label class="fs-sm">
+        <input type="checkbox" x-model="detachRemovedImages">
+        Delete removed uploaded images (removes from R2 immediately; edge/browser caches may retain bytes until cache TTL expires)
+      </label>
+    </div>
+    <p class="bad fs-sm mt-2" role="alert" x-show="hasRedactError" x-cloak x-text="redactError"></p>
+    <div class="actions mt-2 max-w-none">
+      <button type="button" class="btn-primary" :disabled="redactSaveDisabled" @click="saveRedact">Save edit</button>
+      <button type="button" class="secondary" :disabled="redactBusy" @click="cancelRedact">Cancel</button>
+    </div>
+  </div>`
+		: "";
 	return `
 <a href="${escapeHtml(backUrl)}" class="muted">← back to queue</a>
 <div x-data="commentDetail" data-config="${detailCfg}">
@@ -282,7 +324,8 @@ export const renderCommentDetail = (
       <input type="text" x-model="reason" maxlength="300" placeholder="e.g. spam link farm" class="max-w-420 input-pad">
     </label>
   </div>
-  <div class="actions mt-2 max-w-none">${actionsFor(comment, hasOpenReports)}</div>
+  <div class="actions mt-2 max-w-none">${actionsFor(comment, hasOpenReports)}${redactToggleBtn}</div>
+  ${redactPanel}
   ${banAuthorAction(comment, isAdmin, viewerId)}
 </div>
 

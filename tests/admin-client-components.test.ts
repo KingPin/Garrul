@@ -416,6 +416,72 @@ describe("commentDetail.unbanAuthor", () => {
 		await cd.unbanAuthor();
 		expect(bodies).toEqual([{ url: "/admin/api/users/u42", body: { banned: false } }]);
 	});
+
+	it("toggles redaction panel, inserts marker, saves with expected_edited_at, and surfaces edit_conflict", async () => {
+		const calls: Array<{ url: string; method: string; body: Record<string, unknown> }> = [];
+		let nextStatus = 200;
+		let nextPayload: Record<string, unknown> = { ok: true };
+		globalThis.fetch = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+			calls.push({
+				url: String(url),
+				method: String(init?.method ?? "GET"),
+				body: JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>,
+			});
+			return new Response(JSON.stringify(nextPayload), {
+				status: nextStatus,
+				headers: { "content-type": "application/json" },
+			});
+		}) as typeof fetch;
+
+		const cd = commentDetail();
+		const toasts: Array<{ text: string; kind?: string }> = [];
+		cd.$dispatch = (_ev: string, d?: unknown) => {
+			toasts.push(d as { text: string; kind?: string });
+		};
+		cd.$root = makeRoot({
+			id: "c1",
+			authorId: "u42",
+			bodyMd: "Original body",
+			editedAt: 12345,
+			canEdit: true,
+			hasImages: true,
+		});
+		cd.init();
+		expect(cd.redactOpen).toBe(false);
+		expect(cd.detachRemovedImages).toBe(true);
+
+		cd.toggleRedact();
+		expect(cd.redactOpen).toBe(true);
+		cd.insertRedactedMarker();
+		expect(cd.redactBody).toBe("Original body\n[redacted by moderator]");
+		cd.redactReason = "  Removed PII  ";
+
+		nextStatus = 409;
+		nextPayload = { error: "edit_conflict", edited_at: 99999 };
+		await cd.saveRedact();
+		expect(cd.redactError).toContain("edited elsewhere");
+		expect(calls[0]).toEqual({
+			url: "/admin/api/comments/c1/body",
+			method: "PATCH",
+			body: {
+				body_md: "Original body\n[redacted by moderator]",
+				expected_edited_at: 12345,
+				detach_removed_images: true,
+				reason: "Removed PII",
+			},
+		});
+
+		nextStatus = 200;
+		nextPayload = { ok: true };
+		await cd.saveRedact();
+		expect(cd.redactError).toBe("");
+		expect(toasts.at(-1)?.text).toBe("Comment updated");
+
+		cd.cancelRedact();
+		expect(cd.redactOpen).toBe(false);
+		expect(cd.redactBody).toBe("Original body");
+		expect(cd.redactReason).toBe("");
+	});
 });
 
 describe("queueModal + replyComposer", () => {

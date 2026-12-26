@@ -34,15 +34,97 @@ export const commentDetail = () => ({
 	busy: false,
 	reportsBusy: false,
 	banBusy: false,
+	initialBodyMd: "",
+	editedAt: null as number | null,
+	canEdit: false,
+	hasImages: false,
+	redactOpen: false,
+	redactBody: "",
+	redactReason: "",
+	detachRemovedImages: true,
+	redactBusy: false,
+	redactError: "",
 	init() {
 		const cfg = parseConfig<{
 			id?: string;
 			authorId?: string;
 			banWarning?: string;
+			bodyMd?: string;
+			editedAt?: number | null;
+			canEdit?: boolean;
+			hasImages?: boolean;
 		}>(this.$root);
 		this.id = cfg.id ?? "";
 		this.authorId = cfg.authorId ?? "";
 		if (cfg.banWarning) this.banWarning = cfg.banWarning;
+		this.initialBodyMd = typeof cfg.bodyMd === "string" ? cfg.bodyMd : "";
+		this.redactBody = this.initialBodyMd;
+		this.editedAt = typeof cfg.editedAt === "number" ? cfg.editedAt : null;
+		this.canEdit = Boolean(cfg.canEdit);
+		this.hasImages = Boolean(cfg.hasImages);
+	},
+	get hasRedactError() {
+		return this.redactError !== "";
+	},
+	get redactSaveDisabled() {
+		return this.redactBusy || !this.redactBody.trim();
+	},
+	toggleRedact() {
+		if (!this.canEdit) return;
+		this.redactOpen = !this.redactOpen;
+		if (this.redactOpen) {
+			this.redactError = "";
+		}
+	},
+	cancelRedact() {
+		this.redactOpen = false;
+		this.redactBody = this.initialBodyMd;
+		this.redactReason = "";
+		this.redactError = "";
+		this.detachRemovedImages = true;
+	},
+	insertRedactedMarker() {
+		const marker = "[redacted by moderator]";
+		const cur = this.redactBody.trimEnd();
+		this.redactBody = cur ? `${cur}\n${marker}` : marker;
+	},
+	async saveRedact() {
+		if (this.redactBusy || !this.id || !this.canEdit) return;
+		if (!this.redactBody.trim()) {
+			this.redactError = "Comment body cannot be empty.";
+			return;
+		}
+		this.redactBusy = true;
+		this.redactError = "";
+		const trimmedReason = this.redactReason.trim();
+		const payload: Record<string, unknown> = {
+			body_md: this.redactBody,
+			expected_edited_at: this.editedAt,
+			detach_removed_images: this.detachRemovedImages,
+		};
+		if (trimmedReason) payload.reason = trimmedReason;
+		try {
+			await apiFetch(
+				this,
+				`/admin/api/comments/${encodeURIComponent(this.id)}/body`,
+				{ method: "PATCH", body: JSON.stringify(payload) },
+			);
+			dispatchToast(this, "Comment updated");
+			setTimeout(() => location.reload(), 600);
+		} catch (e) {
+			const code = e instanceof Error ? e.message : "";
+			if (code === "edit_conflict") {
+				this.redactError =
+					"This comment was edited elsewhere. Reload the page to review the latest text before saving.";
+			} else if (code === "comment_deleted") {
+				this.redactError = "This comment was deleted and cannot be edited.";
+			} else {
+				this.redactError = errMessage(e, "Failed to update comment");
+			}
+			dispatchToast(this, this.redactError, "bad");
+		} finally {
+			this.redactBusy = false;
+		}
 	},
 	async act(action: string) {
 		if (this.busy || !this.id || !action) return;

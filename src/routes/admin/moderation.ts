@@ -14,6 +14,7 @@ import {
 	adminBulkApproveAndDismiss,
 	adminBulkUpdateCommentStatus,
 	adminCommentsByHost,
+	adminEditCommentBody,
 	adminGetCommentDetail,
 	adminInsertAudit,
 	adminLatestAuditByTarget,
@@ -50,7 +51,12 @@ import {
 	type ModeratorNoteTarget,
 } from "../../db/queries";
 import { releaseDeletedImages } from "../../lib/image-sweep";
-import { renderMarkdown, validateBody } from "../../lib/markdown";
+import {
+	CURRENT_RENDERER_VERSION,
+	renderMarkdown,
+	renderMarkdownWithImages,
+	validateBody,
+} from "../../lib/markdown";
 import {
 	keepAndResolveReports,
 	moderateComment,
@@ -1101,6 +1107,104 @@ moderationRoutes.post("/api/comments/:id", async (c) => {
 		id: result.id,
 		status: result.status,
 		prev_status: result.prevStatus,
+	});
+});
+
+// Admin/moderator edit or redaction of a live, pending, or spam comment.
+// Refuses deleted comments and enforces optimistic concurrency via optional
+// `expected_edited_at`. Audit row records lengths and image count only.
+moderationRoutes.patch("/api/comments/:id/body", async (c) => {
+	const user = await requireMod(c);
+	if (user instanceof Response) return user;
+	const id = c.req.param("id");
+	const raw = await c.req.json<unknown>().catch(() => null);
+	if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+		return c.json({ error: "invalid_body" }, 400);
+	}
+	const body = raw as Record<string, unknown>;
+	if (typeof body.body_md !== "string") {
+		return c.json({ error: "body_required" }, 400);
+	}
+	const valid = validateBody(body.body_md);
+	if (!valid.ok) {
+		return c.json(
+			{
+				error:
+					valid.key === "err.body.too_long"
+						? "body_too_long"
+						: "body_required",
+				...(valid.max != null ? { max: valid.max } : {}),
+			},
+			400,
+		);
+	}
+	let reason: string | null = null;
+	if (body.reason !== undefined && body.reason !== null) {
+		if (typeof body.reason !== "string") {
+			return c.json({ error: "invalid_body" }, 400);
+		}
+		reason = body.reason.trim().slice(0, 300) || null;
+	}
+	let expectedEditedAt: number | null | undefined;
+	if (body.expected_edited_at !== undefined) {
+		if (
+			body.expected_edited_at === null ||
+			(typeof body.expected_edited_at === "number" &&
+				Number.isInteger(body.expected_edited_at) &&
+				body.expected_edited_at >= 0)
+		) {
+			expectedEditedAt = body.expected_edited_at;
+		} else {
+			return c.json({ error: "invalid_expected_edited_at" }, 400);
+		}
+	}
+	let detachRemovedImages = true;
+	if (body.detach_removed_images !== undefined) {
+		if (typeof body.detach_removed_images !== "boolean") {
+			return c.json({ error: "invalid_body" }, 400);
+		}
+		detachRemovedImages = body.detach_removed_images;
+	}
+
+	const imageOrigin = imageOriginFor(c.env);
+	const rendered = renderMarkdownWithImages(valid.body, { imageOrigin });
+	const result = await adminEditCommentBody({
+		db: c.env.DB,
+		id,
+		adminId: user.id,
+		bodyMd: valid.body,
+		bodyHtml: rendered.html,
+		rendererVersion: CURRENT_RENDERER_VERSION,
+		reason,
+		...(expectedEditedAt !== undefined ? { expectedEditedAt } : {}),
+		detachKeepKeys: detachRemovedImages && imageOrigin ? rendered.keys : null,
+	});
+	if (!result.ok) {
+		if (result.error === "not_found") {
+			return c.json({ error: result.error }, 404);
+		}
+		if (result.error === "edit_conflict") {
+			return c.json(
+				{ error: result.error, edited_at: result.editedAt },
+				409,
+			);
+		}
+		return c.json({ error: result.error }, 409);
+	}
+
+	await bustTreeCache(c.env, c.req.url, result.postSlug);
+	if (result.detachedImages > 0) {
+		const execCtx = tryExecutionCtx(c);
+		const release = releaseDeletedImages(c.env);
+		if (execCtx) execCtx.waitUntil(release);
+		else await release;
+	}
+	return c.json({
+		ok: true,
+		id: result.id,
+		edited_at: result.editedAt,
+		edited_by: result.editedBy,
+		detached_images: result.detachedImages,
 	});
 });
 
