@@ -39,10 +39,37 @@ const statusTitle = (status: 401 | 403 | 404): string => {
 	return "Not found";
 };
 
+export type AccessDeniedOpts = {
+	providers?: ReadonlyArray<{ id: string; label: string }>;
+};
+
 export const accessDeniedHtml = (
 	status: 401 | 403 | 404,
 	message: string,
-): string => `
+	opts: AccessDeniedOpts = {},
+): string => {
+	const providers = status === 401 ? (opts.providers ?? []) : [];
+	const hasProviders = providers.length > 0;
+	const authBox = hasProviders
+		? `
+<div class="card" x-data="adminLogin" @message.window="onAuthMessage">
+  <p class="flex-row">
+    ${providers
+			.map(
+				(p) =>
+					`<button type="button" class="btn" :disabled="busy" data-provider="${escapeHtml(p.id)}" @click="openProvider">Sign in with ${escapeHtml(p.label)}</button>`,
+			)
+			.join("\n    ")}
+    <button type="button" class="secondary" @click="reload">I've signed in — Reload</button>
+  </p>
+  <p class="muted" role="status" x-show="hasStatus" x-cloak x-text="statusText"></p>
+</div>`
+		: "";
+	const hint =
+		status === 403
+			? `<p class="muted">You are signed in, but this account does not have permission to view this page. Admins are auto-promoted on sign-in if their email is in <code>ADMIN_EMAILS</code>.</p>`
+			: `<p class="muted">${hasProviders ? "Or sign in through the comments widget on any page first, then refresh." : "Sign in through the comments widget on any page first, then refresh."} Admins are auto-promoted on sign-in if their email is in <code>ADMIN_EMAILS</code>.</p>`;
+	return `
 <!doctype html>
 <html lang="en">
 <head>
@@ -50,15 +77,16 @@ export const accessDeniedHtml = (
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${statusTitle(status)} — Garrul Admin</title>
 <link rel="stylesheet" href="${ADMIN_CSS_PATH}">
+${hasProviders ? `<script src="${ADMIN_JS_PATH}" defer></script>` : ""}
 </head>
 <body class="standalone-page">
 <h1>${statusTitle(status)}</h1>
 <p>${escapeHtml(message)}</p>
-<p class="muted">Sign in through the comments widget on any page first, then refresh.
-  Admins are auto-promoted on sign-in if their email is in
-  <code>ADMIN_EMAILS</code>.</p>
+${authBox}
+${hint}
 </body>
 </html>`;
+};
 
 export const renderUpdateBanner = (info: UpdateInfo | null): string => {
 	if (!info || !info.behind) return "";

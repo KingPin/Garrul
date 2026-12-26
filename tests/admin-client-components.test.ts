@@ -24,7 +24,7 @@ import {
 	replyComposer,
 } from "../src/admin-ui/client/queue";
 import { settingsPage } from "../src/admin-ui/client/settings";
-import { adminShell } from "../src/admin-ui/client/shell";
+import { adminLogin, adminShell } from "../src/admin-ui/client/shell";
 
 const makeRoot = (config?: unknown, extra: Partial<HTMLElement> = {}): HTMLElement =>
 	({
@@ -1039,6 +1039,60 @@ describe("auditExport + csvEscapeCell", () => {
 		} finally {
 			globalThis.URL = origUrl;
 			globalThis.document = origDoc;
+		}
+	});
+});
+
+describe("adminLogin", () => {
+	it("verifies both event.origin and event.source === popup before reloading", () => {
+		const reload = vi.fn();
+		const origLoc = globalThis.location;
+		globalThis.location = {
+			origin: "https://comments.example.com",
+			reload,
+		} as unknown as Location;
+		try {
+			const popup = { closed: false } as unknown as Window;
+			const other = { closed: false } as unknown as Window;
+			const comp = adminLogin();
+			comp.popup = popup;
+			comp.busy = true;
+
+			// Wrong origin ignored
+			comp.onAuthMessage({
+				origin: "https://evil.example",
+				source: popup,
+				data: { type: "garrul:auth", ok: true },
+			} as unknown as MessageEvent);
+			expect(reload).not.toHaveBeenCalled();
+
+			// Wrong source ignored
+			comp.onAuthMessage({
+				origin: "https://comments.example.com",
+				source: other,
+				data: { type: "garrul:auth", ok: true },
+			} as unknown as MessageEvent);
+			expect(reload).not.toHaveBeenCalled();
+
+			// ok: false resets busy without reloading
+			comp.onAuthMessage({
+				origin: "https://comments.example.com",
+				source: popup,
+				data: { type: "garrul:auth", ok: false },
+			} as unknown as MessageEvent);
+			expect(reload).not.toHaveBeenCalled();
+			expect(comp.busy).toBe(false);
+
+			// Matching origin + source + ok: true reloads
+			comp.popup = popup;
+			comp.onAuthMessage({
+				origin: "https://comments.example.com",
+				source: popup,
+				data: { type: "garrul:auth", ok: true },
+			} as unknown as MessageEvent);
+			expect(reload).toHaveBeenCalledTimes(1);
+		} finally {
+			globalThis.location = origLoc;
 		}
 	});
 });

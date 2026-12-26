@@ -176,11 +176,12 @@ auth.get("/:provider/start", async (c) => {
 	// locally.
 	const rawReturn = c.req.query("return") ?? "";
 	const allowed = parseAllowedOrigins(env.ALLOWED_ORIGINS);
+	const selfOrigin = new URL(c.req.url).origin;
 	let return_origin = "";
 	try {
 		const u = new URL(rawReturn);
 		const candidate = u.origin;
-		if (allowed.has(candidate)) {
+		if (candidate === selfOrigin || allowed.has(candidate)) {
 			return_origin = candidate;
 		}
 	} catch {

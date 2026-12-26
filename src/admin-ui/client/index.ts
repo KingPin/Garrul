@@ -43,6 +43,7 @@ import {
 } from "./queue";
 import { settingsPage } from "./settings";
 import {
+	adminLogin,
 	adminShell,
 	copyIdBtn,
 	embedCopy,
@@ -55,6 +56,7 @@ export const REGISTERED_ALPINE_COMPONENTS: Record<
 	RegisteredAlpineName,
 	() => Record<string, unknown>
 > = {
+	adminLogin,
 	adminShell,
 	updateBanner,
 	toastTray,

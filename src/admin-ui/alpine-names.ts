@@ -5,6 +5,7 @@
  * `tsconfig.json` never needs DOM types.
  */
 export const REGISTERED_ALPINE_NAMES = [
+	"adminLogin",
 	"adminShell",
 	"updateBanner",
 	"toastTray",

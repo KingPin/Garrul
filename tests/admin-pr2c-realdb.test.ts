@@ -5,8 +5,10 @@
  *   - Dashboard 7d/30d/90d range toggle & clickable SVG bar links
  */
 import { describe, expect, it } from "vitest";
+import { Hono } from "hono";
 import { renderAudit } from "../src/admin-ui/pages/audit";
 import { ADMIN_ACTIONS } from "../src/db/queries";
+import { auth } from "../src/routes/auth";
 import { AUDIT_EXPORT_PAGE_SIZE } from "../src/routes/admin/moderation";
 import { ADMIN_ID, adminHarness, MOD_SID } from "./helpers/admin-sqlite";
 
@@ -116,5 +118,46 @@ describe("PR 2c — Audit target links & paginated export", () => {
 			format: "csv",
 			filters: [],
 		});
+	});
+});
+
+describe("PR 2c — 401 direct OAuth popup sign-in", () => {
+	it("shows configured OAuth buttons on 401 HTML, hides them on 403, and allows same-origin return", async () => {
+		const h = adminHarness({
+			GH_CLIENT_ID: "gh_id",
+			GH_CLIENT_SECRET: "gh_secret",
+			JWT_SECRET: "test-jwt-secret-1234567890",
+		});
+
+		const unauth = await h.request("/admin", {
+			headers: { accept: "text/html" },
+			sid: "",
+		});
+		expect(unauth.status).toBe(401);
+		const html401 = await unauth.text();
+		expect(html401).toContain('x-data="adminLogin"');
+		expect(html401).toContain("Sign in with GitHub");
+
+		// Signed-in non-admin gets 403 without OAuth buttons.
+		const forbid = await h.request("/admin/audit", {
+			headers: { accept: "text/html" },
+			sid: MOD_SID,
+		});
+		expect(forbid.status).toBe(403);
+		const html403 = await forbid.text();
+		expect(html403).not.toContain('x-data="adminLogin"');
+		expect(html403).not.toContain("Sign in with GitHub");
+
+		// Verify /api/v1/auth/github/start accepts same-origin return.
+		const app = new Hono();
+		app.route("/api/v1/auth", auth);
+		const startRes = await app.request(
+			"https://comments.example.com/api/v1/auth/github/start?return=https://comments.example.com",
+			{},
+			h.env,
+		);
+		expect(startRes.status).toBe(302);
+		const setCookie = startRes.headers.get("set-cookie") ?? "";
+		expect(setCookie).toContain("=");
 	});
 });
