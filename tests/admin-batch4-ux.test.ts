@@ -106,7 +106,7 @@ describe("#14 Admin UX", () => {
 			emptyQueueFilters,
 			null,
 		);
-		expect(html).toContain('<div class="card queue-card" x-data="queuePage"');
+		expect(html).toContain('<div x-data="queuePage"');
 		expect(html).toContain("&quot;allIds&quot;:[&quot;c1&quot;,&quot;c2&quot;]");
 		expect(html).toContain('@bulk-done.window="onBulkDone"');
 		expect(html).toContain('@keydown.window="onKey"');
