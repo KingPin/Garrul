@@ -11,6 +11,7 @@ import {
 	ADMIN_ACTIONS,
 	AUDIT_TARGET_KINDS,
 	adminBoundedQueueCounts,
+	adminBulkApproveAndDismiss,
 	adminBulkUpdateCommentStatus,
 	adminCommentsByHost,
 	adminGetCommentDetail,
@@ -506,7 +507,50 @@ moderationRoutes.post("/api/comments/bulk", async (c) => {
 		.json<{ ids?: unknown; action?: string }>()
 		.catch(() => null);
 	if (!body) return c.json({ error: "invalid_body" }, 400);
-	const action = body.action as CommentAction | undefined;
+	const action = body.action as CommentAction | "approve_and_dismiss" | undefined;
+	if (!Array.isArray(body.ids)) {
+		return c.json({ error: "invalid_ids" }, 400);
+	}
+	const ids = (body.ids as unknown[]).filter(
+		(x): x is string => typeof x === "string" && x.length > 0,
+	);
+	if (ids.length === 0) return c.json({ error: "empty_ids" }, 400);
+	if (ids.length > BULK_ACTION_LIMIT) {
+		return c.json({ error: "too_many" }, 400);
+	}
+	const execCtx = tryExecutionCtx(c);
+	if (action === "approve_and_dismiss") {
+		const res = await adminBulkApproveAndDismiss(c.env.DB, ids, {
+			adminId: user.id,
+		});
+		for (const slug of new Set(res.changed.map((r) => r.post_slug))) {
+			await bustTreeCache(c.env, c.req.url, slug, undefined, { siteFeeds: false });
+		}
+		if (res.changed.length) await bustSiteFeeds(c.env, c.req.url);
+		if (res.changed.length) {
+			fireWebhooks(
+				c.env,
+				execCtx,
+				res.changed.map((r) => ({
+					event: "comment.approved" as const,
+					comment_id: r.id,
+					post_slug: r.post_slug,
+					user_id: r.user_id,
+					ts: Date.now(),
+				})),
+			);
+		}
+		const touched = Array.from(
+			new Set([...res.changed.map((r) => r.id), ...res.resolvedReports]),
+		);
+		return c.json({
+			ok: true,
+			status: "approved",
+			touched,
+			unchanged: res.unchanged,
+			resolved_reports: res.resolvedReports,
+		});
+	}
 	let newStatus: CommentStatus;
 	switch (action) {
 		case "approve":
@@ -522,16 +566,6 @@ moderationRoutes.post("/api/comments/bulk", async (c) => {
 		default:
 			return c.json({ error: "invalid_action" }, 400);
 	}
-	if (!Array.isArray(body.ids)) {
-		return c.json({ error: "invalid_ids" }, 400);
-	}
-	const ids = (body.ids as unknown[]).filter(
-		(x): x is string => typeof x === "string" && x.length > 0,
-	);
-	if (ids.length === 0) return c.json({ error: "empty_ids" }, 400);
-	if (ids.length > BULK_ACTION_LIMIT) {
-		return c.json({ error: "too_many" }, 400);
-	}
 	const bulkAction: AdminAction =
 		action === "spam"
 			? "bulk.spam"
@@ -543,16 +577,21 @@ moderationRoutes.post("/api/comments/bulk", async (c) => {
 	// A fixed number of D1 queries at any size (D1 allows 50 per invocation on
 	// the Free plan): status + audit in one batch, cache busts on the Cache
 	// API, and one webhook endpoint load for every event.
-	const rows = await adminBulkUpdateCommentStatus(c.env.DB, ids, newStatus, {
-		adminId: user.id,
-		action: bulkAction,
-	});
-	const touched = rows.map((r) => r.id);
-	for (const slug of new Set(rows.map((r) => r.post_slug))) {
+	const { changed, unchanged } = await adminBulkUpdateCommentStatus(
+		c.env.DB,
+		ids,
+		newStatus,
+		{
+			adminId: user.id,
+			action: bulkAction,
+			allowReviveAuthorDeleted: action === "restore",
+		},
+	);
+	const touched = changed.map((r) => r.id);
+	for (const slug of new Set(changed.map((r) => r.post_slug))) {
 		await bustTreeCache(c.env, c.req.url, slug, undefined, { siteFeeds: false });
 	}
-	if (rows.length) await bustSiteFeeds(c.env, c.req.url);
-	const execCtx = tryExecutionCtx(c);
+	if (changed.length) await bustSiteFeeds(c.env, c.req.url);
 	if (newStatus === "deleted" && touched.length) {
 		const release = releaseDeletedImages(c.env);
 		if (execCtx) execCtx.waitUntil(release);
@@ -566,11 +605,11 @@ moderationRoutes.post("/api/comments/bulk", async (c) => {
 				: newStatus === "deleted"
 					? "comment.deleted"
 					: null;
-	if (webhookEvent) {
+	if (webhookEvent && changed.length) {
 		fireWebhooks(
 			c.env,
 			execCtx,
-			rows.map((r) => ({
+			changed.map((r) => ({
 				event: webhookEvent,
 				comment_id: r.id,
 				post_slug: r.post_slug,
@@ -579,7 +618,13 @@ moderationRoutes.post("/api/comments/bulk", async (c) => {
 			})),
 		);
 	}
-	return c.json({ ok: true, status: newStatus, touched });
+	return c.json({
+		ok: true,
+		status: newStatus,
+		touched,
+		unchanged,
+		resolved_reports: [],
+	});
 });
 
 // --------------------------- Moderator replies -----------------------------
