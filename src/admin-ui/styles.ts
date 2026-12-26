@@ -1,24 +1,12 @@
 export const ADMIN_CSP = [
 	"default-src 'self'",
-	// 'unsafe-eval' is required by Alpine.js's x-data expression evaluator
-	// (Alpine compiles directive expressions at runtime). Confined to
-	// /admin/* via this header; the public API + widget pages keep their
-	// stricter CSP.
-	//
-	// 'unsafe-inline' is intentionally absent: Alpine attribute directives
-	// (x-data="...", @click="...") are governed by 'unsafe-eval' not
-	// 'unsafe-inline', and the admin layout has no inline <script> tags.
-	// Alpine is self-hosted at a versioned path under /admin/assets/ so the
-	// admin panel has no third-party script origin.
-	//
-	// static.cloudflareinsights.com is allowed because Cloudflare zones
-	// with Web Analytics enabled auto-inject the RUM beacon into HTML
-	// responses; without this entry the admin page logs a CSP violation
-	// on every load. The beacon POSTs telemetry back to
-	// cloudflareinsights.com (different host), so connect-src lists it too.
-	"script-src 'self' 'unsafe-eval' https://static.cloudflareinsights.com",
-	"style-src 'self' 'unsafe-inline'",
-	"img-src 'self' data: https:",
+	// `@alpinejs/csp` evaluates directives without runtime code generation, and
+	// both JS and CSS are self-hosted at content-hashed `/admin/assets/` paths.
+	// static.cloudflareinsights.com is allowed because Cloudflare zones with
+	// Web Analytics enabled auto-inject the RUM beacon into HTML responses.
+	"script-src 'self' https://static.cloudflareinsights.com",
+	"style-src 'self'",
+	"img-src 'self' https:",
 	"connect-src 'self' https://cloudflareinsights.com",
 	"base-uri 'none'",
 	"form-action 'self'",
@@ -496,6 +484,96 @@ a.tab:focus-visible { outline-offset: -2px; }
   .hamburger { display: inline-flex; }
   .shortcut-strip { display: none; }
 }
+
+/* ── CSP-safe utility & component classes (replaces inline styles) ────── */
+.skip-link { position: fixed; top: -100px; left: 0.75rem; z-index: 200;
+             background: var(--accent); color: var(--accent-fg);
+             padding: 0.5rem 0.9rem; border-radius: var(--radius-sm);
+             font-weight: 600; }
+.skip-link:focus { top: 0.75rem; }
+.standalone-page { max-width: 480px; margin: 4rem auto; padding: 0 1rem; line-height: 1.55; }
+.standalone-page h1 { margin-top: 0; font-size: 1.35rem; }
+.standalone-card { max-width: 440px; margin: 4rem auto; padding: 0 1rem; }
+.standalone-card .card { padding: 1.5rem; }
+.standalone-card h1 { margin-top: 0; font-size: 1.35rem; }
+.standalone-card button { font: inherit; font-weight: 600; padding: 0.6rem 1.2rem;
+                          cursor: pointer; background: var(--accent); color: var(--accent-fg);
+                          border: 0; border-radius: var(--radius-sm); }
+.standalone-card button:hover { filter: brightness(1.06); }
+.standalone-card button:disabled { opacity: 0.6; cursor: not-allowed; }
+.mt-0 { margin-top: 0; }
+.mt-1 { margin-top: 0.25rem; }
+.mt-2 { margin-top: 0.5rem; }
+.mt-3 { margin-top: 0.75rem; }
+.mt-4 { margin-top: 1rem; }
+.mb-1 { margin-bottom: 0.25rem; }
+.mb-2 { margin-bottom: 0.5rem; }
+.my-2 { margin: 0.5rem 0; }
+.my-4 { margin: 1rem 0; }
+.m-0 { margin: 0; }
+.m-0-25 { margin: 0 0 0.25rem; }
+.m-0-5 { margin: 0 0 0.5rem; }
+.chart-lead { margin: -0.4rem 0 0.6rem; font-size: 0.8rem; }
+.fs-2xs { font-size: 0.7rem; }
+.fs-xs { font-size: 0.75rem; }
+.fs-sm { font-size: 0.8rem; }
+.fs-md { font-size: 0.85rem; }
+.fs-lg { font-size: 1.1rem; }
+.text-bad { color: var(--bad); }
+.text-warn { color: var(--warn); }
+.block { display: block; }
+.flex-row { display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap; }
+.flex-row-sm { display: flex; gap: 0.4rem; align-items: center; flex-wrap: wrap; }
+.flex-row-plain { display: flex; gap: 0.5rem; }
+.inline-check { display: inline-flex; gap: 0.3rem; align-items: center; }
+.inline-check-gap { display: inline-flex; gap: 0.4rem; align-items: center; }
+.inline-check-mr { display: inline-flex; gap: 0.3rem; align-items: center; margin-right: 0.8rem; }
+.ml-3 { margin-left: 0.75rem; }
+.fw-normal { font-weight: normal; }
+.fw-bold { font-weight: 600; }
+.cursor-pointer { cursor: pointer; }
+.select-all { user-select: all; }
+.wrap-anywhere { overflow-wrap: anywhere; }
+.w-full { width: 100%; }
+.max-w-none { max-width: none; }
+.max-w-420 { width: 100%; max-width: 420px; }
+.max-w-480 { width: 100%; max-width: 480px; }
+.max-w-560 { width: 100%; max-width: 560px; }
+.input-wide { width: 100%; max-width: 22rem; }
+.input-compact { padding: 0.28rem 0.5rem; font-size: 0.8rem; width: 100%; max-width: 12rem; }
+.input-pad { padding: 0.35rem 0.55rem; }
+.input-pad-lg { padding: 0.4rem 0.6rem; }
+.input-secret { flex: 1; min-width: 0; max-width: 560px; }
+.input-inherit { font: inherit; }
+.textarea-mono { width: 100%; font-family: ui-monospace, monospace; }
+.textarea-mono-tall { width: 100%; min-height: 160px; font-family: ui-monospace, monospace; }
+.textarea-plain { width: 100%; font-family: inherit; }
+.pre-wrap { white-space: pre-wrap; font-size: 0.85rem; }
+.pre-result { background: var(--bg); padding: 0.6rem; border-radius: 4px; font-size: 0.85rem; overflow-x: auto; }
+.avatar-20 { width: 20px; height: 20px; }
+.avatar-40 { width: 40px; height: 40px; }
+.avatar-64 { width: 64px; height: 64px; }
+.card-warn { border-left: 3px solid var(--warn); }
+.card-bad { border-left: 3px solid var(--bad); }
+.pill-private { border-color: var(--accent); color: var(--accent); }
+.details-divider { margin-top: 1rem; border-top: 1px solid var(--border); padding-top: 0.75rem; }
+.card-toggle { background: transparent; border: 0; padding: 0; margin: 0; font: inherit;
+               font-size: 1.05rem; font-weight: 700; color: var(--text);
+               cursor: pointer; display: inline-flex; align-items: center; gap: 0.4rem; }
+.card-toggle:hover { color: var(--accent); }
+.actions-wide { max-width: none; align-items: center; }
+.chart-y-fixed { height: 120px; }
+.chart-y-top { top: 6px; }
+.chart-y-mid { top: 60px; }
+.chart-y-zero { top: 114px; }
+.usage-bar-svg { width: 100%; height: 14px; background: var(--surface-2); border-radius: 3px; }
+.usage-bar-svg .bar-ok { fill: var(--ok); }
+.usage-bar-svg .bar-warn { fill: var(--warn); }
+.usage-bar-svg .bar-bad { fill: var(--bad); }
+.sticky-save-bar { position: sticky; bottom: 0; z-index: 20;
+                   background: var(--surface); border: 1px solid var(--border);
+                   border-radius: var(--radius); padding: 0.7rem 1rem;
+                   box-shadow: var(--shadow-lg); }
 
 @media (max-width: 720px) {
   .topbar { padding: 0 0.75rem; }

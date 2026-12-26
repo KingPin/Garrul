@@ -26,7 +26,8 @@ describe("renderTabs", () => {
 		]);
 		expect(html).toContain('role="tablist"');
 		expect(html).toContain("tab === 'features'");
-		expect(html).toContain("tab = 'display'");
+		expect(html).toContain('data-tab="display"');
+		expect(html).toContain('@click="selectTabFromEl"');
 		expect(html).toContain(">Features</button>");
 	});
 

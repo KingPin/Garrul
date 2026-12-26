@@ -29,14 +29,14 @@ describe("/admin/posts", () => {
 		const adminHtml = await adminRes.text();
 		expect(adminHtml).toContain("blog/first");
 		expect(adminHtml).toContain("blog/second");
-		expect(adminHtml).toContain('@click="openEdit(');
+		expect(adminHtml).toContain('@click="openEditFromEl"');
 		expect(adminHtml).toContain('aria-label="Edit post metadata"');
 
 		const modRes = await h.request("/admin/posts", { sid: MOD_SID });
 		expect(modRes.status).toBe(200);
 		const modHtml = await modRes.text();
 		expect(modHtml).toContain("blog/first");
-		expect(modHtml).not.toContain('@click="openEdit(');
+		expect(modHtml).not.toContain('@click="openEditFromEl"');
 		expect(modHtml).not.toContain('aria-label="Edit post metadata"');
 	});
 
@@ -137,9 +137,9 @@ describe("/admin/posts", () => {
 		expect(json.post.published_at).toBe(exactTs);
 
 		const html = await (await h.request("/admin/posts")).text();
-		expect(html).toContain("this.initialEdit = { title, url, published_at };");
-		expect(html).toContain("if (this.edit.published_at !== this.initialEdit.published_at)");
-		expect(html).toContain("if (Object.keys(body).length === 1)");
+		expect(html).toContain('x-data="postsPage"');
+		expect(html).toContain('@submit.prevent="saveEdit"');
+		expect(html).toContain('data-slug="blog/first"');
 	});
 
 	it("rejects out-of-range published_at and safely renders pre-existing invalid timestamps", async () => {

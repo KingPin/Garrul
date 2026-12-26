@@ -47,7 +47,7 @@ describe("GET /admin/usage with a token", () => {
 			JSON.stringify(snapshot),
 		);
 		const html = await usagePage(h);
-		expect(html).toContain("<h2 style=\"margin-top:0\">Cloudflare usage</h2>");
+		expect(html).toContain('<h2 class="mt-0">Cloudflare usage</h2>');
 		expect(html).toContain("2026-01-02 03:04 UTC");
 		expect(html).not.toContain("token error");
 	});

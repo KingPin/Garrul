@@ -31,24 +31,17 @@ import {
 	renderTabs,
 	renderTextarea,
 } from "../controls";
-import { escapeHtml, jsLiteralRaw } from "../escape";
+import { dataConfig, escapeHtml } from "../escape";
 
 // Glyph + English label per kind, seeded into Alpine for the chip lists.
-// English only, like the rest of the admin UI; derived from the vocabulary so
-// a new kind shows up here without an edit.
-const VOCAB_SEED = JSON.stringify(
-	Object.fromEntries(
-		REACTION_KINDS.map((r) => [r.kind, { emoji: r.emoji, label: EN[r.labelKey] as string }]),
-	),
+const VOCAB_SEED = Object.fromEntries(
+	REACTION_KINDS.map((r) => [r.kind, { emoji: r.emoji, label: EN[r.labelKey] as string }]),
 );
 
-// One surface's chip list. The canonical value stays the comma-joined string
-// in texts.<key> (the hidden input), so save() posts it like any text setting
-// and the server's strict check (canonicalReactionKinds) is the only gate.
 const renderKindChips = (key: ReactionKindsKey, label: string, help: string): string => `
 <div class="field-stack">
   <span class="field-text">
-    <strong>${escapeHtml(label)} <span class="pill override-pill" x-show="overridden['${key}']" x-cloak title="Overridden in database (takes precedence over env/default)">overridden</span></strong>
+    <strong>${escapeHtml(label)} <span class="pill override-pill" x-show="isOverridden('${key}')" x-cloak title="Overridden in database (takes precedence over env/default)">overridden</span></strong>
     <span class="muted">${help}</span>
   </span>
   <input type="hidden" name="${key}" x-model="texts.${key}">
@@ -57,18 +50,18 @@ const renderKindChips = (key: ReactionKindsKey, label: string, help: string): st
       <li class="kind-chip">
         <label>
           <input type="checkbox" :checked="kindOn('${key}', kind)"
-                 :disabled="kindOn('${key}', kind) &amp;&amp; kindsOf('${key}').length === 1"
+                 :disabled="kindDisabled('${key}', kind)"
                  @change="toggleKind('${key}', kind)">
-          <span aria-hidden="true" x-text="vocab[kind].emoji"></span>
-          <span x-text="vocab[kind].label"></span>
+          <span aria-hidden="true" x-text="kindEmoji(kind)"></span>
+          <span x-text="kindLabel(kind)"></span>
         </label>
         <button type="button" class="btn-secondary" x-show="kindOn('${key}', kind)"
-                :disabled="kindsOf('${key}').indexOf(kind) === 0"
-                :aria-label="'Move ' + vocab[kind].label + ' earlier'"
+                :disabled="kindIsFirst('${key}', kind)"
+                :aria-label="kindEarlierLabel(kind)"
                 @click="moveKind('${key}', kind, -1)">↑</button>
         <button type="button" class="btn-secondary" x-show="kindOn('${key}', kind)"
-                :disabled="kindsOf('${key}').indexOf(kind) === kindsOf('${key}').length - 1"
-                :aria-label="'Move ' + vocab[kind].label + ' later'"
+                :disabled="kindIsLast('${key}', kind)"
+                :aria-label="kindLaterLabel(kind)"
                 @click="moveKind('${key}', kind, 1)">↓</button>
       </li>
     </template>
@@ -556,197 +549,32 @@ export const renderSettings = (
 		"Which emoji the article bar offers, left to right. Each shows with its label, so a long list wraps onto more lines. Only used while Page reactions is on.",
 	);
 
-	const initial = JSON.stringify(
-		Object.fromEntries(ALL_FLAG_META.map((f) => [f.key, flags[f.key]])),
-	);
-	// Seed the whole resolved numbers object so keys surfaced as non-stepper
-	// controls (auto_close_at, via the date picker) round-trip on save too.
-	const numInitial = JSON.stringify(numbers);
-	const strInitial = JSON.stringify(strings);
-	// The other three seeds get away with bare JSON.stringify because their
-	// values cannot be arbitrary: booleans, clamped numbers, and strings the
-	// handler whitelists. A text setting is whatever the operator typed, so it
-	// goes through jsLiteralRaw like every other free-form value embedded in an
-	// x-data blob — JSON.stringify leaves U+2028/U+2029 raw, and those are line
-	// terminators that end the string literal inside the Alpine expression.
-	const textInitial = `{${TEXT_KEYS.map(
-		// Reaction lists seed from the lenient read, not the raw row: one junk
-		// stored kind would otherwise fail every unrelated save with a 400.
-		(k) =>
-			`${jsLiteralRaw(k)}:${jsLiteralRaw(isReactionKindsKey(k) ? reactionKinds(texts, k).join(",") : texts[k])}`,
-	).join(",")}}`;
-
-	const overriddenMap = JSON.stringify(
-		Object.fromEntries([...overriddenKeys].map((k) => [k, true])),
-	);
-	const validTabs = JSON.stringify(TABS.map((t) => t.id));
+	const cfg = dataConfig({
+		validTabs: TABS.map((t) => t.id),
+		flags: Object.fromEntries(ALL_FLAG_META.map((f) => [f.key, flags[f.key]])),
+		nums: numbers,
+		strs: strings,
+		texts: Object.fromEntries(
+			TEXT_KEYS.map((k) => [
+				k,
+				isReactionKindsKey(k) ? reactionKinds(texts, k).join(",") : texts[k],
+			]),
+		),
+		overridden: Object.fromEntries([...overriddenKeys].map((k) => [k, true])),
+		vocab: VOCAB_SEED,
+		hasFormTsSecret,
+		maxBlocklistTerms: MAX_TERMS,
+	});
 
 	return `
-<div x-data="{
-  validTabs: ${escapeHtml(validTabs)},
-  tab: 'features',
-  busy: false,
-  flags: ${escapeHtml(initial)},
-  nums: ${escapeHtml(numInitial)},
-  strs: ${escapeHtml(strInitial)},
-  texts: ${escapeHtml(textInitial)},
-  initialFlags: ${escapeHtml(initial)},
-  initialNums: ${escapeHtml(numInitial)},
-  initialStrs: ${escapeHtml(strInitial)},
-  initialTexts: ${escapeHtml(textInitial)},
-  overridden: ${escapeHtml(overriddenMap)},
-  vocab: ${escapeHtml(VOCAB_SEED)},
-  init() {
-    this.syncTabFromHash();
-    this.$watch('tab', (v) => {
-      if (location.hash.slice(1) !== v) history.replaceState(null, '', '#' + v);
-    });
-  },
-  syncTabFromHash() {
-    const h = (location.hash || '').slice(1);
-    if (this.validTabs.includes(h)) this.tab = h;
-  },
-  diffGroup(cur, init) {
-    const out = {};
-    for (const k of Object.keys(cur)) {
-      if (cur[k] !== init[k]) out[k] = cur[k];
-    }
-    return out;
-  },
-  changedPayload() {
-    const payload = {};
-    const f = this.diffGroup(this.flags, this.initialFlags);
-    const n = this.diffGroup(this.nums, this.initialNums);
-    const s = this.diffGroup(this.strs, this.initialStrs);
-    const t = this.diffGroup(this.texts, this.initialTexts);
-    if (Object.keys(f).length) payload.flags = f;
-    if (Object.keys(n).length) payload.numbers = n;
-    if (Object.keys(s).length) payload.strings = s;
-    if (Object.keys(t).length) payload.texts = t;
-    return payload;
-  },
-  get dirty() { return Object.keys(this.changedPayload()).length > 0; },
-  // The enabled kinds for one surface, parsed from its comma-joined text
-  // value. hasOwnProperty, not 'in': a hand-edited row naming 'constructor'
-  // must not reach vocab[kind].emoji.
-  kindsOf(key) {
-    return this.texts[key].split(',').map((k) => k.trim())
-      .filter((k, i, a) => Object.prototype.hasOwnProperty.call(this.vocab, k) && a.indexOf(k) === i);
-  },
-  kindOn(key, kind) { return this.kindsOf(key).includes(kind); },
-  // Enabled kinds in their saved order, then the rest in vocabulary order.
-  chipOrder(key) {
-    const on = this.kindsOf(key);
-    return [...on, ...Object.keys(this.vocab).filter((k) => !on.includes(k))];
-  },
-  toggleKind(key, kind) {
-    const l = this.kindsOf(key);
-    const i = l.indexOf(kind);
-    if (i === -1) l.push(kind);
-    else if (l.length > 1) l.splice(i, 1);
-    this.texts[key] = l.join(',');
-  },
-  moveKind(key, kind, d) {
-    const l = this.kindsOf(key);
-    const i = l.indexOf(kind);
-    const j = i + d;
-    if (i === -1 || j < 0 || j >= l.length) return;
-    [l[i], l[j]] = [l[j], l[i]];
-    this.texts[key] = l.join(',');
-  },
-  hasFormTsSecret: ${hasFormTsSecret},
-  // Deliberately just a line count, not a re-implementation of the matcher's
-  // parse rules: a second copy of the grammar in Alpine would drift from the
-  // server's, and the number an operator actually wants is 'did my paste land'.
-  // Single quotes, not double: this whole blob is one double-quoted HTML
-  // attribute, so a double quote typed anywhere in it — comments included —
-  // ends the attribute early and dumps the rest onto the page as text.
-  get blocklistTermCount() {
-    return this.texts.spam_blocklist
-      .split('\\n')
-      .filter((l) => l.trim() !== '' && !l.trim().startsWith('#')).length;
-  },
-  // Friendly proxy over the epoch-ms auto_close_at: the date picker reads/writes
-  // a YYYY-MM-DD string; the canonical value stays the number in nums. Empty
-  // string clears it to 0 (disabled). End-of-day UTC so the chosen date is fully
-  // included before the sunset trips.
-  get autoCloseDate() {
-    return this.nums.auto_close_at
-      ? new Date(this.nums.auto_close_at).toISOString().slice(0, 10)
-      : '';
-  },
-  set autoCloseDate(v) {
-    this.nums.auto_close_at = v ? Date.parse(v + 'T23:59:59Z') : 0;
-  },
-  async save() {
-    if (this.busy) return;
-    const payload = this.changedPayload();
-    if (Object.keys(payload).length === 0) return;
-    this.busy = true;
-    try {
-      const r = await fetch('/admin/settings', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify(payload),
-      });
-      this.checkAuth(r);
-      if (!r.ok) {
-        const j = await r.json().catch(() => ({}));
-        throw new Error(j.error || ('Save failed: ' + r.status));
-      }
-      const saved = await r.json().catch(() => ({}));
-      const apply = (group, cur, init) => {
-        const sent = payload[group] || {};
-        const got = saved[group] || {};
-        for (const k of Object.keys(sent)) {
-          const v = Object.prototype.hasOwnProperty.call(got, k) ? got[k] : sent[k];
-          if (cur[k] === sent[k]) cur[k] = v;
-          init[k] = v;
-          this.overridden[k] = true;
-        }
-      };
-      apply('flags', this.flags, this.initialFlags);
-      apply('numbers', this.nums, this.initialNums);
-      apply('strings', this.strs, this.initialStrs);
-      apply('texts', this.texts, this.initialTexts);
-      this.$dispatch('toast', { text: 'Settings saved' });
-    } catch (err) {
-      this.$dispatch('toast', { text: err.message || 'Save failed', kind: 'bad' });
-    } finally {
-      this.busy = false;
-    }
-  },
-  async reset() {
-    if (!confirm('Clear all runtime overrides and fall back to env vars / defaults?')) return;
-    this.busy = true;
-    try {
-      const r = await fetch('/admin/settings', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ reset: true }),
-      });
-      this.checkAuth(r);
-      if (!r.ok) {
-        const j = await r.json().catch(() => ({}));
-        throw new Error(j.error || ('Reset failed: ' + r.status));
-      }
-      this.initialFlags = { ...this.flags };
-      this.initialNums = { ...this.nums };
-      this.initialStrs = { ...this.strs };
-      this.initialTexts = { ...this.texts };
-      this.$dispatch('toast', { text: 'Reset to defaults' });
-      setTimeout(() => location.reload(), 300);
-    } catch (err) {
-      this.$dispatch('toast', { text: err.message || 'Reset failed', kind: 'bad' });
-      this.busy = false;
-    }
-  },
-}" @hashchange.window="syncTabFromHash()"
-   @beforeunload.window="if (dirty) { $event.preventDefault(); $event.returnValue = ''; }">
+<div x-data="settingsPage"
+     data-config="${cfg}"
+     @hashchange.window="syncTabFromHash"
+     @beforeunload.window="onBeforeUnload">
   ${renderTabs("tab", TABS)}
 
-  <form @submit.prevent="save()">
-    <div id="panel-features" role="tabpanel" aria-labelledby="tab-features" x-show="tab === 'features'">
+  <form @submit.prevent="save">
+    <div id="panel-features" role="tabpanel" aria-labelledby="tab-features" x-show="isFeatures" x-cloak>
     <div class="card">
       <h2>Features</h2>
       <p class="muted">Toggle features without a redeploy. A toggle here overrides
@@ -759,7 +587,7 @@ export const renderSettings = (
     </div>
     </div>
 
-    <div id="panel-display" role="tabpanel" aria-labelledby="tab-display" x-show="tab === 'display'" x-cloak>
+    <div id="panel-display" role="tabpanel" aria-labelledby="tab-display" x-show="isDisplay" x-cloak>
     <div class="card">
       <h2>Display &amp; pagination</h2>
       <p class="muted">Control how many comments load at once and how nested
@@ -771,7 +599,7 @@ export const renderSettings = (
     </div>
     </div>
 
-    <div id="panel-moderation" role="tabpanel" aria-labelledby="tab-moderation" x-show="tab === 'moderation'" x-cloak>
+    <div id="panel-moderation" role="tabpanel" aria-labelledby="tab-moderation" x-show="isModeration" x-cloak>
     <div class="card">
       <h2>Moderation</h2>
       <p class="muted">The edit window, thread auto-close and community
@@ -782,12 +610,12 @@ export const renderSettings = (
       ${modNumberInputs}
       <div class="field-row">
         <span class="field-control">
-          <input type="date" x-model="autoCloseDate">
-          <button type="button" class="secondary" @click="autoCloseDate = ''"
-                  x-show="nums.auto_close_at">Clear</button>
+          <input id="setting-auto_close_at_date" type="date" x-model="autoCloseDate">
+          <button type="button" class="secondary" @click="clearAutoClose"
+                  x-show="hasAutoCloseAt" x-cloak>Clear</button>
         </span>
         <span class="field-text">
-          <strong>Close all threads on <span class="pill override-pill" x-show="overridden['auto_close_at']" x-cloak title="Overridden in database (takes precedence over env/default)">overridden</span></strong>
+          <label for="setting-auto_close_at_date"><strong>Close all threads on <span class="pill override-pill" x-show="isOverridden('auto_close_at')" x-cloak title="Overridden in database (takes precedence over env/default)">overridden</span></strong></label>
           <span class="muted">Instance-wide sunset: once this date passes, no
           thread accepts new comments. Leave empty to disable. Takes effect
           within a few minutes of the date passing.</span>
@@ -818,15 +646,15 @@ export const renderSettings = (
       ${spamNumberInputs}
       ${aiModelSelect}
       ${decisionsModelTextarea}
-      <p class="muted" x-show="nums.spam_honeypot_min_ms > 0 && !hasFormTsSecret" x-cloak>
+      <p class="muted" x-show="showHoneypotInactive" x-cloak>
       <strong>Fill-time check is inactive.</strong> It needs
       <code>SPAM_FORM_TS_SECRET</code> to sign the form timestamp — without it an
       unsigned time is trivially forged, so the check is skipped. Set the secret
       with <code>wrangler secret put SPAM_FORM_TS_SECRET</code> and redeploy.</p>
       ${blocklistTextarea}
-      <p class="muted" x-show="blocklistTermCount > 0" x-cloak>
+      <p class="muted" x-show="hasBlocklistTerms" x-cloak>
       <span x-text="blocklistTermCount"></span> term(s).
-      <span x-show="blocklistTermCount > ${MAX_TERMS}"><strong>Only the first
+      <span x-show="blocklistOverCap" x-cloak><strong>Only the first
       ${MAX_TERMS} are checked</strong> — the rest are ignored.</span></p>
       <p class="muted">Clearing the box saves an <em>empty</em> list, which is not
       the same as never having set one: it overrides whatever
@@ -874,19 +702,19 @@ export const renderSettings = (
     </div>
     </div>
 
-    <p class="settings-actions" x-show="tab !== 'config'">
-      <button type="submit" class="btn-primary" :disabled="busy || !dirty">Save settings</button>
+    <p class="settings-actions" x-show="notConfig" x-cloak>
+      <button type="submit" class="btn-primary" :disabled="saveDisabled">Save settings</button>
       <span class="pill pending" x-show="dirty" x-cloak>Unsaved changes</span>
     </p>
   </form>
 
-  <details class="card danger-card" x-show="tab !== 'config'">
-    <summary style="cursor:pointer;font-weight:600">Reset all overrides…</summary>
-    <p class="muted" style="margin-top:0.5rem">Clears <strong>every</strong> database override across Features, Display, and Moderation so environment variables and built-in defaults apply again.</p>
-    <button type="button" class="bad" @click="reset()" :disabled="busy">Reset all to defaults</button>
+  <details class="card danger-card" x-show="notConfig" x-cloak>
+    <summary class="cursor-pointer fw-bold">Reset all overrides…</summary>
+    <p class="muted mt-2">Clears <strong>every</strong> database override across Features, Display, and Moderation so environment variables and built-in defaults apply again.</p>
+    <button type="button" class="bad" @click="reset" :disabled="busy">Reset all to defaults</button>
   </details>
 
-  <div class="card" id="panel-config" role="tabpanel" aria-labelledby="tab-config" x-show="tab === 'config'" x-cloak>
+  <div class="card" id="panel-config" role="tabpanel" aria-labelledby="tab-config" x-show="isConfig" x-cloak>
     <h2>Configuration</h2>
     <p class="muted">These remain environment variables. Change them with
     <code>wrangler secret put NAME</code> (or edit <code>wrangler.toml</code>

@@ -116,12 +116,12 @@ describe("POST /admin/api/comments/:id — pin/unpin", () => {
 describe("admin UI — pin buttons", () => {
 	it("detail page offers Pin, then Unpin, and nothing on a reply", async () => {
 		const { h, act } = seeded();
-		expect(await (await h.request("/admin/comments/a")).text()).toContain("act('pin')");
+		expect(await (await h.request("/admin/comments/a")).text()).toContain('data-action="pin"');
 		await act("a", "pin");
-		expect(await (await h.request("/admin/comments/a")).text()).toContain("act('unpin')");
+		expect(await (await h.request("/admin/comments/a")).text()).toContain('data-action="unpin"');
 		const reply = await (await h.request("/admin/comments/r")).text();
-		expect(reply).not.toContain("act('pin')");
-		expect(reply).not.toContain("act('unpin')");
+		expect(reply).not.toContain('data-action="pin"');
+		expect(reply).not.toContain('data-action="unpin"');
 	});
 
 	it("queue rows for approved top-level comments carry a Pin button", async () => {

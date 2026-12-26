@@ -57,10 +57,10 @@ export const barChartSvg = (points: TimelinePoint[]): string => {
 		.join("");
 	return `
 <div class="chart-wrap">
-  <div class="chart-y" style="height:${h}px">
-    <span style="top:${pad}px">${axisValue(max)}</span>
-    <span style="top:${midY}px">${axisValue(max / 2)}</span>
-    <span style="top:${h - pad}px">0</span>
+  <div class="chart-y chart-y-fixed">
+    <span class="chart-y-top">${axisValue(max)}</span>
+    <span class="chart-y-mid">${axisValue(max / 2)}</span>
+    <span class="chart-y-zero">0</span>
   </div>
   <div class="chart-plot">
     <svg class="chart" viewBox="0 0 ${w} ${h}" width="100%" height="${h}" preserveAspectRatio="none" role="img" aria-label="Comments per day, ${escapeHtml(first?.day ?? "")} to ${escapeHtml(last?.day ?? "")}, peak ${max} per day">

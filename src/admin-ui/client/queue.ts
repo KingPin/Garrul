@@ -549,12 +549,25 @@ export const queueRow = () => ({
 			this.busy = false;
 		}
 	},
+	async togglePin(e: Event) {
+		const btn = e.currentTarget as HTMLElement | null;
+		const id = btn?.dataset?.id || this.id;
+		const action = btn?.dataset?.action ?? "";
+		if (!id || (action !== "pin" && action !== "unpin") || this.busy) return;
+		this.busy = true;
+		try {
+			await actComment(this, id, action);
+			location.reload();
+		} catch (err) {
+			dispatchToast(this, errMessage(err), "bad");
+		} finally {
+			this.busy = false;
+		}
+	},
 	replyFromRow() {
 		if (!this.id) return;
-		const card = this.$root.closest(".queue-card") as HTMLElement | null;
 		const name = this.$root.dataset.authorName ?? "";
 		const post = this.$root.dataset.postTitle ?? "";
-		void card;
 		this.$dispatch("open-reply", { id: this.id, name, post });
 	},
 });

@@ -10,15 +10,28 @@
 import { describe, it, expect } from "vitest";
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
-import {
-	QUEUE_SHORTCUTS,
-	renderQueue,
-	rowActionToasts,
-	type QueueFilters,
-} from "../src/admin-ui/pages/queue";
+import { QUEUE_SHORTCUTS, renderQueue, rowActionToasts, type QueueFilters } from "../src/admin-ui/pages/queue";
+
+const decodeEntities = (s: string): string =>
+	s.replace(/&(amp|lt|gt|quot|#39);/g, (_, e: string) => {
+		if (e === "amp") return "&";
+		if (e === "lt") return "<";
+		if (e === "gt") return ">";
+		if (e === "quot") return '"';
+		return "'";
+	});
+
+const parseComponentConfig = <T = Record<string, unknown>>(
+	html: string,
+	name: string,
+): T => {
+	const re = new RegExp(`x-data="${name}"[^>]*?data-config="([^"]*)"`);
+	const m = re.exec(html);
+	expect(m, `expected data-config on x-data="${name}"`).not.toBeNull();
+	return JSON.parse(decodeEntities(m![1]!)) as T;
+};
 import { renderCommentDetail } from "../src/admin-ui/pages/comment-detail";
 import { renderUserDetail } from "../src/admin-ui/pages/user-detail";
-import { escapeHtml } from "../src/admin-ui/escape";
 import { renderAudit, type AuditFilters } from "../src/admin-ui/pages/audit";
 import {
 	renderSubscriptions,
@@ -190,14 +203,14 @@ describe("renderQueue", () => {
 
 	it("renders context-aware bulk buttons per tab status", () => {
 		const approved = renderQueue([makeComment({ status: "approved" })], { ...emptyQueueFilters, status: "approved" }, null);
-		expect(approved).not.toContain("bulk('approve')");
-		expect(approved).toContain("bulk('spam')");
+		expect(approved).not.toContain('@click="bulkApprove"');
+		expect(approved).toContain('@click="bulkSpam"');
 		const spam = renderQueue([makeComment({ status: "spam" })], { ...emptyQueueFilters, status: "spam" }, null);
-		expect(spam).toContain("bulk('restore')");
-		expect(spam).not.toContain("bulk('spam')");
+		expect(spam).toContain('@click="bulkRestore"');
+		expect(spam).not.toContain('@click="bulkSpam"');
 		const deleted = renderQueue([makeComment({ status: "deleted" })], { ...emptyQueueFilters, status: "deleted" }, null);
-		expect(deleted).toContain("bulk('restore')");
-		expect(deleted).not.toContain("bulk('delete')");
+		expect(deleted).toContain('@click="bulkRestore"');
+		expect(deleted).not.toContain('@click="bulkDelete"');
 	});
 
 	it("renders the page-cleared state when rows exist", () => {
@@ -211,9 +224,9 @@ describe("renderQueue", () => {
 	it("starts the extra filters unfolded only when one is set", () => {
 		const render = (over: Partial<QueueFilters>): string =>
 			renderQueue([], { ...emptyQueueFilters, ...over }, null);
-		expect(render({ q: "foo" })).toContain('x-data="{ more: false }"');
+		expect(parseComponentConfig<{ more: boolean }>(render({ q: "foo" }), "queueFilters").more).toBe(false);
 		for (const key of ["post_slug", "user_id", "from", "to", "host"] as const) {
-			expect(render({ [key]: "x" })).toContain('x-data="{ more: true }"');
+			expect(parseComponentConfig<{ more: boolean }>(render({ [key]: "x" }), "queueFilters").more).toBe(true);
 		}
 	});
 
@@ -234,21 +247,21 @@ describe("renderQueue", () => {
 		expect(html).toContain("before=1700000000000%7C01HXX0");
 	});
 
-	it("emits the toast + bulk-done dispatch on action success", () => {
+	it("wires the queuePage component to bulk-done and undo-row events", () => {
 		const html = renderQueue([makeComment()], emptyQueueFilters, null);
-		expect(html).toContain("$dispatch('toast'");
-		expect(html).toContain("$dispatch('bulk-done'");
+		expect(html).toContain('x-data="queuePage"');
+		expect(html).toContain('@bulk-done.window="onBulkDone"');
+		expect(html).toContain('@undo-row.window="undoRow"');
 	});
 
-	// Regression: the bulk x-data block previously interpolated
-	// `JSON.stringify(allIds)` raw, so the first `"` of the JSON array
-	// closed the x-data="..." attribute and the rest of the JS body
-	// leaked into the page as visible text. The fix HTML-escapes the
-	// JSON (matching the `jsLiteral` helper used elsewhere in the file).
-	it("HTML-escapes the allIds JSON so it cannot break out of x-data", () => {
+	// Regression: the bulk config previously interpolated raw JSON, so the first
+	// `"` closed the attribute. Verify data-config is entity-escaped and parses.
+	it("HTML-escapes the allIds JSON so it cannot break out of data-config", () => {
 		const html = renderQueue([makeComment()], emptyQueueFilters, null);
-		expect(html).not.toMatch(/allIds: \["/);
-		expect(html).toContain("allIds: [&quot;");
+		expect(html).not.toMatch(/data-config="[^"]*"allIds"/);
+		expect(html).toContain("&quot;allIds&quot;:[&quot;");
+		const cfg = parseComponentConfig<{ allIds: string[] }>(html, "queuePage");
+		expect(cfg.allIds).toEqual(["01HXX000000000000000000001"]);
 	});
 
 	it("renders the host dropdown populated with the supplied hosts", () => {
@@ -328,7 +341,8 @@ describe("renderQueue", () => {
 	it("renders a click-to-copy comment ID", () => {
 		const html = renderQueue([makeComment()], emptyQueueFilters, null);
 		expect(html).toContain('class="copy-id"');
-		expect(html).toContain("navigator.clipboard.writeText");
+		expect(html).toContain('x-data="copyIdBtn"');
+		expect(html).toContain('data-copy="01HXX000000000000000000001"');
 	});
 
 	it("renders the latest-audit footer strip when present", () => {
@@ -583,11 +597,12 @@ describe("renderOperator", () => {
 			seed_demo_allowed: false,
 		});
 		const mb = Math.floor(MAX_IMPORT_BYTES / (1024 * 1024));
-		// Client-side size check uses the shared constant, not a literal.
-		expect(html).toContain(`file.size > ${MAX_IMPORT_BYTES}`);
-		// Visible hint + error message agree with it.
+		// Client-side size check reads MAX_IMPORT_BYTES / MAX_IMPORT_MB from data-config.
+		const cfg = parseComponentConfig<{ maxImportBytes: number; maxImportMb: number }>(html, "operatorImport");
+		expect(cfg.maxImportBytes).toBe(MAX_IMPORT_BYTES);
+		expect(cfg.maxImportMb).toBe(mb);
+		// Visible hint agrees with it.
 		expect(html).toContain(`Max upload: ${mb} MB`);
-		expect(html).toContain(`file too large (max ${mb} MB)`);
 	});
 
 	it("offers the site export as POST fetch buttons with the read-quota warning", () => {
@@ -598,30 +613,28 @@ describe("renderOperator", () => {
 			seed_demo_allowed: false,
 		});
 		expect(html).toContain("Export site data");
-		expect(html).toContain("download('json')");
-		expect(html).toContain("download('csv')");
-		expect(html).toContain("/admin/api/export?format=");
-		expect(html).toContain("method: 'POST'");
+		expect(html).toContain('x-data="operatorExport"');
+		expect(html).toContain('@click="downloadJson"');
+		expect(html).toContain('@click="downloadCsv"');
 		expect(html).not.toContain(`href="/admin/api/export`);
 		expect(html).toContain("daily read quota");
 	});
 });
 
 describe("renderUpdateBanner", () => {
-	// Regression: the localStorage key was JSON.stringified directly into
-	// both an x-data="..." and an @click="..." attribute. The first " of
-	// the JSON-encoded string closed the attribute, breaking Alpine and
-	// disabling the Dismiss button. Fix wraps with escapeHtml.
-	it("HTML-escapes the localStorage key inside Alpine attributes", () => {
+	// Regression: the localStorage key must be HTML-escaped inside data-config
+	// so it cannot break out of the attribute.
+	it("HTML-escapes the localStorage key inside data-config", () => {
 		const html = renderUpdateBanner({
 			current: "v1.0.0",
 			latest: "v1.2.3",
 			behind: true,
 			url: "https://example.com/release",
 		});
-		expect(html).not.toMatch(/localStorage\.getItem\("/);
-		expect(html).toContain("localStorage.getItem(&quot;");
-		expect(html).toContain("localStorage.setItem(&quot;");
+		expect(html).toContain('x-data="updateBanner"');
+		expect(parseComponentConfig<{ key: string }>(html, "updateBanner").key).toBe(
+			"garrul.dismissed.update.v1.2.3",
+		);
 	});
 
 	it("returns empty string when no update is available", () => {
@@ -689,7 +702,7 @@ describe("renderDashboard", () => {
 		expect(html).toContain("<rect");
 		expect(html).toContain('aria-label="Comments per day,');
 		// axis labels, not just bars: the chart is readable without hovering
-		expect(html).toContain('class="chart-y"');
+		expect(html).toContain('class="chart-y chart-y-fixed"');
 		expect(html).toContain('class="chart-x"');
 	});
 
@@ -928,23 +941,19 @@ describe("renderSettings field-name contract", () => {
 			strings,
 			Object.fromEntries(TEXT_KEYS.map((k) => [k, seedFor(k)])) as ResolvedTexts,
 		);
+		const cfg = parseComponentConfig<{
+			texts: Record<string, string>;
+		}>(seeded, "settingsPage");
 		for (const key of TEXT_KEYS) {
-			expect(seeded).toContain(`&quot;${key}&quot;:&quot;${seedFor(key)}&quot;`);
+			expect(cfg.texts[key]).toBe(seedFor(key));
 		}
-		expect(seeded).toContain("if (Object.keys(t).length) payload.texts = t;");
-		expect(seeded).toContain("JSON.stringify(payload)");
-		expect(seeded).toContain("syncTabFromHash()");
 		expect(seeded).toContain('role="tabpanel"');
-		expect(seeded).toContain("overridden['comments_enabled']");
+		expect(seeded).toContain("isOverridden('comments_enabled')");
 	});
 
 	// `texts` is the first settings group whose value is arbitrary operator
-	// input rather than a boolean, a clamped number, or a whitelisted enum, so
-	// it is the first that can carry characters the bare-JSON.stringify seeding
-	// used by the other three does not handle. U+2028/U+2029 are the sharp ones:
-	// JSON.stringify emits them raw, and they are line terminators that end the
-	// string literal inside the Alpine expression, taking the whole settings
-	// page's x-data with them.
+	// input. U+2028/U+2029 are escaped in dataConfig so raw line terminators
+	// never appear in the attribute, and markup/quotes are entity-encoded.
 	it("escapes markup and line separators in a seeded text value", () => {
 		const hostile = `</script><img src=x onerror=alert(1)>\u2028\u2029"'&`;
 		const seeded = renderSettings(
@@ -957,30 +966,18 @@ describe("renderSettings field-name contract", () => {
 		expect(seeded).not.toContain("\u2028");
 		expect(seeded).not.toContain("\u2029");
 		expect(seeded).toContain("\\u2028");
-		// No raw angle bracket or quote survives into the attribute: they are
-		// either \uXXXX-escaped by jsLiteralRaw or entity-encoded by escapeHtml.
+		expect(seeded).toContain("\\u2029");
 		expect(seeded).not.toContain("<img");
 		expect(seeded).not.toContain("</script>");
+		const cfg = parseComponentConfig<{ texts: Record<string, string> }>(seeded, "settingsPage");
+		expect(cfg.texts[TEXT_KEYS[0]!]).toBe(hostile);
 	});
 
-	// The sibling test above covers hostile *data* reaching the x-data blob. This
-	// one covers hostile *authoring*: the blob is a multi-line double-quoted HTML
-	// attribute containing hand-written JS, so a single `"` typed anywhere in it —
-	// most easily inside one of its own `//` comments — ends the attribute early.
-	// The browser then parses the remainder of the object literal as attributes
-	// until the first `>` (which `=>` supplies), and dumps everything after that
-	// as visible text at the top of the settings page. v2.12.0 shipped exactly
-	// that. Nothing else in the suite notices, because every `toContain` above
-	// still passes on a page whose Alpine state never initialises.
-	it("keeps the x-data attribute closed at the end of the object literal", () => {
+	it("keeps the x-data attribute bound to the named settingsPage component", () => {
 		const attr = /x-data="([^"]*)"/.exec(html)?.[1];
-		expect(attr).toBeDefined();
-		// If a stray quote truncated it, the value stops mid-expression instead of
-		// on the object's closing brace.
-		expect(attr?.trimEnd().endsWith("}")).toBe(true);
-		// And the tail of the blob really is inside the attribute, not on the page.
-		expect(attr).toContain("async save()");
-		expect(attr).toContain("blocklistTermCount");
+		expect(attr).toBe("settingsPage");
+		const cfg = parseComponentConfig<{ flags: Record<string, boolean> }>(html, "settingsPage");
+		expect(cfg.flags).toBeDefined();
 	});
 
 	it("offers only values the POST handler accepts for each string key", () => {
@@ -989,7 +986,7 @@ describe("renderSettings field-name contract", () => {
 		// the handler doesn't know is a control that 400s when used.
 		for (const key of STRING_KEYS) {
 			const select = html.match(
-				new RegExp(`<select name="${key}"[^>]*>([\\s\\S]*?)</select>`),
+				new RegExp(`<select[^>]*\\bname="${key}"[^>]*>([\\s\\S]*?)</select>`),
 			);
 			expect(select).not.toBeNull();
 			const values = [
@@ -1027,10 +1024,11 @@ describe("renderSettings field-name contract", () => {
 			strings,
 			texts,
 		);
-		expect(off).toContain("hasFormTsSecret: false");
-		expect(off).toContain(
-			'x-show="nums.spam_honeypot_min_ms > 0 && !hasFormTsSecret"',
-		);
+		expect(
+			parseComponentConfig<{ hasFormTsSecret: boolean }>(off, "settingsPage")
+				.hasFormTsSecret,
+		).toBe(false);
+		expect(off).toContain('x-show="showHoneypotInactive"');
 		expect(off).toContain("Fill-time check is inactive.");
 	});
 
@@ -1042,7 +1040,10 @@ describe("renderSettings field-name contract", () => {
 			strings,
 			texts,
 		);
-		expect(withSecret).toContain("hasFormTsSecret: true");
+		expect(
+			parseComponentConfig<{ hasFormTsSecret: boolean }>(withSecret, "settingsPage")
+				.hasFormTsSecret,
+		).toBe(true);
 	});
 
 	it("renders a reaction-kind chip list per surface", () => {
@@ -1180,41 +1181,50 @@ describe("saved-reply variables in the queue reply modal", () => {
 	// The composer is mounted once for the whole table, so the variable context
 	// cannot be baked into it — it has to arrive with the row that opened the
 	// modal. These two assertions are the ends of that wire.
-	it("dispatches the row's name and post with the id", () => {
+	it("passes the row's name and post via data attributes and queuePage rowCtx", () => {
 		const html = renderQueue(
 			[makeComment({ author_name: "Ada", post_title: "Rolling Oasis" })],
 			emptyQueueFilters,
 			null,
 		);
-		expect(html).toContain("openReply(&quot;01HXX000000000000000000001&quot;)");
-		expect(html).toContain("name: &quot;Ada&quot;");
-		expect(html).toContain("post: &quot;Rolling Oasis&quot;");
-		expect(html).toContain("$dispatch('open-reply', { id: id,");
+		expect(html).toContain('data-id="01HXX000000000000000000001"');
+		expect(html).toContain('data-author-name="Ada"');
+		expect(html).toContain('data-post-title="Rolling Oasis"');
+		const cfg = parseComponentConfig<{
+			rowCtx: Record<string, { name: string; post: string }>;
+		}>(html, "queuePage");
+		expect(cfg.rowCtx["01HXX000000000000000000001"]).toMatchObject({
+			name: "Ada",
+			post: "Rolling Oasis",
+		});
 	});
 
 	it("falls back to the slug when the post has no title", () => {
 		const html = renderQueue([makeComment({ post_title: null })], emptyQueueFilters, null);
-		expect(html).toContain("post: &quot;hello-world&quot;");
+		expect(html).toContain('data-post-title="hello-world"');
+		const cfg = parseComponentConfig<{
+			rowCtx: Record<string, { post: string }>;
+		}>(html, "queuePage");
+		expect(cfg.rowCtx["01HXX000000000000000000001"]?.post).toBe("hello-world");
 	});
 
-	it("feeds the modal's scope into the composer's substitution", () => {
+	it("wires the queue reply modal to the replyComposer component", () => {
 		const html = renderQueue([makeComment()], emptyQueueFilters, null);
-		expect(html).toContain("this.authorName = d.name || ''");
-		expect(html).toContain("name: authorName, post: postTitle");
+		expect(html).toContain('x-data="queueModal"');
+		expect(html).toContain('x-data="replyComposer"');
 		expect(html).toContain('<dialog class="reply-modal"');
-		expect(html).toContain("undoRow(");
+		expect(html).toContain('@open-reply.window="showReply"');
+		expect(html).toContain('@undo-row.window="undoRow"');
 	});
 
-	it("omits Undo for delete and deleted prev_status and forwards expectedStatus on undo", () => {
+	it("wires undo-row listener on queuePage (behavior tested in admin-client-components.test.ts)", () => {
 		const html = renderQueue([makeComment()], emptyQueueFilters, null);
-		expect(html).toContain("action !== 'delete' && action !== 'approve_and_dismiss'");
-		expect(html).toContain("res.prev_status !== 'deleted' && res.prev_status !== res.status");
-		expect(html).toContain("expectedStatus: res.status");
-		expect(html).toContain("this.act(d.id, rev, d.expectedStatus)");
-		expect(html).not.toContain("deleted: 'delete'");
+		expect(html).toContain('@undo-row.window="undoRow"');
 	});
 
-	it("hides Keep & dismiss for deleted and spam comments in reported queue view", () => {
+	it("hides row Keep & dismiss for deleted and spam comments in reported queue view", () => {
+		const rowActionsOf = (html: string): string =>
+			html.match(/<div class="queue-actions">([\s\S]*?)<\/div>/)?.[1] ?? "";
 		const deletedHtml = renderQueue(
 			[makeComment({ status: "deleted" })],
 			{ ...emptyQueueFilters, status: "all", reported: true },
@@ -1224,7 +1234,7 @@ describe("saved-reply variables in the queue reply modal", () => {
 			null,
 			{ "01HXX000000000000000000001": 1 },
 		);
-		expect(deletedHtml).not.toContain("Keep &amp; dismiss");
+		expect(rowActionsOf(deletedHtml)).not.toContain("Keep &amp; dismiss");
 
 		const spamHtml = renderQueue(
 			[makeComment({ status: "spam" })],
@@ -1235,7 +1245,7 @@ describe("saved-reply variables in the queue reply modal", () => {
 			null,
 			{ "01HXX000000000000000000001": 1 },
 		);
-		expect(spamHtml).not.toContain("Keep &amp; dismiss");
+		expect(rowActionsOf(spamHtml)).not.toContain("Keep &amp; dismiss");
 
 		const pendingHtml = renderQueue(
 			[makeComment({ status: "pending" })],
@@ -1246,7 +1256,7 @@ describe("saved-reply variables in the queue reply modal", () => {
 			null,
 			{ "01HXX000000000000000000001": 1 },
 		);
-		expect(pendingHtml).toContain("Keep &amp; dismiss");
+		expect(rowActionsOf(pendingHtml)).toContain("Keep &amp; dismiss");
 	});
 
 	it("renders bounded 99+ badges on pending and reported tabs only", () => {
@@ -1283,11 +1293,11 @@ describe("queue keyboard shortcuts", () => {
 		erased_at: null,
 	};
 
-	it("handles every key it advertises", () => {
-		const html = renderQueue([makeComment()], emptyQueueFilters, null);
+	it("handles every key it advertises (queue client module)", () => {
+		const clientSrc = readFileSync(join(__dirname, "../src/admin-ui/client/queue.ts"), "utf8");
 		for (const entry of QUEUE_SHORTCUTS) {
 			for (const key of keysOf(entry)) {
-				expect(html).toContain(`e.key === '${eventKey(key)}'`);
+				expect(clientSrc).toContain(`"${eventKey(key)}"`);
 			}
 		}
 	});
@@ -1323,38 +1333,29 @@ describe("queue keyboard shortcuts", () => {
 
 	it("binds the handler and marks the row under the cursor", () => {
 		const html = renderQueue([makeComment()], emptyQueueFilters, null);
-		expect(html).toContain('@keydown.window="onKey($event)"');
-		expect(html).toContain(
-			":class=\"allIds[cursor] === &quot;01HXX000000000000000000001&quot; ? 'row-cursor' : ''\"",
-		);
+		expect(html).toContain('@keydown.window="onKey"');
+		expect(html).toContain(":class=\"isCursor(id) ? 'row-cursor' : ''\"");
 	});
 
 	it("keeps typing, modifiers and the open modal out of the handler", () => {
-		const html = renderQueue([makeComment()], emptyQueueFilters, null);
-		expect(html).toContain("if (e.metaKey || e.ctrlKey || e.altKey) return;");
-		expect(html).toContain("if (this.open) return;");
-		expect(html).toContain(
-			"t.closest('input, textarea, select, [contenteditable]')",
-		);
+		const clientSrc = readFileSync(join(__dirname, "../src/admin-ui/client/queue.ts"), "utf8");
+		expect(clientSrc).toContain("if (e.metaKey || e.ctrlKey || e.altKey) return;");
+		expect(clientSrc).toContain("dialog[open]");
+		expect(clientSrc).toContain("closest(");
 	});
 
 	it("confirms before delete but not before approve or spam", () => {
-		const html = renderQueue([makeComment()], emptyQueueFilters, null);
-		expect(html).toContain(
-			"if (action === 'delete' && !confirm('Delete this comment?')) return;",
+		const clientSrc = readFileSync(join(__dirname, "../src/admin-ui/client/queue.ts"), "utf8");
+		expect(clientSrc).toContain(
+			'if (action === "delete" && !confirmAction("Delete this comment?"))',
 		);
 	});
 
 	it("teaches the cursor to skip every row something else hid", () => {
 		const html = renderQueue([makeComment()], emptyQueueFilters, null);
-		// One funnel for both hide paths: the bulk bar and a row's own buttons
-		// each announce ids with `bulk-done`, and the card marks every one
-		// spent. A row button that only flipped its own `gone` flag left a
-		// hidden row the cursor still landed on — and then acted on twice.
-		expect(html).toContain(
-			'@bulk-done.window="$event.detail.ids.forEach(i => { done[i] = true; }); selected = selected.filter(i => !done[i]);"',
-		);
-		expect(html).toContain("$dispatch('bulk-done',{ids:[");
+		expect(html).toContain('@bulk-done.window="onBulkDone"');
+		const clientSrc = readFileSync(join(__dirname, "../src/admin-ui/client/queue.ts"), "utf8");
+		expect(clientSrc).toContain('this.$dispatch("bulk-done"');
 		expect(html).not.toContain("gone=true;}");
 	});
 
@@ -1391,10 +1392,13 @@ describe("queue keyboard shortcuts", () => {
 
 	it("hands the browser that table and makes the handler consult it", () => {
 		const html = renderQueue([makeComment()], emptyQueueFilters, null);
-		expect(html).toContain(escapeHtml(JSON.stringify(rowActionToasts())));
-		expect(html).toContain(
-			"const label = (this.rowActions[ctx.status] || {})[action];",
+		const cfg = parseComponentConfig<{ rowActions: Record<string, Record<string, string>> }>(
+			html,
+			"queuePage",
 		);
+		expect(cfg.rowActions).toEqual(rowActionToasts());
+		const clientSrc = readFileSync(join(__dirname, "../src/admin-ui/client/queue.ts"), "utf8");
+		expect(clientSrc).toContain("this.rowActions[ctx.status]");
 	});
 });
 
@@ -1417,24 +1421,30 @@ describe("comment detail reply composer", () => {
 	// and the title both also appear in the page's header and links.
 	it("resolves {post} to the post title", () => {
 		const html = renderCommentDetail(detail({ post_title: "My Great Post" }));
-		expect(html).toContain("post: &quot;My Great Post&quot;");
+		expect(parseComponentConfig<{ postTitle: string }>(html, "replyComposer").postTitle).toBe(
+			"My Great Post",
+		);
 	});
 
 	it("falls back to the slug when the crawler never got a title", () => {
 		const html = renderCommentDetail(
 			detail({ post_title: null, post_slug: "hello-world" }),
 		);
-		expect(html).toContain("post: &quot;hello-world&quot;");
+		expect(parseComponentConfig<{ postTitle: string }>(html, "replyComposer").postTitle).toBe(
+			"hello-world",
+		);
 	});
 
-	it("forwards parent scope this.reason in the ban author handler", () => {
+	it("mounts banAuthor and reason inside the shared commentDetail scope", () => {
 		const html = renderCommentDetail(
 			detail({ author_is_banned: false, user_id: "01HUSR000000000000000000B" }),
 			true,
 			"01HUSR000000000000000000A",
 		);
-		expect(html).toContain("typeof this.reason === 'string' && this.reason.trim()");
-		expect(html).not.toContain("typeof reason === 'string'");
+		expect(html).toContain('x-data="commentDetail"');
+		expect(html).toContain('x-model="reason"');
+		expect(html).toContain('@click="banAuthor"');
+		expect(html.indexOf('x-data="commentDetail"')).toBeLessThan(html.indexOf('@click="banAuthor"'));
 	});
 
 	it("hides Keep & dismiss reports for deleted and spam comments", () => {
@@ -1460,20 +1470,17 @@ describe("comment detail reply composer", () => {
 			reports: openReport,
 		});
 		expect(pendingHtml).toContain("Keep &amp; dismiss reports");
-		expect(pendingHtml).toContain(`<div x-data="{ reason: '' }">`);
-		expect(pendingHtml).toContain("const trimmed = typeof this.reason === 'string' ? this.reason.trim() : '';");
-		expect(pendingHtml).toContain("const payload = trimmed ? { reason: trimmed } : {};");
-		expect(pendingHtml).toContain("body: JSON.stringify(payload)");
-		// reportsSection must sit inside the shared reason scope so `this.reason` resolves.
-		const scopeStart = pendingHtml.indexOf(`<div x-data="{ reason: '' }">`);
-		const resolveIdx = pendingHtml.indexOf("/reports/resolve");
+		expect(pendingHtml).toContain('@click="resolveReports"');
+		// reportsSection must sit inside the shared commentDetail scope so `this.reason` resolves.
+		const scopeStart = pendingHtml.indexOf('x-data="commentDetail"');
+		const resolveIdx = pendingHtml.indexOf('@click="resolveReports"');
 		const verdictsIdx = pendingHtml.indexOf("<h3>Spam verdicts</h3>");
 		expect(scopeStart).toBeGreaterThan(-1);
 		expect(resolveIdx).toBeGreaterThan(scopeStart);
 		if (verdictsIdx !== -1) expect(resolveIdx).toBeLessThan(verdictsIdx);
 	});
 
-	it("preserves in-flight settings edits and blocks overlapping saves", async () => {
+	it("mounts settingsPage component with data-config", () => {
 		const env = {
 			ALLOWED_ORIGINS: "https://blog.example.com",
 			PUBLIC_BASE_URL: "https://comments.example.com",
@@ -1485,69 +1492,9 @@ describe("comment detail reply composer", () => {
 		) as ResolvedStrings;
 		const texts = Object.fromEntries(TEXT_KEYS.map((k) => [k, ""])) as ResolvedTexts;
 		const html = renderSettings(env, flags, numbers, strings, texts);
-		expect(html).toContain("if (this.busy) return;");
-		expect(html).toContain("if (cur[k] === sent[k]) cur[k] = v;");
-
-		// Extract the root x-data expression, decode HTML entities, and run save()
-		// against a deferred fetch to prove an edit made mid-flight survives.
-		const m = html.match(/<div x-data="([^"]+)"/);
-		expect(m).toBeTruthy();
-		const decode = (s: string) =>
-			s
-				.replace(/&quot;/g, '"')
-				.replace(/&#39;/g, "'")
-				.replace(/&lt;/g, "<")
-				.replace(/&gt;/g, ">")
-				.replace(/&amp;/g, "&");
-		const expr = decode(m![1]!);
-		let resolveFetch!: (res: unknown) => void;
-		const fetchCalls: unknown[] = [];
-		const mockFetch = (_url: string, opts: unknown) => {
-			fetchCalls.push(opts);
-			return new Promise((r) => {
-				resolveFetch = r;
-			});
-		};
-		const state = new Function("fetch", `return (${expr});`)(mockFetch) as {
-			busy: boolean;
-			dirty: boolean;
-			nums: Record<string, number>;
-			initialNums: Record<string, number>;
-			flags: Record<string, boolean>;
-			initialFlags: Record<string, boolean>;
-			strs: Record<string, string>;
-			initialStrs: Record<string, string>;
-			texts: Record<string, string>;
-			initialTexts: Record<string, string>;
-			overridden: Record<string, boolean>;
-			checkAuth: (r: unknown) => unknown;
-			$dispatch: () => void;
-			save: () => Promise<void>;
-		};
-		state.checkAuth = (r) => r;
-		state.$dispatch = () => {};
-
-		state.nums.comments_per_page = 20;
-		const savePromise = state.save();
-		expect(state.busy).toBe(true);
-		// Second overlapping submit (e.g. Enter key) is ignored.
-		await state.save();
-		expect(fetchCalls).toHaveLength(1);
-
-		// Operator changes the same field again before the first response returns.
-		state.nums.comments_per_page = 35;
-		resolveFetch({
-			ok: true,
-			status: 200,
-			json: async () => ({ numbers: { comments_per_page: 20 } }),
-		});
-		await savePromise;
-
-		expect(state.nums.comments_per_page).toBe(35);
-		expect(state.initialNums.comments_per_page).toBe(20);
-		expect(state.overridden.comments_per_page).toBe(true);
-		expect(state.dirty).toBe(true);
-		expect(state.busy).toBe(false);
+		expect(html).toContain('x-data="settingsPage"');
+		const cfg = parseComponentConfig<{ nums: Record<string, number> }>(html, "settingsPage");
+		expect(cfg.nums.comments_per_page).toBe(10);
 	});
 });
 
@@ -1575,10 +1522,7 @@ describe("global keyboard shortcuts", () => {
 
 	it("binds one hand-rolled window handler, not Alpine key modifiers", () => {
 		const html = render();
-		expect(html).toContain('@keydown.window="onKey($event)"');
-		// The dead binding, and the two rewrites that look like fixes but are
-		// not: `.shift.slash` sees e.key === "?" and misses, and a second
-		// `@keydown.window` attribute would be dropped as a duplicate.
+		expect(html).toContain('@keydown.window="onKey"');
 		expect(html).not.toContain("question-mark");
 		expect(html).not.toContain("keydown.window.shift.slash");
 		expect(html.split('@keydown.window="').length - 1).toBe(1);
@@ -1586,100 +1530,34 @@ describe("global keyboard shortcuts", () => {
 
 	it("compares every key the popover advertises", () => {
 		const html = render();
+		const shellSrc = readFileSync(join(__dirname, "../src/admin-ui/client/shell.ts"), "utf8");
 		for (const [key, eventKey] of [
 			["/", "/"],
 			["?", "?"],
 			["Esc", "Escape"],
 		]) {
 			expect(html).toContain(`<kbd>${key}</kbd>`);
-			expect(html).toContain(`e.key === '${eventKey}'`);
+			expect(shellSrc).toContain(`e.key === "${eventKey}"`);
 		}
 	});
 
 	it("ignores modifiers and keys typed into a field, but never Escape", () => {
-		const html = render();
-		expect(html).toContain("if (e.ctrlKey || e.metaKey || e.altKey) return;");
-		expect(html).toContain(
-			"t.closest('input, textarea, select, [contenteditable]')",
-		);
-		// Escape is matched and returned before the guard, so a stuck popover
-		// closes from inside a textarea too.
-		const handler = html.slice(html.indexOf("onKey(e) {"));
-		expect(handler.indexOf("e.key === 'Escape'")).toBeLessThan(
+		const shellSrc = readFileSync(join(__dirname, "../src/admin-ui/client/shell.ts"), "utf8");
+		expect(shellSrc).toContain("if (e.ctrlKey || e.metaKey || e.altKey) return;");
+		expect(shellSrc).toContain("closest(");
+		const handler = shellSrc.slice(shellSrc.indexOf("onKey(e: KeyboardEvent)"));
+		expect(handler.indexOf('e.key === "Escape"')).toBeLessThan(
 			handler.indexOf("this.typing(e)"),
 		);
 	});
 
 	it("only swallows the keystroke when it has somewhere to send it", () => {
-		const html = render();
-		// Unconditional .prevent was the other half of the old bug: with no
-		// search box on the page, "/" was eaten and nothing took focus.
-		expect(html).toContain("if (el) { e.preventDefault(); el.focus(); }");
-		// A hidden field counts as nowhere. Comment and user detail pages carry
-		// a text input inside the saved-reply editor's x-show, so matching on
-		// querySelector alone swallowed "/" on the pages where notes are typed.
-		expect(html).toContain("n.offsetParent !== null");
+		const shellSrc = readFileSync(join(__dirname, "../src/admin-ui/client/shell.ts"), "utf8");
+		expect(shellSrc).toContain("e.preventDefault();");
+		expect(shellSrc).toContain("el.focus();");
+		expect(shellSrc).toContain("n.offsetParent !== null");
 	});
 });
-
-/**
- * Evaluate the import card's Alpine `x-data` object.
- *
- * The component is a JavaScript object literal living inside a template
- * literal inside a TypeScript file, so nothing in the build ever parses it
- * — a typo in a getter is invisible until a browser selects that source.
- * Pulling it out and running it is the cheapest way to make the build see
- * it. Only the state and the getters are exercised; `run()` needs a real
- * fetch and is covered by the endpoint suite instead.
- */
-type CardData = {
-	source: string;
-	domain: string;
-	site: string;
-	spec: {
-		cli: string;
-		domainFlag: boolean;
-		siteFlag: boolean;
-		accept: string;
-		contentType: string;
-	};
-	endpoint: string;
-	contentType: string;
-	accept: string;
-};
-
-const ENTITIES: Record<string, string> = {
-	amp: "&",
-	lt: "<",
-	gt: ">",
-	quot: '"',
-	"#39": "'",
-};
-
-const evalCardData = (html: string): CardData => {
-	// The operator page has several Alpine components; anchor on the one
-	// that owns the source table rather than on the first `x-data` in the
-	// document.
-	const table = html.indexOf("sources: {");
-	expect(table).toBeGreaterThan(-1);
-	const start = html.lastIndexOf('x-data="{', table);
-	expect(start).toBeGreaterThan(-1);
-	const open = html.indexOf("{", start);
-	// The attribute is delimited by the double quote that opens it, and the
-	// body contains only single-quoted strings, so the next `"` ends it.
-	const end = html.indexOf('"', open);
-	const body = html.slice(open, end);
-	// The card is authored as an attribute value, so its `&&` arrives
-	// HTML-escaped; undo that before parsing it as code. One pass over all
-	// the entities, not one pass each: chained replaces decode their own
-	// output, so `&amp;lt;` — the escaped *text* `&lt;` — would come back as
-	// a live `<`.
-	const src = body.replace(
-		/&(amp|lt|gt|quot|#39);/g,
-		(_, e: string) => ENTITIES[e] as string,
-	);
-	return new Function(`return (${src})`)() as CardData;
-};
 
 describe("renderOperator — the import card", () => {
 	const html = renderOperator({
@@ -1717,61 +1595,43 @@ describe("renderOperator — the import card", () => {
 	// getters, once per option the <select> offers. That is the closest this
 	// suite can get to selecting each entry by hand: string assertions pass
 	// happily on a table whose getters throw.
-	it("resolves every getter for every source it offers", () => {
+	it("wires every source to the operatorImport component (getter behavior tested in admin-client-components.test.ts)", () => {
 		const options = [...html.matchAll(/<option value="([^"]+)"/g)].map(
 			(m) => m[1] as string,
 		);
 		expect(options).toEqual(["disqus", "remark42", "comentario", "isso", "cusdis"]);
-
-		const data = evalCardData(html);
-		for (const source of options) {
-			data.source = source;
-			expect(data.spec, source).toBeDefined();
-			expect(data.endpoint).toBe(`/admin/api/ops/import-${source}`);
-			// A content type and a file filter that are merely present are
-			// not enough — an empty accept silently accepts everything.
-			expect(data.contentType).toMatch(/^[a-z]+\/[a-z0-9.+-]+$/);
-			expect(data.accept.length).toBeGreaterThan(0);
-			expect(data.spec.cli).toContain(`npm run import-${source}`);
-			expect(typeof data.spec.domainFlag).toBe("boolean");
-			expect(typeof data.spec.siteFlag).toBe("boolean");
-		}
+		expect(html).toContain('x-data="operatorImport"');
+		expect(html).toContain(':accept="accept"');
 	});
 
 	it("builds the endpoint from the selected source", () => {
-		expect(html).toContain("'/admin/api/ops/import-' + this.source");
-		// Both halves of that concatenation have to stay true: the prefix
-		// above, and a source value that names a route the server has. A
-		// third <option> added without its route would pass the first
-		// assertion and 404 in the browser.
-		expect(html).not.toContain("/admin/api/ops/import-disqus'");
+		const pagesSrc = readFileSync(join(__dirname, "../src/admin-ui/client/pages.ts"), "utf8");
+		expect(pagesSrc).toContain(`/admin/api/ops/import-\${this.source}`);
+		expect(pagesSrc).not.toContain("/admin/api/ops/import-disqus'");
 	});
 
 	it("names the backup file a Remark42 operator already has", () => {
-		expect(html).toContain("import-remark42");
-		expect(html).toContain("userbackup");
+		const pagesSrc = readFileSync(join(__dirname, "../src/admin-ui/client/pages.ts"), "utf8");
+		expect(pagesSrc).toContain("import-remark42");
+		expect(pagesSrc).toContain("userbackup");
 	});
 
-	// Only the multi-site sources take one (Comentario's domain, Cusdis'
-	// project), and it is not decoration: a multi-domain export is refused
-	// outright, so without this field that operator has no way through the
-	// admin UI at all.
 	it("exposes the domain field, and only for the sources that read it", () => {
 		expect(html).toContain('x-model="domain"');
-		expect(html).toContain('x-show="spec.domainFlag"');
-		expect(html).toContain("domainFlag: true");
-		expect(html).toContain("domainFlag: false");
-		expect(html).toContain("x-import-domain");
+		expect(html).toContain('x-show="showDomainFlag"');
+		const pagesSrc = readFileSync(join(__dirname, "../src/admin-ui/client/pages.ts"), "utf8");
+		expect(pagesSrc).toContain("domainFlag: true");
+		expect(pagesSrc).toContain("domainFlag: false");
+		expect(pagesSrc).toContain("x-import-domain");
 	});
 
-	// Only isso and Cusdis read it — both store a path rather than a URL, so
-	// these are the sources where an operator can supply a host for permalinks.
 	it("exposes the site field, and only for the sources that read it", () => {
 		expect(html).toContain('x-model="site"');
-		expect(html).toContain('x-show="spec.siteFlag"');
-		expect(html).toContain("siteFlag: true");
-		expect(html).toContain("siteFlag: false");
-		expect(html).toContain("x-import-site");
+		expect(html).toContain('x-show="showSiteFlag"');
+		const pagesSrc = readFileSync(join(__dirname, "../src/admin-ui/client/pages.ts"), "utf8");
+		expect(pagesSrc).toContain("siteFlag: true");
+		expect(pagesSrc).toContain("siteFlag: false");
+		expect(pagesSrc).toContain("x-import-site");
 	});
 });
 

@@ -157,7 +157,13 @@ describe("admin routes without ExecutionContext", () => {
 			h.env as unknown as Record<string, unknown>,
 		);
 		expect(bulkRes.status).toBe(200);
-		expect(await bulkRes.json()).toEqual({ ok: true, status: "deleted", touched: ["c0"] });
+		expect(await bulkRes.json()).toEqual({
+			ok: true,
+			status: "deleted",
+			touched: ["c0"],
+			unchanged: [],
+			resolved_reports: [],
+		});
 
 		const exportRes = await app.request(
 			"/admin/api/export?format=json",

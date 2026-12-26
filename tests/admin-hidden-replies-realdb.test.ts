@@ -167,7 +167,7 @@ describe("POST /admin/api/comments/:id — spam_thread", () => {
 		const { h, add } = seeded();
 		add("r", null, "approved");
 		add("a", "r", "approved");
-		expect(await (await h.request("/admin/comments/r")).text()).toContain("act('spam_thread')");
-		expect(await (await h.request("/admin/comments/a")).text()).not.toContain("act('spam_thread')");
+		expect(await (await h.request("/admin/comments/r")).text()).toContain('data-action="spam_thread"');
+		expect(await (await h.request("/admin/comments/a")).text()).not.toContain('data-action="spam_thread"');
 	});
 });
