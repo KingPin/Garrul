@@ -206,7 +206,7 @@ export const renderUserDetail = (
     <div><span class="muted">Reactions received:</span> ${d.reactions_received}</div>
     ${
 			d.comment_counts
-				? `<div><span class="muted">Comments (${d.comment_counts.total}):</span> ${(["approved", "pending", "spam", "deleted"] as const)
+				? `<div><span class="muted">Comments (${d.comment_counts.capped ? "1000+" : d.comment_counts.total}):</span> ${(["approved", "pending", "spam", "deleted"] as const)
 						.map(
 							(st) =>
 								`<a class="pill ${st}" href="/admin/queue?status=${st}&user_id=${encodeURIComponent(u.id)}">${d.comment_counts![st]} ${st}</a>`,

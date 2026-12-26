@@ -893,6 +893,12 @@ describe("postsPage bulk open/close + postRow", () => {
 		expect(page.allSelected).toBe(true);
 		expect(page.overLimit).toBe(false);
 
+		// When allSlugs exceeds maxBulk, toggleAll caps at maxBulk.
+		page.allSlugs = ["p1", "p2", "p3"];
+		page.toggleAll({ target: { checked: true } } as unknown as Event);
+		expect(page.selected).toEqual(["p1", "p2"]);
+		page.allSlugs = ["p1", "p2"];
+
 		page.selected = ["p1", "p2", "p3"];
 		expect(page.overLimit).toBe(true);
 		expect(page.bulkDisabled).toBe(true);

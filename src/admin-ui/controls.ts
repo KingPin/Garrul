@@ -20,12 +20,13 @@ export type SwitchOpts = {
 	overrideKey?: string;
 };
 
-const overrideBadge = (key?: string): string => {
+const overrideBadge = (key?: string, label?: string): string => {
 	if (!key) return "";
 	if (!SAFE_TAB_ID.test(key)) {
 		throw new Error(`overrideBadge: unsafe key ${JSON.stringify(key)}`);
 	}
-	return ` <span class="pill override-pill" x-show="isOverridden('${key}')" x-cloak title="Overridden in database (takes precedence over env/default)">overridden</span> <button type="button" class="link-btn fs-xs" x-show="isOverridden('${key}')" x-cloak :disabled="busy" data-reset-key="${key}" @click="resetOne">reset</button>`;
+	const aria = label ? ` aria-label="Reset ${escapeHtml(label)}"` : "";
+	return ` <span class="pill override-pill" x-show="isOverridden('${key}')" x-cloak title="Overridden in database (takes precedence over env/default)">overridden</span> <button type="button" class="link-btn fs-xs" x-show="isOverridden('${key}')" x-cloak :disabled="busy" data-reset-key="${key}"${aria} @click="resetOne">reset</button>`;
 };
 
 export const renderSwitch = ({ name, model, label, help, overrideKey }: SwitchOpts): string => {
@@ -37,7 +38,7 @@ export const renderSwitch = ({ name, model, label, help, overrideKey }: SwitchOp
     <span class="switch-track"><span class="switch-thumb"></span></span>
   </span>
   <span class="field-text">
-    <strong>${escapeHtml(label)}${overrideBadge(overrideKey)}</strong>
+    <strong>${escapeHtml(label)}${overrideBadge(overrideKey, label)}</strong>
     <span class="muted">${escapeHtml(help)}</span>
   </span>
 </label>`;
@@ -68,7 +69,7 @@ export const renderStepper = ({ name, model, min, max, label, help, overrideKey 
             data-key="${key}" data-max="${max}" @click="stepUp">+</button>
   </span>
   <span class="field-text">
-    <label for="${id}"><strong>${escapeHtml(label)}${overrideBadge(overrideKey)}</strong></label>
+    <label for="${id}"><strong>${escapeHtml(label)}${overrideBadge(overrideKey, label)}</strong></label>
     <span class="muted">${escapeHtml(help)}</span>
   </span>
 </div>`;
@@ -107,7 +108,7 @@ export const renderSelect = ({
     <select id="${id}" name="${escapeHtml(name)}" x-model="${model}">${opts}</select>
   </span>
   <span class="field-text">
-    <label for="${id}"><strong>${escapeHtml(label)}${overrideBadge(overrideKey)}</strong></label>
+    <label for="${id}"><strong>${escapeHtml(label)}${overrideBadge(overrideKey, label)}</strong></label>
     <span class="muted">${escapeHtml(help)}</span>
   </span>
 </div>`;
@@ -140,7 +141,7 @@ export const renderTextarea = ({
 	return `
 <div class="field-stack">
   <span class="field-text">
-    <label for="${id}"><strong>${escapeHtml(label)}${overrideBadge(overrideKey)}</strong></label>
+    <label for="${id}"><strong>${escapeHtml(label)}${overrideBadge(overrideKey, label)}</strong></label>
     <span class="muted">${help}</span>
   </span>
   <textarea id="${id}" name="${escapeHtml(name)}" x-model="${model}" rows="${rows}"

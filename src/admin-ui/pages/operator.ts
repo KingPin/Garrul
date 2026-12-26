@@ -182,8 +182,8 @@ const emailDiagnosticCard = (info: EmailDiagnosticInfo | undefined): string => {
     <span x-show="notBusy">Send test email</span>
     <span x-show="busy" x-cloak>Sending…</span>
   </button>
-  <p class="muted mt-2" x-show="hasStatus" x-cloak x-text="statusText"></p>
-  <p class="text-bad mt-2" x-show="hasError" x-cloak x-text="error"></p>
+  <p class="muted mt-2" role="status" x-show="hasStatus" x-cloak x-text="statusText"></p>
+  <p class="text-bad mt-2" role="alert" x-show="hasError" x-cloak x-text="error"></p>
 </div>`;
 };
 

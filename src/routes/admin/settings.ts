@@ -2,10 +2,10 @@ import { renderAbout } from "../../admin-ui/pages/about";
 import { renderSettings } from "../../admin-ui/pages/settings";
 import {
 	adminInsertAudit,
+	applySettingsBatch,
 	deleteSettings,
 	getAllSettings,
 	peekCachedQueueCounts,
-	setSetting,
 } from "../../db/queries";
 import {
 	bustSettingsCache,
@@ -232,31 +232,37 @@ settingsRoutes.post("/settings", async (c) => {
 		}
 	}
 
-	for (const [key, value] of Object.entries(writtenFlags)) {
-		await setSetting(c.env.DB, key, value ? "true" : "false");
-	}
-	for (const [key, value] of Object.entries(writtenNumbers)) {
-		await setSetting(c.env.DB, key, String(value));
-	}
-	for (const [key, value] of Object.entries(writtenStrings)) {
-		await setSetting(c.env.DB, key, value);
-	}
-	for (const [key, value] of Object.entries(writtenTexts)) {
-		await setSetting(c.env.DB, key, value);
-	}
-	if (resetKeys.length > 0) {
-		await deleteSettings(c.env.DB, resetKeys);
-	}
+	const sets: Array<{ key: string; value: string }> = [
+		...Object.entries(writtenFlags).map(([key, value]) => ({
+			key,
+			value: value ? "true" : "false",
+		})),
+		...Object.entries(writtenNumbers).map(([key, value]) => ({
+			key,
+			value: String(value),
+		})),
+		...Object.entries(writtenStrings).map(([key, value]) => ({ key, value })),
+		...Object.entries(writtenTexts).map(([key, value]) => ({ key, value })),
+	];
+	const auditMeta = {
+		...writtenFlags,
+		...writtenNumbers,
+		...writtenStrings,
+		// Size, not content: a text setting can run to MAX_TEXT_SETTING_CHARS,
+		// and an audit row exists to say who changed what and when, not to
+		// keep a copy of every revision of the muted-words list.
+		...Object.fromEntries(
+			Object.entries(writtenTexts).map(([key, v]) => [key, `${v.length} chars`]),
+		),
+		...(resetKeys.length > 0 ? { reset_keys: resetKeys } : {}),
+	};
+	await applySettingsBatch(c.env.DB, {
+		sets,
+		deletes: resetKeys,
+		audit: { adminId: user.id, meta: auditMeta },
+	});
 	// One memo holds all four groups, so a write or reset invalidates it.
-	const wrote =
-		Object.keys(writtenFlags).length > 0 ||
-		Object.keys(writtenNumbers).length > 0 ||
-		Object.keys(writtenStrings).length > 0 ||
-		Object.keys(writtenTexts).length > 0 ||
-		resetKeys.length > 0;
-	if (wrote) {
-		await bustSettingsCache(c.env);
-	}
+	await bustSettingsCache(c.env);
 	let resolvedReset:
 		| {
 				flags: Record<string, boolean>;
@@ -286,24 +292,6 @@ settingsRoutes.post("/settings", async (c) => {
 			}
 		}
 	}
-	await adminInsertAudit(c.env.DB, {
-		admin_id: user.id,
-		action: "settings.update",
-		target_kind: "system",
-		target_id: "settings",
-		meta: {
-			...writtenFlags,
-			...writtenNumbers,
-			...writtenStrings,
-			// Size, not content: a text setting can run to MAX_TEXT_SETTING_CHARS,
-			// and an audit row exists to say who changed what and when, not to
-			// keep a copy of every revision of the muted-words list.
-			...Object.fromEntries(
-				Object.entries(writtenTexts).map(([key, v]) => [key, `${v.length} chars`]),
-			),
-			...(resetKeys.length > 0 ? { reset_keys: resetKeys } : {}),
-		},
-	});
 	return c.json({
 		ok: true,
 		flags: writtenFlags,

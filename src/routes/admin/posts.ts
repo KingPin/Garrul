@@ -12,6 +12,7 @@ import {
 	type AdminPostsFilter,
 } from "../../db/queries";
 import { allowedPostUrl } from "../../lib/cors";
+import { log } from "../../lib/log";
 import { PUBLISHED_AT_MAX } from "../../lib/thread";
 import { bustSiteFeeds, bustTreeCache } from "../../lib/tree-cache";
 import { peekCachedLatestVersion } from "../../lib/version-check";
@@ -138,17 +139,27 @@ postsRoutes.post("/api/posts/bulk-close", async (c) => {
 		if (!POST_SLUG_RE.test(s)) return c.json({ error: "invalid_slugs" }, 400);
 		slugs.push(s);
 	}
-	const { changed, unchanged } = await adminBulkSetPostsClosed(
+	const { changed, unchanged, already_in_state } = await adminBulkSetPostsClosed(
 		c.env.DB,
 		slugs,
 		body.closed,
 		{ adminId: user.id },
 	);
-	for (const slug of changed) {
-		await bustTreeCache(c.env, c.req.url, slug, undefined, { siteFeeds: false });
+	try {
+		for (const slug of changed) {
+			await bustTreeCache(c.env, c.req.url, slug, undefined, { siteFeeds: false });
+		}
+		if (changed.length > 0) await bustSiteFeeds(c.env, c.req.url);
+	} catch (err) {
+		log.warn("posts.bulk_close_bust_failed", { error: String(err), count: changed.length });
 	}
-	if (changed.length > 0) await bustSiteFeeds(c.env, c.req.url);
-	return c.json({ ok: true, closed: body.closed, touched: changed, unchanged });
+	return c.json({
+		ok: true,
+		closed: body.closed,
+		touched: changed,
+		unchanged,
+		already_in_state,
+	});
 });
 
 postsRoutes.patch("/api/posts", async (c) => {

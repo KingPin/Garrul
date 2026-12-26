@@ -158,7 +158,7 @@ export const renderPosts = (
 
 <div class="card" x-data="postsPage" data-config="${pageCfg}">
   <div class="bulk-bar" x-show="hasSelection" x-cloak>
-    <strong x-text="selectionLabel"></strong>
+    <strong role="status" x-text="selectionLabel"></strong>
     <span class="text-bad fs-xs" x-show="overLimit" x-cloak>Max ${MAX_BULK_POST_SLUGS} per batch</span>
     <button type="button" class="bad" :disabled="bulkDisabled" @click="bulkCloseSelected">Close selected</button>
     <button type="button" :disabled="bulkDisabled" @click="bulkOpenSelected">Open selected</button>

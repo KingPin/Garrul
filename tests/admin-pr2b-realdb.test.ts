@@ -90,17 +90,19 @@ describe("PR 2b — Posts bounded counts, host filter, and bulk open/close", () 
 			"busy",
 			"quiet",
 			"empty",
+			...Array.from({ length: 48 }, (_, i) => `extra-${i}`),
 		]);
 		expect(counts.get("busy")).toBe(100);
 		expect(counts.get("quiet")).toBe(1);
 		expect(counts.get("empty") ?? 0).toBe(0);
+		expect(counts.size).toBe(51);
 
 		const plan = h.sqlite
 			.prepare(
 				`EXPLAIN QUERY PLAN
-				 SELECT slug, COUNT(*) AS n
-				   FROM (SELECT post_slug AS slug FROM comments WHERE post_slug = 'busy' LIMIT 100)
-				  GROUP BY slug`,
+				 SELECT t.value AS slug,
+				        (SELECT COUNT(*) FROM (SELECT 1 FROM comments WHERE post_slug = t.value LIMIT 100)) AS n
+				   FROM json_each('["busy"]') t`,
 			)
 			.all() as { detail: string }[];
 		expect(plan.map((p) => p.detail).join(" | ")).toMatch(
@@ -136,6 +138,22 @@ describe("PR 2b — Posts bounded counts, host filter, and bulk open/close", () 
 			closed: true,
 			touched: ["p0", "p1"],
 			unchanged: ["missing"],
+			already_in_state: [],
+		});
+
+		// Second close on p0 should classify p0 as already_in_state (distinguished from missing).
+		const reClose = await h.request("/admin/api/posts/bulk-close", {
+			method: "POST",
+			sid: MOD_SID,
+			body: { slugs: ["p0", "missing"], closed: true },
+		});
+		expect(reClose.status).toBe(200);
+		expect(await reClose.json()).toEqual({
+			ok: true,
+			closed: true,
+			touched: [],
+			unchanged: ["p0", "missing"],
+			already_in_state: ["p0"],
 		});
 
 		const audits = h.sqlite
@@ -206,9 +224,12 @@ describe("PR 2b — Subscriptions stale-pending prune", () => {
 			   VALUES ('c_n', 'p1', NULL, '${"01HADMIN0000000000000000AB"}', 'hi', '<p>hi</p>', 'approved', 1, 1);
 			 INSERT INTO subscriptions (id, post_slug, email, token, created_at, confirmed_at, unsubscribed_at) VALUES
 			   ('s_stale', 'p1', 'stale@example.com', 't1', ${oldTs}, NULL, NULL),
+			   ('s_resent', 'p1', 'resent@example.com', 't5', ${oldTs}, NULL, NULL),
 			   ('s_fresh', 'p1', 'fresh@example.com', 't2', ${freshTs}, NULL, NULL),
 			   ('s_conf', 'p1', 'conf@example.com', 't3', ${oldTs}, ${oldTs}, NULL),
 			   ('s_unsub', 'p1', 'unsub@example.com', 't4', ${oldTs}, NULL, ${oldTs});
+			 INSERT INTO audit_log (id, admin_id, action, target_kind, target_id, reason, meta, created_at)
+			   VALUES ('a_resend', '${"01HADMIN0000000000000000AB"}', 'sub.resend', 'subscription', 's_resent', NULL, '{}', ${freshTs});
 			 INSERT INTO notifications (id, subscription_id, comment_id, created_at)
 			   VALUES ('n1', 's_stale', 'c_n', ${oldTs});`,
 		);
@@ -233,6 +254,7 @@ describe("PR 2b — Subscriptions stale-pending prune", () => {
 		expect(remaining).toEqual([
 			{ id: "s_conf" },
 			{ id: "s_fresh" },
+			{ id: "s_resent" },
 			{ id: "s_unsub" },
 		]);
 		const audit = h.sqlite
@@ -307,6 +329,7 @@ describe("PR 2b — Operator test email diagnostic", () => {
 			expect(await failRes.json()).toEqual({
 				error: "email_send_failed",
 				code: "validation_error",
+				message: "Email send failed (validation_error)",
 			});
 
 			const audits = h.sqlite

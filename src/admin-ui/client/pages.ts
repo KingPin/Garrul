@@ -114,7 +114,16 @@ export const postsPage = () => ({
 	},
 	toggleAll(e: Event) {
 		const checked = Boolean((e.target as HTMLInputElement | null)?.checked);
-		this.selected = checked ? [...this.allSlugs] : [];
+		if (!checked) {
+			this.selected = [];
+			return;
+		}
+		if (this.allSlugs.length > this.maxBulk) {
+			this.selected = this.allSlugs.slice(0, this.maxBulk);
+			dispatchToast(this, `Selected first ${this.maxBulk} posts (batch limit)`);
+		} else {
+			this.selected = [...this.allSlugs];
+		}
 	},
 	clearSelection() {
 		this.selected = [];
@@ -135,7 +144,11 @@ export const postsPage = () => ({
 		if (this.bulkBusy) return;
 		this.bulkBusy = true;
 		try {
-			const j = await apiFetch<{ touched?: string[]; closed?: boolean }>(
+			const j = await apiFetch<{
+				touched?: string[];
+				already_in_state?: string[];
+				closed?: boolean;
+			}>(
 				this,
 				"/admin/api/posts/bulk-close",
 				{
@@ -144,7 +157,13 @@ export const postsPage = () => ({
 				},
 			);
 			const touched = Array.isArray(j.touched) ? j.touched : [];
-			this.$dispatch("posts-closed-updated", { slugs: touched, closed });
+			const alreadyInState = Array.isArray(j.already_in_state)
+				? j.already_in_state
+				: [];
+			this.$dispatch("posts-closed-updated", {
+				slugs: [...touched, ...alreadyInState],
+				closed,
+			});
 			this.selected = [];
 			dispatchToast(
 				this,

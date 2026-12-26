@@ -41,7 +41,7 @@ const VOCAB_SEED = Object.fromEntries(
 const renderKindChips = (key: ReactionKindsKey, label: string, help: string): string => `
 <div class="field-stack">
   <span class="field-text">
-    <strong>${escapeHtml(label)} <span class="pill override-pill" x-show="isOverridden('${key}')" x-cloak title="Overridden in database (takes precedence over env/default)">overridden</span> <button type="button" class="link-btn fs-xs" x-show="isOverridden('${key}')" x-cloak :disabled="busy" data-reset-key="${key}" @click="resetOne">reset</button></strong>
+    <strong>${escapeHtml(label)} <span class="pill override-pill" x-show="isOverridden('${key}')" x-cloak title="Overridden in database (takes precedence over env/default)">overridden</span> <button type="button" class="link-btn fs-xs" x-show="isOverridden('${key}')" x-cloak :disabled="busy" data-reset-key="${key}" aria-label="Reset ${escapeHtml(label)}" @click="resetOne">reset</button></strong>
     <span class="muted">${help}</span>
   </span>
   <input type="hidden" name="${key}" x-model="texts.${key}">
@@ -615,7 +615,7 @@ export const renderSettings = (
                   x-show="hasAutoCloseAt" x-cloak>Clear</button>
         </span>
         <span class="field-text">
-          <label for="setting-auto_close_at_date"><strong>Close all threads on <span class="pill override-pill" x-show="isOverridden('auto_close_at')" x-cloak title="Overridden in database (takes precedence over env/default)">overridden</span> <button type="button" class="link-btn fs-xs" x-show="isOverridden('auto_close_at')" x-cloak :disabled="busy" data-reset-key="auto_close_at" @click="resetOne">reset</button></strong></label>
+          <label for="setting-auto_close_at_date"><strong>Close all threads on <span class="pill override-pill" x-show="isOverridden('auto_close_at')" x-cloak title="Overridden in database (takes precedence over env/default)">overridden</span></strong></label> <button type="button" class="link-btn fs-xs" x-show="isOverridden('auto_close_at')" x-cloak :disabled="busy" data-reset-key="auto_close_at" aria-label="Reset Close all threads on" @click="resetOne">reset</button>
           <span class="muted">Instance-wide sunset: once this date passes, no
           thread accepts new comments. Leave empty to disable. Takes effect
           within a few minutes of the date passing.</span>

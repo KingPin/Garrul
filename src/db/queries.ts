@@ -303,8 +303,9 @@ export const adminListPosts = async (
 
 /**
  * Bounded per-post comment counts for `/admin/posts` (`LIMIT cap` -> `99+`).
- * Uses covering `comments_post_idx`; chunked in batches of 45 to stay well
- * under D1's 100-bound-parameter cap and 50-query invocation limit.
+ * Uses ONE query and ONE `json_each` bind (avoiding D1's compound SELECT term
+ * limit on `UNION ALL`) with covering `comments_post_idx` /
+ * `comments_post_status_created_id_idx`.
  */
 export const adminBoundedCommentCountsByPosts = async (
 	db: D1Database,
@@ -315,19 +316,15 @@ export const adminBoundedCommentCountsByPosts = async (
 	const unique = Array.from(new Set(slugs.filter(Boolean)));
 	if (unique.length === 0) return out;
 	const safeCap = Math.max(1, Math.min(1000, Math.trunc(cap)));
-	for (const part of chunk(unique, 45)) {
-		const unionSql = part
-			.map(
-				() =>
-					`SELECT slug, COUNT(*) AS n FROM (SELECT post_slug AS slug FROM comments WHERE post_slug = ? LIMIT ${safeCap}) GROUP BY slug`,
-			)
-			.join(" UNION ALL ");
-		const rs = await db
-			.prepare(unionSql)
-			.bind(...part)
-			.all<{ slug: string; n: number }>();
-		for (const row of rs.results ?? []) out.set(row.slug, row.n);
-	}
+	const rs = await db
+		.prepare(
+			`SELECT t.value AS slug,
+			        (SELECT COUNT(*) FROM (SELECT 1 FROM comments WHERE post_slug = t.value LIMIT ${safeCap})) AS n
+			   FROM json_each(?1) t`,
+		)
+		.bind(JSON.stringify(unique))
+		.all<{ slug: string; n: number }>();
+	for (const row of rs.results ?? []) out.set(row.slug, row.n);
 	return out;
 };
 
@@ -335,15 +332,16 @@ export const adminBoundedCommentCountsByPosts = async (
  * Atomically bulk-open or bulk-close existing posts.
  * Inserts audit rows first against pre-update state, then updates with
  * `RETURNING posts.slug` so `changed` reflects only actually modified rows.
+ * `already_in_state` separates rows already matching `closed` from missing slugs.
  */
 export const adminBulkSetPostsClosed = async (
 	db: D1Database,
 	slugs: string[],
 	closed: boolean,
 	audit: { adminId: string },
-): Promise<{ changed: string[]; unchanged: string[] }> => {
+): Promise<{ changed: string[]; unchanged: string[]; already_in_state: string[] }> => {
 	const unique = Array.from(new Set(slugs.filter(Boolean)));
-	if (unique.length === 0) return { changed: [], unchanged: [] };
+	if (unique.length === 0) return { changed: [], unchanged: [], already_in_state: [] };
 	const existing = await db
 		.prepare(
 			"SELECT slug, closed FROM posts WHERE slug IN (SELECT value FROM json_each(?))",
@@ -353,12 +351,18 @@ export const adminBulkSetPostsClosed = async (
 	const found = new Map((existing.results ?? []).map((r) => [r.slug, r.closed === 1]));
 	const eligible: string[] = [];
 	const unchanged: string[] = [];
+	const alreadyInState: string[] = [];
 	for (const slug of unique) {
 		const cur = found.get(slug);
-		if (cur === undefined || cur === closed) unchanged.push(slug);
-		else eligible.push(slug);
+		if (cur === undefined) unchanged.push(slug);
+		else if (cur === closed) {
+			unchanged.push(slug);
+			alreadyInState.push(slug);
+		} else eligible.push(slug);
 	}
-	if (eligible.length === 0) return { changed: [], unchanged };
+	if (eligible.length === 0) {
+		return { changed: [], unchanged, already_in_state: alreadyInState };
+	}
 	const now = Date.now();
 	const closedInt = closed ? 1 : 0;
 	const action: AdminAction = closed ? "post.bulk_close" : "post.bulk_open";
@@ -392,9 +396,12 @@ export const adminBulkSetPostsClosed = async (
 	const changed: string[] = [];
 	for (const slug of eligible) {
 		if (updatedSlugs.has(slug)) changed.push(slug);
-		else unchanged.push(slug);
+		else {
+			unchanged.push(slug);
+			alreadyInState.push(slug);
+		}
 	}
-	return { changed, unchanged };
+	return { changed, unchanged, already_in_state: alreadyInState };
 };
 
 /** Update admin-editable post metadata (`title`, `url`, `published_at`). */
@@ -1612,6 +1619,53 @@ export const getSetting = async (
  * Upsert a single operator setting. Callers validate the key against the
  * known flag allowlist before writing; this wrapper does not.
  */
+/**
+ * Atomic batch for settings writes, per-key resets, and the corresponding
+ * `settings.update` audit entry. Prevents partial applies when one write fails.
+ */
+export const applySettingsBatch = async (
+	db: D1Database,
+	args: {
+		sets: Array<{ key: string; value: string }>;
+		deletes: string[];
+		audit: { adminId: string; meta: Record<string, unknown> };
+	},
+): Promise<void> => {
+	const now = Date.now();
+	const stmts: D1PreparedStatement[] = [];
+	for (const { key, value } of args.sets) {
+		stmts.push(
+			db
+				.prepare(
+					`INSERT INTO settings (key, value, updated_at)
+					 VALUES (?, ?, ?)
+					 ON CONFLICT(key) DO UPDATE SET value = excluded.value,
+					                               updated_at = excluded.updated_at`,
+				)
+				.bind(key, value, now),
+		);
+	}
+	if (args.deletes.length > 0) {
+		stmts.push(
+			db
+				.prepare(
+					`DELETE FROM settings WHERE key IN (SELECT value FROM json_each(?))`,
+				)
+				.bind(JSON.stringify(args.deletes)),
+		);
+	}
+	stmts.push(
+		db
+			.prepare(
+				`INSERT INTO audit_log
+				   (id, admin_id, action, target_kind, target_id, reason, meta, created_at)
+				 VALUES (?, ?, 'settings.update', 'system', 'settings', NULL, ?, ?)`,
+			)
+			.bind(ulid(), args.audit.adminId, JSON.stringify(args.audit.meta), now),
+	);
+	await db.batch(stmts);
+};
+
 export const setSetting = async (
 	db: D1Database,
 	key: string,
@@ -4398,8 +4452,8 @@ export const adminGetCommentDetail = async (
 
 /**
  * Bounded per-user comment counts for `/admin/users` (`LIMIT cap` -> `99+`).
- * Uses covering `comments_user_idx`; chunked in batches of 45 to stay well
- * under D1's 100-bound-parameter cap and 50-query invocation limit.
+ * Uses ONE query and ONE `json_each` bind (avoiding D1's compound SELECT term
+ * limit on `UNION ALL`) with covering `comments_user_idx`.
  */
 export const adminBoundedCommentCountsByUsers = async (
 	db: D1Database,
@@ -4410,19 +4464,15 @@ export const adminBoundedCommentCountsByUsers = async (
 	const unique = Array.from(new Set(userIds.filter(Boolean)));
 	if (unique.length === 0) return out;
 	const safeCap = Math.max(1, Math.min(1000, Math.trunc(cap)));
-	for (const part of chunk(unique, 45)) {
-		const unionSql = part
-			.map(
-				() =>
-					`SELECT uid, COUNT(*) AS n FROM (SELECT user_id AS uid FROM comments WHERE user_id = ? LIMIT ${safeCap}) GROUP BY uid`,
-			)
-			.join(" UNION ALL ");
-		const rs = await db
-			.prepare(unionSql)
-			.bind(...part)
-			.all<{ uid: string; n: number }>();
-		for (const row of rs.results ?? []) out.set(row.uid, row.n);
-	}
+	const rs = await db
+		.prepare(
+			`SELECT t.value AS uid,
+			        (SELECT COUNT(*) FROM (SELECT 1 FROM comments WHERE user_id = t.value LIMIT ${safeCap})) AS n
+			   FROM json_each(?1) t`,
+		)
+		.bind(JSON.stringify(unique))
+		.all<{ uid: string; n: number }>();
+	for (const row of rs.results ?? []) out.set(row.uid, row.n);
 	return out;
 };
 
@@ -4432,6 +4482,7 @@ export type UserCommentStatusCounts = {
 	spam: number;
 	deleted: number;
 	total: number;
+	capped?: boolean;
 };
 
 export type AdminUserDetail = {
@@ -4476,7 +4527,9 @@ export const adminGetUserDetail = async (
 			.first<{ n: number }>(),
 		db
 			.prepare(
-				`SELECT status, COUNT(*) AS n FROM comments WHERE user_id = ? GROUP BY status`,
+				`SELECT status, COUNT(*) AS n
+				   FROM (SELECT status FROM comments WHERE user_id = ? LIMIT 1001)
+				  GROUP BY status`,
 			)
 			.bind(id)
 			.all<{ status: CommentStatus; n: number }>(),
@@ -4500,6 +4553,10 @@ export const adminGetUserDetail = async (
 			comment_counts[r.status] = r.n;
 			comment_counts.total += r.n;
 		}
+	}
+	if (comment_counts.total >= 1001) {
+		comment_counts.capped = true;
+		comment_counts.total = 1000;
 	}
 
 	return {
@@ -5006,8 +5063,11 @@ export const PRUNE_UNCONFIRMED_AGE_DAYS = 7;
 
 /**
  * Prune up to `limit` stale unconfirmed, non-unsubscribed subscriptions older
- * than `olderThanMs`. Deletes any referencing `notifications` rows first in the
- * same batch because `notifications.subscription_id` has no ON DELETE CASCADE.
+ * than `olderThanMs`, excluding any subscription that received a recent
+ * `sub.resend` audit entry since `olderThanMs` (so a rotated confirmation link
+ * is never killed). Deletes referencing `notifications` rows (indexed by
+ * `notifications_sub_pending_idx`) and writes the `sub.prune_unconfirmed` audit
+ * row inside the same atomic `db.batch`.
  */
 export const adminPruneUnconfirmedSubscriptions = async (
 	db: D1Database,
@@ -5016,21 +5076,63 @@ export const adminPruneUnconfirmedSubscriptions = async (
 	audit?: { adminId: string; now?: number },
 ): Promise<number> => {
 	const safeLimit = Math.max(1, Math.min(MAX_PRUNE_UNCONFIRMED_SUBS, Math.trunc(limit)));
+	const notRecentlyResent = `AND NOT EXISTS (
+		SELECT 1 FROM audit_log a
+		 WHERE a.target_kind = 'subscription'
+		   AND a.target_id = subscriptions.id
+		   AND a.action = 'sub.resend'
+		   AND a.created_at >= ?2
+	)`;
 	const rows = await db
 		.prepare(
 			`SELECT id FROM subscriptions
 			  WHERE confirmed_at IS NULL
 			    AND unsubscribed_at IS NULL
-			    AND created_at < ?
+			    AND created_at < ?1
+			    AND NOT EXISTS (
+			      SELECT 1 FROM audit_log a
+			       WHERE a.target_kind = 'subscription'
+			         AND a.target_id = subscriptions.id
+			         AND a.action = 'sub.resend'
+			         AND a.created_at >= ?1
+			    )
 			  ORDER BY created_at ASC, id ASC
-			  LIMIT ?`,
+			  LIMIT ?2`,
 		)
 		.bind(olderThanMs, safeLimit)
 		.all<{ id: string }>();
 	const ids = (rows.results ?? []).map((r) => r.id);
 	if (ids.length === 0) return 0;
 	const idsJson = JSON.stringify(ids);
-	const [, delRes] = await db.batch([
+	const now = audit?.now ?? Date.now();
+	const stmts: D1PreparedStatement[] = [];
+	if (audit) {
+		stmts.push(
+			db
+				.prepare(
+					`INSERT INTO audit_log
+					   (id, admin_id, action, target_kind, target_id, reason, meta, created_at)
+					 SELECT ?3, ?4, 'sub.prune_unconfirmed', 'system', 'subscriptions', NULL,
+					        json_object('deleted', COUNT(*), 'older_than_days', CAST(?5 AS INTEGER)), ?6
+					   FROM subscriptions
+					  WHERE id IN (SELECT value FROM json_each(?1))
+					    AND confirmed_at IS NULL
+					    AND unsubscribed_at IS NULL
+					    AND created_at < ?2
+					    ${notRecentlyResent}
+					 HAVING COUNT(*) > 0`,
+				)
+				.bind(
+					idsJson,
+					olderThanMs,
+					ulid(),
+					audit.adminId,
+					PRUNE_UNCONFIRMED_AGE_DAYS,
+					now,
+				),
+		);
+	}
+	stmts.push(
 		db
 			.prepare(
 				`DELETE FROM notifications
@@ -5040,6 +5142,7 @@ export const adminPruneUnconfirmedSubscriptions = async (
 				       AND confirmed_at IS NULL
 				       AND unsubscribed_at IS NULL
 				       AND created_at < ?2
+				       ${notRecentlyResent}
 				  )`,
 			)
 			.bind(idsJson, olderThanMs),
@@ -5050,21 +5153,14 @@ export const adminPruneUnconfirmedSubscriptions = async (
 				    AND confirmed_at IS NULL
 				    AND unsubscribed_at IS NULL
 				    AND created_at < ?2
+				    ${notRecentlyResent}
 				RETURNING id`,
 			)
 			.bind(idsJson, olderThanMs),
-	]);
-	const deleted = ((delRes?.results ?? []) as { id: string }[]).length;
-	if (audit && deleted > 0) {
-		await adminInsertAudit(db, {
-			admin_id: audit.adminId,
-			action: "sub.prune_unconfirmed",
-			target_kind: "system",
-			target_id: "subscriptions",
-			meta: { deleted, older_than_days: PRUNE_UNCONFIRMED_AGE_DAYS },
-		});
-	}
-	return deleted;
+	);
+	const results = await db.batch(stmts);
+	const delRes = results[results.length - 1];
+	return ((delRes?.results ?? []) as { id: string }[]).length;
 };
 
 // -----------------------------------------------------------------------------

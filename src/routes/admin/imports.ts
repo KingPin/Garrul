@@ -485,7 +485,14 @@ importsRoutes.post("/api/ops/test-email", async (c) => {
 		},
 	});
 	if (!res.ok) {
-		return c.json({ error: "email_send_failed", code: res.code }, 502);
+		return c.json(
+			{
+				error: "email_send_failed",
+				code: res.code,
+				message: `Email send failed (${res.code})`,
+			},
+			502,
+		);
 	}
 	return c.json({ ok: true, provider: c.env.EMAIL_PROVIDER ?? "unknown" });
 });
