@@ -177,11 +177,11 @@ describe("renderUsageDashboard", () => {
 			}),
 		);
 		// 50%, 78% — yellow somewhere
-		expect(html).toContain("var(--warn)");
+		expect(html).toContain('class="bar-warn"');
 		// 95% — red somewhere
-		expect(html).toContain("var(--bad)");
+		expect(html).toContain('class="bar-bad"');
 		// 0.2%, 10% — green somewhere
-		expect(html).toContain("var(--ok)");
+		expect(html).toContain('class="bar-ok"');
 	});
 
 	it("clamps the bar to 100% even when usage exceeds the ceiling", () => {

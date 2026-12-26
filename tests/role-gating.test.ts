@@ -90,7 +90,7 @@ describe("renderUserDetail role controls", () => {
 		expect(html).toContain(">Make mod<");
 		expect(html).toContain(">Make admin<");
 		expect(html).toContain(">Demote to user<");
-		expect(html).toContain("/admin/api/users/01HPLAIN0000000000000000A/role");
+		expect(html).toContain('&quot;userId&quot;:&quot;01HPLAIN0000000000000000A&quot;');
 	});
 
 	it("hides role controls when admin views their own page", () => {
@@ -109,30 +109,28 @@ describe("renderUserDetail role controls", () => {
 
 	it("renders the mod pill in the user header for role='mod'", () => {
 		const html = renderUserDetail(makeDetail(mod), admin);
-		expect(html).toContain('<span class="pill mod" x-show="role === \'mod\'">mod</span>');
-		expect(html).toContain('<span class="pill admin" x-show="role === \'admin\'" x-cloak>admin</span>');
+		expect(html).toContain('<span class="pill mod" x-show="isMod">mod</span>');
+		expect(html).toContain('<span class="pill admin" x-show="isAdmin" x-cloak>admin</span>');
 	});
 
 	it("renders the admin pill in the user header for role='admin'", () => {
 		const html = renderUserDetail(makeDetail(admin), admin);
-		expect(html).toContain('<span class="pill admin" x-show="role === \'admin\'">admin</span>');
-		expect(html).toContain('<span class="pill mod" x-show="role === \'mod\'" x-cloak>mod</span>');
+		expect(html).toContain('<span class="pill admin" x-show="isAdmin">admin</span>');
+		expect(html).toContain('<span class="pill mod" x-show="isMod" x-cloak>mod</span>');
 	});
 
 	it("renders no role pill for role='user'", () => {
 		const html = renderUserDetail(makeDetail(plainUser), admin);
-		expect(html).toContain('<span class="pill admin" x-show="role === \'admin\'" x-cloak>admin</span>');
-		expect(html).toContain('<span class="pill mod" x-show="role === \'mod\'" x-cloak>mod</span>');
+		expect(html).toContain('<span class="pill admin" x-show="isAdmin" x-cloak>admin</span>');
+		expect(html).toContain('<span class="pill mod" x-show="isMod" x-cloak>mod</span>');
 	});
 
-	// Regression: u.role was JSON.stringified directly into x-data="...",
-	// so the leading " of the JSON string closed the attribute and
-	// silently broke the Alpine state, leaving the role buttons inert.
-	// Fix wraps with escapeHtml so the literal stays inside the attribute.
-	it("HTML-escapes the role literal inside the x-data attribute", () => {
+	// Regression: role must be entity-escaped inside data-config so it cannot
+	// break out of the HTML attribute and leave role buttons inert.
+	it("HTML-escapes the role literal inside the data-config attribute", () => {
 		const html = renderUserDetail(makeDetail(plainUser), admin);
-		expect(html).not.toMatch(/role: "/);
-		expect(html).toContain("role: &quot;user&quot;");
+		expect(html).not.toMatch(/"role":\s*"/);
+		expect(html).toContain("&quot;role&quot;:&quot;user&quot;");
 	});
 });
 

@@ -654,7 +654,7 @@ describe("moderatorNotes card", () => {
 
 	// `remove(` also names the method in the card's own x-data, so matching on
 	// the bare call would pass on a card with no delete buttons at all.
-	const DELETE_BUTTON = '@click="remove(';
+	const DELETE_BUTTON = '@click="removeFromEl"';
 
 	it("offers Delete on the viewer's own note", () => {
 		expect(render()).toContain(DELETE_BUTTON);
