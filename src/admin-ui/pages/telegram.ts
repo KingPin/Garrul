@@ -7,8 +7,10 @@ export type TelegramPageData = {
 	webhookSecretSet: boolean;
 	/** Bot @username (no @), if TELEGRAM_BOT_USERNAME is set — enables a deep link. */
 	botUsername: string | null;
-	/** The viewing admin's existing link, if any. */
+	/** The viewing operator's existing link, if any. */
 	link: { linked_at: number; digest: boolean } | null;
+	/** Whether the viewer is an admin (hides secret-status config table from mods). */
+	isAdmin?: boolean;
 };
 
 const setupCard = (data: TelegramPageData): string => {
@@ -153,15 +155,27 @@ const linkCard = (data: TelegramPageData): string => {
 };
 
 export const renderTelegram = (data: TelegramPageData): string => {
+	const isAdmin = data.isAdmin ?? true;
 	const linkSection = data.link ? linkedCard(data) : linkCard(data);
-	return `
-<p class="muted" style="margin-top:0">
+	const configSection = isAdmin
+		? setupCard(data)
+		: data.configured
+			? ""
+			: `<div class="card"><p class="muted">The Telegram operator bot is not configured yet. Ask an admin to set it up.</p></div>`;
+	const intro = isAdmin
+		? `<p class="muted" style="margin-top:0">
   Connect a Telegram account to receive operator notifications and moderate
   comments from your phone. Notifications are configured as a
   <a href="/admin/webhooks">webhook endpoint</a> with the Telegram adapter;
   this page links your personal account for interactive buttons, slash
   commands, and the optional daily digest.
-</p>
-${setupCard(data)}
+</p>`
+		: `<p class="muted" style="margin-top:0">
+  Link your personal Telegram account to receive the optional daily digest and
+  moderate comments from your phone using your current moderator role.
+</p>`;
+	return `
+${intro}
+${configSection}
 ${linkSection}`;
 };

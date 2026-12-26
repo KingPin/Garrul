@@ -106,6 +106,7 @@ export const renderUpdateBanner = (info: UpdateInfo | null): string => {
 
 export type LayoutOpts = {
 	usage_link?: boolean;
+	telegram_link?: boolean;
 	/** Request path of the current page, used to highlight the active nav link. */
 	activePath?: string;
 	/**
@@ -175,6 +176,9 @@ export const layout = (
 				{ href: "/admin/queue", label: "Queue", icon: "queue" },
 				{ href: "/admin/posts", label: "Posts", icon: "posts" },
 				{ href: "/admin/saved-replies", label: "Replies", icon: "reply" },
+				...(!isAdmin && opts.telegram_link
+					? [{ href: "/admin/telegram", label: "Telegram", icon: "telegram" }]
+					: []),
 			],
 		},
 		{ heading: "Manage", links: manageLinks },

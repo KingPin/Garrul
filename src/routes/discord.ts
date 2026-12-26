@@ -614,6 +614,7 @@ const handleCommand = async (ctx: Ctx, i: DiscordInteraction, actor: OpActor): P
 			);
 		}
 		case "user": {
+			if (actor.role !== "admin") return ephemeral(MSG.noAccess);
 			if (!arg) return ephemeral("Usage: /user <id>");
 			const r = await readUser(env, arg);
 			if (!r) return ephemeral("No such user.");

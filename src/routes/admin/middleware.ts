@@ -45,11 +45,12 @@ export const renderPage = (
 	body: string,
 	user: User,
 	updateInfo: UpdateInfo | null,
-	opts: Omit<LayoutOpts, "usage_link" | "activePath"> = {},
+	opts: Omit<LayoutOpts, "usage_link" | "telegram_link" | "activePath"> = {},
 ): string =>
 	layout(title, body, user, updateInfo, {
 		...opts,
 		usage_link: isUsageConfigured(c.env),
+		telegram_link: Boolean(c.env.TELEGRAM_BOT_TOKEN),
 		activePath: c.req.path,
 	});
 

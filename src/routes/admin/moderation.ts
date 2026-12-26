@@ -226,9 +226,13 @@ moderationRoutes.get("/queue", async (c) => {
 		adminLatestAuditByTarget(c.env.DB, "comment", ids),
 		countOpenReportsByComment(c.env.DB, ids),
 		countModeratorNotesByTarget(c.env.DB, "comment", ids),
-		countModeratorNotesByTarget(c.env.DB, "user", [
-			...new Set(trimmed.map((r) => r.user_id)),
-		]),
+		// User-target notes are admin-only to match /admin/users access. Mods
+		// neither read nor mutate user-level notes (saves a D1 query too).
+		user.role === "admin"
+			? countModeratorNotesByTarget(c.env.DB, "user", [
+					...new Set(trimmed.map((r) => r.user_id)),
+				])
+			: Promise.resolve({} as Record<string, number>),
 		adminListHosts(c.env.DB),
 		peekCachedLatestVersion(c.env),
 		adminBoundedQueueCounts(c.env.DB),
@@ -442,6 +446,9 @@ moderationRoutes.post("/api/notes", async (c) => {
 	const parsed = parseNoteBody(raw);
 	if (!parsed.ok) return c.json({ error: parsed.error }, 400);
 	const { target_kind, target_id, body } = parsed.fields;
+	if (target_kind === "user" && user.role !== "admin") {
+		return c.json({ error: "not_authorized" }, 403);
+	}
 	const target =
 		target_kind === "comment"
 			? await getComment(c.env.DB, target_id)
@@ -469,6 +476,9 @@ moderationRoutes.delete("/api/notes/:id", async (c) => {
 	const id = c.req.param("id");
 	const existing = await getModeratorNote(c.env.DB, id);
 	if (!existing) return c.json({ error: "not_found" }, 404);
+	if (existing.target_kind === "user" && user.role !== "admin") {
+		return c.json({ error: "not_authorized" }, 403);
+	}
 	if (existing.author_id !== user.id && user.role !== "admin") {
 		return c.json({ error: "not_author" }, 403);
 	}

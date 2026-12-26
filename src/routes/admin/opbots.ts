@@ -17,21 +17,20 @@ import { checkRateLimit } from "../../lib/ratelimit";
 import { bustSettingsCache, loadDiscordSettings } from "../../lib/settings";
 import { peekCachedLatestVersion } from "../../lib/version-check";
 import { issueTelegramLinkToken } from "../telegram";
-import { adminRouter, renderPage, requireAdmin } from "./middleware";
+import { adminRouter, renderPage, requireAdmin, requireMod } from "./middleware";
 
 export const opbotsRoutes = adminRouter();
 
 // --- Telegram operator linking ------------------------------------------
 //
 // The bot itself is configured with Worker secrets (TELEGRAM_BOT_TOKEN /
-// _WEBHOOK_SECRET); this page links the viewing admin's personal Telegram
+// _WEBHOOK_SECRET); this page links the viewing mod/admin's personal Telegram
 // account for interactive buttons + slash commands + the optional digest.
-// Admin-only: linking grants the account moderation reach, so it shouldn't be
-// self-served by a plain mod. Every Telegram action still re-checks the
-// linked user's role at action time.
+// Scoped strictly to `user.id` from the session. Every Telegram action
+// re-checks the linked user's active status and role at action time.
 
 opbotsRoutes.get("/telegram", async (c) => {
-	const user = await requireAdmin(c);
+	const user = await requireMod(c);
 	if (user instanceof Response) return user;
 	const [updateInfo, link] = await Promise.all([
 		peekCachedLatestVersion(c.env),
@@ -46,6 +45,7 @@ opbotsRoutes.get("/telegram", async (c) => {
 				webhookSecretSet: !!c.env.TELEGRAM_WEBHOOK_SECRET,
 				botUsername: c.env.TELEGRAM_BOT_USERNAME ?? null,
 				link: link ? { linked_at: link.linked_at, digest: link.digest } : null,
+				isAdmin: user.role === "admin",
 			}),
 			user,
 			updateInfo,
@@ -53,10 +53,10 @@ opbotsRoutes.get("/telegram", async (c) => {
 	);
 });
 
-// Issue a one-time link code. The admin redeems it by sending /start <code>
-// to the bot, which writes the telegram_links row (src/routes/telegram.ts).
+// Issue a one-time link code. The mod/admin redeems it by sending /start <code>
+// to the bot in a private DM, which writes the telegram_links row.
 opbotsRoutes.post("/api/telegram/link", async (c) => {
-	const user = await requireAdmin(c);
+	const user = await requireMod(c);
 	if (user instanceof Response) return user;
 	const code = await issueTelegramLinkToken(c.env.OAUTH_STATE, user.id);
 	// The code is a bearer credential for the link; it's short-lived (10 min)
@@ -71,7 +71,7 @@ opbotsRoutes.post("/api/telegram/link", async (c) => {
 });
 
 opbotsRoutes.delete("/api/telegram/link", async (c) => {
-	const user = await requireAdmin(c);
+	const user = await requireMod(c);
 	if (user instanceof Response) return user;
 	const removed = await deleteTelegramLinkByUser(c.env.DB, user.id);
 	if (removed) {
@@ -86,7 +86,7 @@ opbotsRoutes.delete("/api/telegram/link", async (c) => {
 });
 
 opbotsRoutes.post("/api/telegram/digest", async (c) => {
-	const user = await requireAdmin(c);
+	const user = await requireMod(c);
 	if (user instanceof Response) return user;
 	const rl = await checkRateLimit(c.req.url, user.id, {
 		scope: "admin-tg-digest",

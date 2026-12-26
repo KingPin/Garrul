@@ -558,6 +558,10 @@ const handleMessage = async (
 			await sendMessage(token, chatId, await renderCommentText(env, cmd.arg));
 			break;
 		case "user":
+			if (who.actor.role !== "admin") {
+				await sendMessage(token, chatId, t("telegram.not_authorized"));
+				break;
+			}
 			await sendMessage(token, chatId, await renderUserText(env, cmd.arg));
 			break;
 		case "unban":

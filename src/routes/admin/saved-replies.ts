@@ -143,6 +143,15 @@ savedRepliesRoutes.get("/saved-replies/:id", async (c) => {
 			404,
 		);
 	}
+	const canEdit =
+		reply.owner_id === user.id ||
+		(user.role === "admin" && reply.scope === "shared");
+	if (!canEdit) {
+		return c.html(
+			accessDeniedHtml(403, "You don't have permission to edit this saved reply."),
+			403,
+		);
+	}
 	const updateInfo = await peekCachedLatestVersion(c.env);
 	return c.html(
 		renderPage(
