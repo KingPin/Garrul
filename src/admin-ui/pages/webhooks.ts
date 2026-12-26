@@ -1,4 +1,8 @@
-import type { WebhookDeliveryWithEndpoint, WebhookEndpoint } from "../../db/queries";
+import {
+	MAX_WEBHOOK_ENDPOINTS,
+	type WebhookDeliveryWithEndpoint,
+	type WebhookEndpoint,
+} from "../../db/queries";
 import { dataConfig, escapeHtml, formatTime } from "../escape";
 
 const ALL_EVENTS = [
@@ -60,36 +64,66 @@ const adapterSelect = (selected: string): string =>
 			`<option value="${escapeHtml(a.value)}"${a.value === selected ? " selected" : ""}>${escapeHtml(a.label)}</option>`,
 	).join("");
 
-const deliveryStatusPill = (status: WebhookDeliveryWithEndpoint["status"]): string => {
-	if (status === "delivered") return '<span class="pill approved">delivered</span>';
-	if (status === "giveup") return '<span class="pill spam">giveup</span>';
-	return '<span class="pill pending">pending</span>';
-};
-
-const deliveryRow = (d: WebhookDeliveryWithEndpoint): string => `
-<tr>
+const deliveryRow = (d: WebhookDeliveryWithEndpoint): string => {
+	const cfg = dataConfig({ id: d.id, status: d.status });
+	return `
+<tr x-data="webhookDeliveryRow" data-config="${cfg}">
   <td class="muted">${formatTime(d.delivered_at ?? d.created_at)}</td>
   <td>
     <div><code>${escapeHtml(d.endpoint_url)}</code></div>
     <div class="muted fs-xs">${escapeHtml(d.endpoint_adapter)}</div>
   </td>
   <td><code>${escapeHtml(d.event)}</code></td>
-  <td>${deliveryStatusPill(d.status)}</td>
+  <td><span class="pill" :class="statusClass" x-text="status">${d.status}</span></td>
   <td>${d.attempts}</td>
   <td class="muted">${d.last_error ? `<code>${escapeHtml(d.last_error)}</code>` : "—"}</td>
+  <td class="actions">
+    <template x-if="isGiveup">
+      <button type="button" class="btn" :disabled="busy" @click="retry">Retry</button>
+    </template>
+  </td>
 </tr>`;
+};
+
+export type WebhookDeliveryFilters = {
+	endpoint_id: string;
+	status: "" | "pending" | "delivered" | "giveup";
+};
 
 export const renderWebhooksList = (
 	endpoints: WebhookEndpoint[],
 	envShim: { active: boolean; url: string },
 	deliveries: WebhookDeliveryWithEndpoint[] = [],
+	filters: WebhookDeliveryFilters = { endpoint_id: "", status: "" },
 ): string => {
+	const atCap = endpoints.length >= MAX_WEBHOOK_ENDPOINTS;
 	const rows = endpoints.length
 		? endpoints.map(endpointRow).join("")
 		: '<tr><td colspan="5" class="muted">No webhook endpoints configured yet.</td></tr>';
 	const deliveryRows = deliveries.length
 		? deliveries.map(deliveryRow).join("")
-		: '<tr><td colspan="6" class="muted">No queued or recent delivery attempts recorded.</td></tr>';
+		: '<tr><td colspan="7" class="muted">No queued or recent delivery attempts recorded.</td></tr>';
+	const endpointFilterOptions = [
+		`<option value=""${filters.endpoint_id === "" ? " selected" : ""}>all endpoints</option>`,
+		...endpoints.map(
+			(e) =>
+				`<option value="${escapeHtml(e.id)}"${filters.endpoint_id === e.id ? " selected" : ""}>${escapeHtml(e.url)}</option>`,
+		),
+	].join("");
+	const statusFilterOptions = (
+		[
+			["", "any status"],
+			["pending", "pending"],
+			["delivered", "delivered"],
+			["giveup", "giveup"],
+		] as const
+	)
+		.map(
+			([v, label]) =>
+				`<option value="${v}"${filters.status === v ? " selected" : ""}>${label}</option>`,
+		)
+		.join("");
+	const hasFilters = Boolean(filters.endpoint_id || filters.status);
 	const envBanner = envShim.active
 		? `
 <div class="card card-warn">
@@ -104,7 +138,7 @@ export const renderWebhooksList = (
 	return `
 ${envBanner}
 <div class="card">
-  <h3 class="mt-0">Webhook endpoints</h3>
+  <h3 class="mt-0">Webhook endpoints <span class="muted fs-sm">(${endpoints.length} / ${MAX_WEBHOOK_ENDPOINTS})</span></h3>
   <p class="muted">
     Each enabled endpoint receives a POST per matching event. Endpoints
     with an HMAC secret get an <code>X-Garrul-Signature</code> header;
@@ -113,7 +147,11 @@ ${envBanner}
     the row is given up; an endpoint that gives up 10 deliveries in a
     row is auto-paused.
   </p>
-  <p><a href="/admin/webhooks/new" class="btn">+ Add endpoint</a></p>
+  <p>${
+		atCap
+			? `<span class="muted">Endpoint limit (${MAX_WEBHOOK_ENDPOINTS}) reached — remove an endpoint before adding another.</span>`
+			: '<a href="/admin/webhooks/new" class="btn">+ Add endpoint</a>'
+	}</p>
   <div class="table-wrap"><table>
     <thead><tr><th>URL</th><th>Signed</th><th>Status</th><th>Created</th><th>Actions</th></tr></thead>
     <tbody>${rows}</tbody>
@@ -124,8 +162,16 @@ ${envBanner}
   <p class="muted">
     Retry queue entries and completed/given-up attempts across configured endpoints (latest 50).
   </p>
+  <form class="filter-bar" method="get" action="/admin/webhooks">
+    <label>Endpoint
+      <select name="endpoint_id">${endpointFilterOptions}</select></label>
+    <label>Status
+      <select name="status">${statusFilterOptions}</select></label>
+    <button type="submit">Filter</button>
+    ${hasFilters ? '<a href="/admin/webhooks" class="muted">clear</a>' : ""}
+  </form>
   <div class="table-wrap"><table>
-    <thead><tr><th>When</th><th>Endpoint</th><th>Event</th><th>Status</th><th>Attempts</th><th>Last error</th></tr></thead>
+    <thead><tr><th>When</th><th>Endpoint</th><th>Event</th><th>Status</th><th>Attempts</th><th>Last error</th><th>Actions</th></tr></thead>
     <tbody>${deliveryRows}</tbody>
   </table></div>
 </div>`;
@@ -152,6 +198,7 @@ export const renderWebhookForm = (data: WebhookFormData): string => {
 	const cfg = dataConfig({
 		action,
 		method: isNew ? "POST" : "PATCH",
+		adapter,
 		error: data.error,
 	});
 	return `
@@ -161,8 +208,9 @@ export const renderWebhookForm = (data: WebhookFormData): string => {
   <p class="text-bad" x-show="hasError"${data.error ? "" : " x-cloak"} x-text="error">${escapeHtml(data.error ?? "")}</p>
   <form @submit="submit">
     <p>
-      <label>URL<br>
+      <label><span x-text="urlLabel">Endpoint URL</span><br>
         <input type="text" name="url" required value="${escapeHtml(url)}"
+          :placeholder="urlPlaceholder"
           placeholder="https://example.com/webhooks/garrul"
           class="max-w-560">
       </label>
@@ -218,7 +266,7 @@ export const renderWebhookForm = (data: WebhookFormData): string => {
 		}
     <p>
       <label>Adapter<br>
-        <select name="adapter">${adapterSelect(adapter)}</select>
+        <select name="adapter" x-model="adapter">${adapterSelect(adapter)}</select>
       </label>
     </p>
     <p>

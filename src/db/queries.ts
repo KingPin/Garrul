@@ -4910,18 +4910,24 @@ export type WebhookEndpointPatch = {
 const serializeEvents = (events: string[] | null): string | null =>
 	events == null || events.length === 0 ? null : events.join(",");
 
+export const MAX_WEBHOOK_ENDPOINTS = 10;
+
 export const createWebhookEndpoint = async (
 	db: D1Database,
 	input: WebhookEndpointInput,
-): Promise<WebhookEndpoint> => {
+): Promise<WebhookEndpoint | null> => {
 	const id = ulid();
 	const now = Date.now();
-	await db
+	// Enforce the endpoint cap atomically inside the INSERT so concurrent
+	// requests cannot exceed MAX_WEBHOOK_ENDPOINTS. Existing installs above
+	// the cap can still edit and delete rows.
+	const res = await db
 		.prepare(
 			`INSERT INTO webhook_endpoints
 			   (id, url, secret, events, adapter, enabled, fail_count,
 			    disabled_at, created_at, updated_at)
-			 VALUES (?, ?, ?, ?, ?, ?, 0, NULL, ?, ?)`,
+			 SELECT ?, ?, ?, ?, ?, ?, 0, NULL, ?, ?
+			  WHERE (SELECT COUNT(*) FROM webhook_endpoints) < ?`,
 		)
 		.bind(
 			id,
@@ -4932,8 +4938,10 @@ export const createWebhookEndpoint = async (
 			input.enabled ? 1 : 0,
 			now,
 			now,
+			MAX_WEBHOOK_ENDPOINTS,
 		)
 		.run();
+	if ((res.meta?.changes ?? 0) === 0) return null;
 	const created = await getWebhookEndpoint(db, id);
 	if (!created) throw new Error("webhook endpoint vanished after insert");
 	return created;
@@ -5074,10 +5082,27 @@ export type WebhookDeliveryWithEndpoint = WebhookDelivery & {
 	endpoint_adapter: WebhookAdapter;
 };
 
+export type WebhookDeliveryFilter = {
+	endpoint_id?: string;
+	status?: WebhookDeliveryStatus;
+};
+
 export const listRecentWebhookDeliveries = async (
 	db: D1Database,
 	limit = 50,
+	filter: WebhookDeliveryFilter = {},
 ): Promise<WebhookDeliveryWithEndpoint[]> => {
+	const where: string[] = [];
+	const binds: (string | number)[] = [];
+	if (filter.endpoint_id) {
+		where.push("d.endpoint_id = ?");
+		binds.push(filter.endpoint_id);
+	}
+	if (filter.status) {
+		where.push("d.status = ?");
+		binds.push(filter.status);
+	}
+	binds.push(limit);
 	const rs = await db
 		.prepare(
 			`SELECT d.id, d.endpoint_id, d.event, d.payload, d.status, d.attempts,
@@ -5085,10 +5110,11 @@ export const listRecentWebhookDeliveries = async (
 			        e.url AS endpoint_url, e.adapter AS endpoint_adapter
 			   FROM webhook_deliveries d
 			   JOIN webhook_endpoints e ON e.id = d.endpoint_id
+			  ${where.length ? `WHERE ${where.join(" AND ")}` : ""}
 			  ORDER BY d.created_at DESC, d.id DESC
 			  LIMIT ?`,
 		)
-		.bind(limit)
+		.bind(...binds)
 		.all<WebhookDeliveryRow & { endpoint_url: string; endpoint_adapter: string }>();
 	return (rs.results ?? []).map((row) => ({
 		...toWebhookDelivery(row),
@@ -5097,6 +5123,45 @@ export const listRecentWebhookDeliveries = async (
 			? row.endpoint_adapter
 			: "generic",
 	}));
+};
+
+export type RetryWebhookDeliveryResult =
+	| { ok: true; prev_attempts: number; endpoint_id: string }
+	| { ok: false; error: "not_found" | "endpoint_disabled" | "not_giveup" };
+
+export const retryWebhookDelivery = async (
+	db: D1Database,
+	id: string,
+	now = Date.now(),
+): Promise<RetryWebhookDeliveryResult> => {
+	const row = await db
+		.prepare(
+			`SELECT d.id, d.endpoint_id, d.status, d.attempts, e.enabled AS endpoint_enabled
+			   FROM webhook_deliveries d
+			   LEFT JOIN webhook_endpoints e ON e.id = d.endpoint_id
+			  WHERE d.id = ?`,
+		)
+		.bind(id)
+		.first<{
+			id: string;
+			endpoint_id: string;
+			status: string;
+			attempts: number;
+			endpoint_enabled: number | null;
+		}>();
+	if (!row) return { ok: false, error: "not_found" };
+	if (row.endpoint_enabled !== 1) return { ok: false, error: "endpoint_disabled" };
+	if (row.status !== "giveup") return { ok: false, error: "not_giveup" };
+	const res = await db
+		.prepare(
+			`UPDATE webhook_deliveries
+			    SET status = 'pending', attempts = 0, next_attempt_at = ?
+			  WHERE id = ? AND status = 'giveup'`,
+		)
+		.bind(now, id)
+		.run();
+	if ((res.meta?.changes ?? 0) === 0) return { ok: false, error: "not_giveup" };
+	return { ok: true, prev_attempts: row.attempts, endpoint_id: row.endpoint_id };
 };
 
 export const listPendingWebhookDeliveries = async (

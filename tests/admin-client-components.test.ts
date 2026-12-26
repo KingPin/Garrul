@@ -6,7 +6,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { commentDetail, userDetail } from "../src/admin-ui/client/details";
 import { confirmDialog } from "../src/admin-ui/client/http";
-import { operatorImport, webhookForm } from "../src/admin-ui/client/pages";
+import {
+	operatorImport,
+	webhookDeliveryRow,
+	webhookForm,
+} from "../src/admin-ui/client/pages";
 import {
 	queueModal,
 	queuePage,
@@ -523,6 +527,36 @@ describe("webhookForm", () => {
 		await w.submit({ preventDefault() {}, target: {} } as unknown as Event);
 		expect(bodies).toHaveLength(1);
 		expect("secret" in bodies[0]!).toBe(false);
+	});
+
+	it("updates URL label and placeholder per selected adapter", () => {
+		const w = webhookForm();
+		w.$root = makeRoot({ adapter: "generic" });
+		w.init();
+		expect(w.urlLabel).toBe("Endpoint URL");
+		w.adapter = "telegram";
+		expect(w.urlLabel).toBe("Telegram chat ID");
+		expect(w.urlPlaceholder).toContain("-100");
+		w.adapter = "discord_bot";
+		expect(w.urlLabel).toBe("Discord channel ID");
+		w.adapter = "slack";
+		expect(w.urlPlaceholder).toContain("hooks.slack.com");
+	});
+});
+
+describe("webhookDeliveryRow", () => {
+	it("retries giveup rows and flips status reactively to pending", async () => {
+		const dispatched: Array<{ event: string; detail: unknown }> = [];
+		globalThis.fetch = vi.fn(async () => okJson({ ok: true, id: "d1", status: "pending" })) as typeof fetch;
+		const row = webhookDeliveryRow();
+		row.$root = makeRoot({ id: "d1", status: "giveup" });
+		row.$dispatch = (event, detail) => dispatched.push({ event, detail });
+		row.init();
+		expect(row.isGiveup).toBe(true);
+		await row.retry();
+		expect(row.status).toBe("pending");
+		expect(row.isGiveup).toBe(false);
+		expect((dispatched[0]?.detail as { text?: string })?.text).toBe("Queued for next cron run");
 	});
 });
 
