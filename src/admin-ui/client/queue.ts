@@ -6,7 +6,7 @@ import type { AlpineHost } from "./http";
 import {
 	apiFetch,
 	ApiError,
-	confirmAction,
+	confirmDialog,
 	dispatchToast,
 	errMessage,
 	parseConfig,
@@ -273,9 +273,10 @@ export const queuePage = () => ({
 			);
 			return;
 		}
-		if (resolved.action === "delete" && !confirmAction("Delete this comment?")) {
+		if (resolved.action === "delete" && !(await confirmDialog("Delete this comment?"))) {
 			return;
 		}
+		if (this.done[id]) return;
 		this.done[id] = true;
 		try {
 			const res = await this.act(id, resolved.action);
@@ -429,7 +430,7 @@ export const queuePage = () => ({
 		const action = ds.action ?? "";
 		const text = ds.toast ?? "Done";
 		if (!id || !action) return;
-		if (action === "delete" && !confirmAction("Delete this comment?")) return;
+		if (action === "delete" && !(await confirmDialog("Delete this comment?"))) return;
 		setBusy(true);
 		try {
 			const res = await this.act(id, action);
@@ -474,7 +475,9 @@ export const queuePage = () => ({
 			action === "approve_and_dismiss"
 				? "Keep & dismiss reports for"
 				: action;
-		if (!confirmAction(`${verb} ${ids.length} comment(s)?`)) return;
+		if (this.bulkBusy) return;
+		if (!(await confirmDialog(`${verb} ${ids.length} comment(s)?`))) return;
+		if (this.bulkBusy) return;
 		this.bulkBusy = true;
 		try {
 			const j = await apiFetch<{ touched?: string[] }>(
@@ -526,7 +529,8 @@ export const queueRow = () => ({
 		const action = ds?.action ?? "";
 		const text = ds?.toast ?? "Done";
 		if (!id || !action || this.busy) return;
-		if (action === "delete" && !confirmAction("Delete this comment?")) return;
+		if (action === "delete" && !(await confirmDialog("Delete this comment?"))) return;
+		if (this.busy) return;
 		this.busy = true;
 		try {
 			const res = await actComment(this, id, action);
@@ -820,7 +824,8 @@ export const moderatorNotes = (): AlpineHost & {
 		}
 	},
 	async remove(id: string) {
-		if (this.busy || !id || !confirmAction("Delete this note?")) return;
+		if (this.busy || !id || !(await confirmDialog("Delete this note?"))) return;
+		if (this.busy) return;
 		this.busy = true;
 		try {
 			await apiFetch(this, `/admin/api/notes/${encodeURIComponent(id)}`, {

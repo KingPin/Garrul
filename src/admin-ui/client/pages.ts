@@ -5,7 +5,7 @@
 import {
 	apiFetch,
 	apiFetchBlob,
-	confirmAction,
+	confirmDialog,
 	copyText,
 	dispatchToast,
 	downloadBlob,
@@ -36,7 +36,9 @@ export const userRow = () => ({
 		return !this.banned;
 	},
 	async ban() {
-		if (this.busy || !this.id || !confirmAction(this.warning)) return;
+		if (this.busy || !this.id) return;
+		if (!(await confirmDialog(this.warning))) return;
+		if (this.busy) return;
 		this.busy = true;
 		try {
 			await apiFetch(this, `/admin/api/users/${encodeURIComponent(this.id)}`, {
@@ -316,7 +318,9 @@ export const savedReplyForm = () => ({
 		}
 	},
 	async del() {
-		if (!this.replyId || !confirmAction("Delete this saved reply?")) return;
+		if (this.busy || !this.replyId) return;
+		if (!(await confirmDialog("Delete this saved reply?"))) return;
+		if (this.busy) return;
 		this.busy = true;
 		try {
 			await apiFetch(
@@ -416,12 +420,13 @@ export const webhookRow = () => ({
 		if (
 			this.busy ||
 			!this.id ||
-			!confirmAction(
+			!(await confirmDialog(
 				"Delete this webhook endpoint? Pending retries will be cancelled.",
-			)
+			))
 		) {
 			return;
 		}
+		if (this.busy) return;
 		this.busy = true;
 		try {
 			await apiFetch(
@@ -580,12 +585,13 @@ export const telegramLinked = () => ({
 	async unlink() {
 		if (this.busy) return;
 		if (
-			!confirmAction(
+			!(await confirmDialog(
 				"Unlink this Telegram account? You will stop receiving operator messages and can no longer moderate from Telegram.",
-			)
+			))
 		) {
 			return;
 		}
+		if (this.busy) return;
 		this.busy = true;
 		try {
 			await apiFetch(this, "/admin/api/telegram/link", {
@@ -713,12 +719,13 @@ export const discordLinked = () => ({
 	async unlink() {
 		if (this.busy) return;
 		if (
-			!confirmAction(
+			!(await confirmDialog(
 				"Unlink this Discord account? You can no longer moderate from Discord.",
-			)
+			))
 		) {
 			return;
 		}
+		if (this.busy) return;
 		this.busy = true;
 		try {
 			await apiFetch(this, "/admin/api/discord/link", {
@@ -845,12 +852,13 @@ export const operatorIpRetention = () => ({
 		if (this.busy) return;
 		if (
 			first &&
-			!confirmAction(
+			!(await confirmDialog(
 				`Clear stored IP hashes older than ${this.retentionDays} days? This cannot be undone.`,
-			)
+			))
 		) {
 			return;
 		}
+		if (this.busy) return;
 		this.busy = true;
 		this.error = "";
 		try {
@@ -905,12 +913,13 @@ export const operatorAuditRetention = () => ({
 		if (this.busy) return;
 		if (
 			first &&
-			!confirmAction(
+			!(await confirmDialog(
 				`Delete audit-log rows older than ${this.retentionDays} days? This cannot be undone.`,
-			)
+			))
 		) {
 			return;
 		}
+		if (this.busy) return;
 		this.busy = true;
 		this.error = "";
 		try {
@@ -1169,12 +1178,13 @@ export const operatorImport = () => ({
 		}
 		if (
 			!this.dryRun &&
-			!confirmAction(
+			!(await confirmDialog(
 				`Run a LIVE ${this.source} import from "${file.name}"? This writes directly to the database.`,
-			)
+			))
 		) {
 			return;
 		}
+		if (this.busy) return;
 		this.busy = true;
 		this.error = "";
 		this.resultJson = "";

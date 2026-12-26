@@ -233,6 +233,15 @@ ${body}
   </dl>
   ${pageShortcuts}
 </div>
+<dialog id="confirm-dialog" class="confirm-modal" aria-labelledby="confirm-dialog-msg">
+  <form method="dialog" class="confirm-modal-inner">
+    <p id="confirm-dialog-msg" class="mt-0"></p>
+    <div class="confirm-actions">
+      <button type="submit" value="cancel" class="btn" autofocus>Cancel</button>
+      <button type="submit" value="ok" class="bad">Confirm</button>
+    </div>
+  </form>
+</dialog>
 <script src="${ADMIN_JS_PATH}" defer></script>
 </body>
 </html>`;

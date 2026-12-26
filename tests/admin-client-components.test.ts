@@ -5,6 +5,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { userDetail } from "../src/admin-ui/client/details";
+import { confirmDialog } from "../src/admin-ui/client/http";
 import { operatorImport, webhookForm } from "../src/admin-ui/client/pages";
 import {
 	queueModal,
@@ -62,6 +63,7 @@ beforeEach(() => {
 	globalThis.document = {
 		activeElement: null,
 		documentElement: { setAttribute: vi.fn() },
+		getElementById: () => null,
 		querySelector: () => null,
 		querySelectorAll: () => [],
 	} as unknown as Document;
@@ -542,5 +544,72 @@ describe("replyComposer", () => {
 			toString: () => "[object PointerEvent]",
 		});
 		expect(calls).toEqual(["/admin/api/comments/01HCOMMENT123/reply"]);
+	});
+});
+
+describe("confirmDialog", () => {
+	const makeMockDialog = (nextReturn: string, initiallyOpen = false) => {
+		let closeHandler: (() => void) | null = null;
+		const msgEl = { textContent: "" };
+		const dlg = {
+			open: initiallyOpen,
+			returnValue: "ok", // stale value from a previous confirm
+			querySelector: (sel: string) => (sel === "#confirm-dialog-msg" ? msgEl : null),
+			addEventListener: (ev: string, fn: () => void) => {
+				if (ev === "close") closeHandler = fn;
+			},
+			showModal: () => {
+				dlg.open = true;
+				dlg.returnValue = nextReturn;
+				dlg.open = false;
+				closeHandler?.();
+			},
+		};
+		return { dlg, msgEl };
+	};
+
+	it("resolves true on ok, false on cancel, false on Escape, and false when already open", async () => {
+		const okMock = makeMockDialog("ok");
+		globalThis.document = {
+			...globalThis.document,
+			getElementById: (id: string) => (id === "confirm-dialog" ? okMock.dlg : null),
+		} as unknown as Document;
+		expect(await confirmDialog("Delete?")).toBe(true);
+		expect(okMock.msgEl.textContent).toBe("Delete?");
+
+		const cancelMock = makeMockDialog("cancel");
+		globalThis.document = {
+			...globalThis.document,
+			getElementById: () => cancelMock.dlg,
+		} as unknown as Document;
+		expect(await confirmDialog("Cancel me?")).toBe(false);
+
+		// Simulate Escape closing dialog without touching returnValue after reset.
+		let escClose: (() => void) | null = null;
+		const escDlg = {
+			open: false,
+			returnValue: "ok",
+			querySelector: () => ({ textContent: "" }),
+			addEventListener: (ev: string, fn: () => void) => {
+				if (ev === "close") escClose = fn;
+			},
+			showModal: () => {
+				// returnValue was already cleared to "" by confirmDialog before showModal
+				escClose?.();
+			},
+		};
+		globalThis.document = {
+			...globalThis.document,
+			getElementById: () => escDlg,
+		} as unknown as Document;
+		expect(await confirmDialog("Press Esc")).toBe(false);
+		expect(escDlg.returnValue).toBe("");
+
+		const openMock = makeMockDialog("ok", true);
+		globalThis.document = {
+			...globalThis.document,
+			getElementById: () => openMock.dlg,
+		} as unknown as Document;
+		expect(await confirmDialog("Already open")).toBe(false);
 	});
 });

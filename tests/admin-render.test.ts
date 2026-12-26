@@ -1347,7 +1347,7 @@ describe("queue keyboard shortcuts", () => {
 	it("confirms before delete but not before approve or spam", () => {
 		const clientSrc = readFileSync(join(__dirname, "../src/admin-ui/client/queue.ts"), "utf8");
 		expect(clientSrc).toContain(
-			'if (action === "delete" && !confirmAction("Delete this comment?"))',
+			'if (action === "delete" && !(await confirmDialog("Delete this comment?")))',
 		);
 	});
 

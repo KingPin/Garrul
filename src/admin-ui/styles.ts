@@ -315,6 +315,14 @@ td.actions > button, td.actions > .btn { margin: 0 0.25rem 0.3rem 0; }
 .reply-modal-inner { background: var(--surface); border: 1px solid var(--border);
                      border-radius: var(--radius); padding: 1.25rem; width: 100%;
                      max-height: 85vh; overflow: auto; box-shadow: var(--shadow-lg); }
+.confirm-modal { border: 0; padding: 0; background: transparent;
+                 max-width: min(440px, 92vw); width: min(440px, 92vw);
+                 margin: 18vh auto auto; overflow: visible; }
+.confirm-modal::backdrop { background: rgba(0,0,0,0.55); }
+.confirm-modal-inner { background: var(--surface); border: 1px solid var(--border);
+                       border-radius: var(--radius); padding: 1.25rem; width: 100%;
+                       box-shadow: var(--shadow-lg); }
+.confirm-actions { display: flex; justify-content: flex-end; gap: 0.5rem; margin-top: 1rem; }
 .reply-list { list-style: none; padding: 0; margin: 0 0 0.75rem; max-height: 30vh;
               overflow: auto; border: 1px solid var(--border); border-radius: 6px; }
 .reply-list li { border-bottom: 1px solid var(--border); }
