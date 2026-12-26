@@ -30,6 +30,7 @@ import {
 } from "../db/queries";
 import { t } from "../i18n";
 import type { Bindings } from "../index";
+import { isActiveUser } from "./active-user";
 import { releaseDeletedImages } from "./image-sweep";
 import { revokeUserSessions } from "./session";
 import { bustSiteFeeds, bustTreeCache } from "./tree-cache";
@@ -368,7 +369,7 @@ export const banUser = async (args: {
 	if (
 		banned &&
 		target.role === "admin" &&
-		!target.is_banned &&
+		isActiveUser(target) &&
 		(await countActiveAdmins(env.DB)) <= 1
 	) {
 		return { ok: false, error: "last_admin" };

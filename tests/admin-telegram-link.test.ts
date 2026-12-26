@@ -58,7 +58,11 @@ describe("admin telegram link", () => {
 			ok: true,
 			removed: true,
 		});
-		expect(audits().map((a) => a.action)).toEqual(["telegram.unlink"]);
+		expect(audits().map((a) => a.action)).toEqual([
+			"telegram.digest",
+			"telegram.digest",
+			"telegram.unlink",
+		]);
 	});
 
 	it("is admin-only", async () => {

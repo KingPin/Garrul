@@ -18,7 +18,7 @@
  */
 import { Hono } from "hono";
 import type { Bindings } from "../index";
-import { getUser } from "../db/queries";
+import { adminInsertAudit, getUser } from "../db/queries";
 import { requireIpHash } from "../lib/ip-hash";
 import { log } from "../lib/log";
 import {
@@ -173,6 +173,12 @@ ownerLogin.post("/", async (c) => {
 		});
 		return c.json(FAILED, 400);
 	}
+	await adminInsertAudit(c.env.DB, {
+		admin_id: user.id,
+		action: "owner.login",
+		target_kind: "user",
+		target_id: user.id,
+	});
 	log.info("owner_login", { outcome: "ok" });
 	return c.json({ ok: true });
 });

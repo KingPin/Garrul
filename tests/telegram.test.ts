@@ -609,7 +609,7 @@ describe("POST /telegram/webhook — /start linking", () => {
 		update_id: 3,
 		message: {
 			message_id: 11,
-			chat: { id: 777 },
+			chat: { id: 777, type: "private" },
 			from: { id: Number(tgUserId) },
 			text: `/start ${code}`,
 		},
@@ -630,6 +630,34 @@ describe("POST /telegram/webhook — /start linking", () => {
 				"SELECT user_id, tg_user_id FROM telegram_links WHERE tg_user_id = '42'",
 			)
 			.get() as { user_id: string; tg_user_id: string } | undefined;
+		expect(link?.user_id).toBe("01HMOD0000000000000000000A");
+	});
+
+	it("refuses /start linking in a group chat without consuming the token", async () => {
+		seedUser("01HMOD0000000000000000000A", "mod");
+		const code = await issueTelegramLinkToken(
+			oauthKv as unknown as KVNamespace,
+			"01HMOD0000000000000000000A",
+		);
+		await post(
+			mkEnv(),
+			{
+				update_id: 99,
+				message: {
+					message_id: 12,
+					chat: { id: -100123, type: "supergroup" },
+					from: { id: 42 },
+					text: `/start ${code}`,
+				},
+			},
+			SECRET,
+		);
+		expect(sqlite.prepare("SELECT COUNT(*) AS n FROM telegram_links").get()).toEqual({ n: 0 });
+		// Token was not consumed, so redeeming in a private DM still succeeds.
+		await post(mkEnv(), startUpdate("42", code), SECRET);
+		const link = sqlite
+			.prepare("SELECT user_id FROM telegram_links WHERE tg_user_id = '42'")
+			.get() as { user_id: string } | undefined;
 		expect(link?.user_id).toBe("01HMOD0000000000000000000A");
 	});
 
@@ -773,7 +801,15 @@ describe("POST /telegram/webhook — refusals that still answer the operator", (
 	const say = (tgUserId: string, text: string) =>
 		post(
 			mkEnv(),
-			{ update_id: 8, message: { message_id: 14, chat: { id: 555 }, from: { id: Number(tgUserId) }, text } },
+			{
+				update_id: 8,
+				message: {
+					message_id: 14,
+					chat: { id: 555, type: "private" },
+					from: { id: Number(tgUserId) },
+					text,
+				},
+			},
 			SECRET,
 		);
 	const replies = () => tgCalls.filter((c) => c.method === "sendMessage").map((c) => String(c.body.text));

@@ -74,6 +74,7 @@ describe("GET /admin/usage with a token", () => {
 		};
 		const html = await usagePage(h);
 		expect(html).toContain("Cloudflare usage — token error");
-		expect(html).toContain("Error: kv exploded");
+		expect(html).toContain("Cloudflare API request failed (ref:");
+		expect(html).not.toContain("kv exploded");
 	});
 });

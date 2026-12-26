@@ -113,11 +113,11 @@ export const adminSecurityMiddleware: MiddlewareHandler<{
 	// person on the machine. `no-store` also keeps it out of any intermediary.
 	c.header("cache-control", "no-store, max-age=0");
 
-	// Same-origin CSRF defense for admin POSTs. The Origin header on
-	// admin actions must match the request URL's origin — there is no
+	// Fail-closed same-origin CSRF defense for all non-safe admin methods.
+	// The Origin header must match the request URL's origin — there is no
 	// legitimate cross-origin admin client.
 	const method = c.req.method;
-	if (method === "POST" || method === "PATCH" || method === "DELETE") {
+	if (method !== "GET" && method !== "HEAD" && method !== "OPTIONS") {
 		const origin = c.req.header("origin");
 		const reqUrl = new URL(c.req.url);
 		if (!origin || origin !== `${reqUrl.protocol}//${reqUrl.host}`) {

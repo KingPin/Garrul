@@ -13,6 +13,7 @@ import {
 import { SNOWFLAKE_RE, discordApi, discordEnabled, validateDiscordChannel } from "../../lib/discord";
 import { issueLinkToken } from "../../lib/opbot/link-token";
 import { publicBaseUrl } from "../../lib/public-base";
+import { checkRateLimit } from "../../lib/ratelimit";
 import { bustSettingsCache, loadDiscordSettings } from "../../lib/settings";
 import { peekCachedLatestVersion } from "../../lib/version-check";
 import { issueTelegramLinkToken } from "../telegram";
@@ -87,12 +88,28 @@ opbotsRoutes.delete("/api/telegram/link", async (c) => {
 opbotsRoutes.post("/api/telegram/digest", async (c) => {
 	const user = await requireAdmin(c);
 	if (user instanceof Response) return user;
+	const rl = await checkRateLimit(c.req.url, user.id, {
+		scope: "admin-tg-digest",
+		config: {
+			short: { max: 5, windowSec: 10 },
+			long: { max: 20, windowSec: 600 },
+		},
+		env: c.env,
+	});
+	if (!rl.ok) return c.json({ error: "rate_limited" }, 429);
 	const body = await c.req.json<{ digest?: unknown }>().catch(() => null);
 	if (!body || typeof body.digest !== "boolean") {
 		return c.json({ error: "invalid_body" }, 400);
 	}
 	const updated = await setTelegramDigest(c.env.DB, user.id, body.digest);
 	if (!updated) return c.json({ error: "not_linked" }, 404);
+	await adminInsertAudit(c.env.DB, {
+		admin_id: user.id,
+		action: "telegram.digest",
+		target_kind: "user",
+		target_id: user.id,
+		meta: { digest: body.digest },
+	});
 	return c.json({ ok: true, digest: body.digest });
 });
 

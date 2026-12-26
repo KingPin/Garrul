@@ -20,12 +20,14 @@
  */
 import { Hono } from "hono";
 import {
+	adminInsertAudit,
 	countOpenReportsByComment,
 	getSavedReply,
 	getUser,
 	nextPendingAfter,
 	upsertTelegramLink,
 } from "../db/queries";
+import { isActiveUser } from "../lib/active-user";
 import { t } from "../i18n";
 import type { Bindings } from "../index";
 import { log } from "../lib/log";
@@ -708,6 +710,12 @@ const handleStart = async (
 		await sendMessage(token, chatId, t("telegram.start_help"));
 		return;
 	}
+	// Require a direct message so personal digests and moderation replies never
+	// bind to a shared group chat. Check before consuming the one-time token.
+	if (msg.chat.type !== "private") {
+		await sendMessage(token, chatId, "Send /start with your link code in a private DM to the bot.");
+		return;
+	}
 
 	const userId = await consumeLinkToken(env.OAUTH_STATE, "tg", code);
 	if (!userId) {
@@ -717,6 +725,10 @@ const handleStart = async (
 	const user = await getUser(env.DB, userId);
 	if (!user) {
 		await sendMessage(token, chatId, t("telegram.link_user_missing"));
+		return;
+	}
+	if (!isActiveUser(user) || (user.role !== "mod" && user.role !== "admin")) {
+		await sendMessage(token, chatId, t("telegram.not_authorized"));
 		return;
 	}
 	if (!msg.from) {
@@ -729,6 +741,12 @@ const handleStart = async (
 		tg_user_id: String(msg.from.id),
 		tg_chat_id: String(chatId),
 		user_id: user.id,
+	});
+	await adminInsertAudit(env.DB, {
+		admin_id: user.id,
+		action: "telegram.link",
+		target_kind: "user",
+		target_id: user.id,
 	});
 	await sendMessage(token, chatId, t("telegram.link_ok", { name: escapeTg(user.name) }));
 };
