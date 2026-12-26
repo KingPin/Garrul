@@ -214,6 +214,7 @@ const serializeComment = (c: Comment, author: User) => {
 		body_html: isDeleted ? "" : c.body_html,
 		status: c.status,
 		edited_at: c.edited_at,
+		...(c.edited_by && !isDeleted ? { edited_by: c.edited_by } : {}),
 		deleted_at: c.deleted_at,
 		deleted_by: isDeleted ? c.deleted_by : null,
 		created_at: c.created_at,
@@ -1450,6 +1451,9 @@ comments.get("/:id/source", async (c) => {
 	if (existing.status !== "approved" && existing.status !== "pending") {
 		return c.json({ error: t("err.not_found") }, 404);
 	}
+	if (existing.edited_by === "moderator") {
+		return c.json({ error: "redacted_by_moderator" }, 403);
+	}
 
 	const numbers = await loadNumbers(c.env);
 	if (Date.now() - existing.created_at > editWindowMs(numbers)) {
@@ -1498,6 +1502,9 @@ comments.patch("/:id", async (c) => {
 	// missing row rather than confirming what a moderator did with it.
 	if (existing.status !== "approved" && existing.status !== "pending") {
 		return c.json({ error: t("err.not_found") }, 404);
+	}
+	if (existing.edited_by === "moderator") {
+		return c.json({ error: "redacted_by_moderator" }, 403);
 	}
 
 	// Same single read as the POST path: the edit window needs `numbers`, and the
@@ -1592,6 +1599,14 @@ comments.patch("/:id", async (c) => {
 		// in the same transaction releases it.
 		const res = await update.run();
 		if (!res.meta?.changes) {
+			const after = await getComment(c.env.DB, id);
+			if (
+				after &&
+				(after.status === "approved" || after.status === "pending") &&
+				after.edited_by === "moderator"
+			) {
+				return c.json({ error: "redacted_by_moderator" }, 403);
+			}
 			return c.json({ error: t("err.not_found") }, 404);
 		}
 	} else {
@@ -1611,6 +1626,9 @@ comments.patch("/:id", async (c) => {
 			const after = await getComment(c.env.DB, id);
 			if (!after || (after.status !== "approved" && after.status !== "pending")) {
 				return c.json({ error: t("err.not_found") }, 404);
+			}
+			if (after.edited_by === "moderator") {
+				return c.json({ error: "redacted_by_moderator" }, 403);
 			}
 			if (!isGuardError(err)) throw err;
 			log.info("comment.images.conflict", { comment_id: id, images: keys.length });

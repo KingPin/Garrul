@@ -85,6 +85,7 @@ const sampleComment = (over: Partial<AdminComment> = {}): AdminComment => ({
 	pinned_at: null,
 	created_at: 1_700_000_000_000,
 	edited_at: null,
+	edited_by: null,
 	deleted_at: null,
 	deleted_by: null,
 	score_up: 2,

@@ -45,6 +45,7 @@ const mk = (
 	renderer_version: 1,
 	status,
 	edited_at: null,
+	edited_by: null,
 	deleted_at: status === "deleted" ? created_at + 1 : null,
 	deleted_by,
 	ip_hash: null,
