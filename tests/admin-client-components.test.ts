@@ -8,6 +8,7 @@ import { commentDetail, userDetail } from "../src/admin-ui/client/details";
 import { confirmDialog } from "../src/admin-ui/client/http";
 import {
 	operatorImport,
+	operatorTestEmail,
 	postRow,
 	postsPage,
 	subscriptionRow,
@@ -940,5 +941,30 @@ describe("subscriptionRow + subscriptionsPrune", () => {
 		await prune.prune();
 		expect(calls.some((c) => c.url === "/admin/api/subscriptions/prune-unconfirmed")).toBe(true);
 		expect(prune.busy).toBe(false);
+	});
+});
+
+describe("operatorTestEmail", () => {
+	it("POSTs empty body and displays success or error state", async () => {
+		globalThis.fetch = vi.fn(async () =>
+			okJson({ ok: true, provider: "resend" }),
+		) as typeof fetch;
+		const comp = operatorTestEmail();
+		await comp.send();
+		expect(comp.statusText).toBe("Test email sent via resend.");
+		expect(comp.hasStatus).toBe(true);
+		expect(comp.hasError).toBe(false);
+		expect(comp.busy).toBe(false);
+
+		globalThis.fetch = vi.fn(async () =>
+			new Response(JSON.stringify({ error: "email_send_failed", code: "unauthorized" }), {
+				status: 502,
+				headers: { "content-type": "application/json" },
+			}),
+		) as typeof fetch;
+		await comp.send();
+		expect(comp.hasError).toBe(true);
+		expect(comp.statusText).toBe("");
+		expect(comp.busy).toBe(false);
 	});
 });

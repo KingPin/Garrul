@@ -6,7 +6,7 @@
  *   - Subscriptions stale-pending prune
  *   - Operator test-email diagnostic
  */
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
 	adminBoundedCommentCountsByPosts,
 	adminBoundedCommentCountsByUsers,
@@ -241,5 +241,97 @@ describe("PR 2b — Subscriptions stale-pending prune", () => {
 		expect(audit).toBeDefined();
 		expect(JSON.parse(audit!.meta)).toEqual({ deleted: 1, older_than_days: 7 });
 		expect(MAX_PRUNE_UNCONFIRMED_SUBS).toBe(500);
+	});
+});
+
+describe("PR 2b — Operator test email diagnostic", () => {
+	afterEach(() => {
+		vi.restoreAllMocks();
+	});
+
+	it("enforces admin-only, config & email checks, ignores caller recipient, sanitizes failures, and audits without PII", async () => {
+		const hUnconf = adminHarness();
+		const modDenied = await hUnconf.request("/admin/api/ops/test-email", {
+			method: "POST",
+			sid: MOD_SID,
+			body: {},
+		});
+		expect(modDenied.status).toBe(403);
+		expect(
+			(await hUnconf.request("/admin/api/ops/test-email", { method: "POST", body: {} })).status,
+		).toBe(503);
+
+		const h = adminHarness({
+			EMAIL_PROVIDER: "resend",
+			RESEND_API_KEY: "re_test_key",
+			EMAIL_FROM: "Garrul <no-reply@example.com>",
+		});
+		h.sqlite.exec("UPDATE users SET email = 'admin@example.com' WHERE role = 'admin'");
+		const sentBodies: Array<Record<string, unknown>> = [];
+		const origFetch = globalThis.fetch;
+		globalThis.fetch = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+			if (String(url).includes("api.resend.com")) {
+				sentBodies.push(JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>);
+				if (sentBodies.length === 1) {
+					return new Response(JSON.stringify({ id: "mail_1" }), { status: 200 });
+				}
+				return new Response(
+					JSON.stringify({
+						name: "validation_error",
+						message: "Invalid recipient secret@example.com",
+					}),
+					{ status: 422 },
+				);
+			}
+			return origFetch(url, init);
+		}) as typeof fetch;
+
+		try {
+			// Supply an attacker-controlled `to` — must be ignored!
+			const okRes = await h.request("/admin/api/ops/test-email", {
+				method: "POST",
+				body: { to: "evil@attacker.example" },
+			});
+			expect(okRes.status).toBe(200);
+			expect(await okRes.json()).toEqual({ ok: true, provider: "resend" });
+			const adminRow = h.sqlite
+				.prepare("SELECT email FROM users WHERE role = 'admin' LIMIT 1")
+				.get() as { email: string };
+			expect(sentBodies[0]?.to).toEqual([adminRow.email]);
+
+			const failRes = await h.request("/admin/api/ops/test-email", {
+				method: "POST",
+				body: {},
+			});
+			expect(failRes.status).toBe(502);
+			expect(await failRes.json()).toEqual({
+				error: "email_send_failed",
+				code: "validation_error",
+			});
+
+			const audits = h.sqlite
+				.prepare("SELECT action, meta FROM audit_log WHERE action = 'ops.test_email' ORDER BY rowid")
+				.all() as { action: string; meta: string }[];
+			expect(audits).toHaveLength(2);
+			expect(JSON.parse(audits[0]!.meta)).toEqual({ provider: "resend", ok: true });
+			expect(JSON.parse(audits[1]!.meta)).toEqual({
+				provider: "resend",
+				ok: false,
+				code: "validation_error",
+			});
+			expect(audits[0]!.meta).not.toContain(adminRow.email);
+			expect(audits[1]!.meta).not.toContain("secret@example.com");
+
+			// Clear admin email -> 400
+			h.sqlite.exec("UPDATE users SET email = NULL WHERE role = 'admin'");
+			const noEmail = await h.request("/admin/api/ops/test-email", {
+				method: "POST",
+				body: {},
+			});
+			expect(noEmail.status).toBe(400);
+			expect(await noEmail.json()).toEqual({ error: "admin_email_missing" });
+		} finally {
+			globalThis.fetch = origFetch;
+		}
 	});
 });

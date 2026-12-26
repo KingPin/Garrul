@@ -1195,6 +1195,43 @@ export const operatorExport = () => ({
 	},
 });
 
+export const operatorTestEmail = () => ({
+	$dispatch: (_e: string, _d?: unknown) => {},
+	busy: false,
+	statusText: "",
+	error: "",
+	get notBusy() {
+		return !this.busy;
+	},
+	get hasStatus() {
+		return Boolean(this.statusText);
+	},
+	get hasError() {
+		return Boolean(this.error);
+	},
+	async send() {
+		if (this.busy) return;
+		this.busy = true;
+		this.statusText = "";
+		this.error = "";
+		try {
+			const j = await apiFetch<{ provider?: string }>(
+				this,
+				"/admin/api/ops/test-email",
+				{ method: "POST", body: "{}" },
+			);
+			const provider = j.provider ? ` via ${j.provider}` : "";
+			this.statusText = `Test email sent${provider}.`;
+			dispatchToast(this, this.statusText);
+		} catch (e) {
+			this.error = errMessage(e, "Test email failed");
+			dispatchToast(this, this.error, "bad");
+		} finally {
+			this.busy = false;
+		}
+	},
+});
+
 export const operatorSeed = () => ({
 	$dispatch: (_e: string, _d?: unknown) => {},
 	busy: false,

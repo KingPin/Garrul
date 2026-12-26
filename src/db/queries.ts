@@ -3768,6 +3768,7 @@ export const ADMIN_ACTIONS = [
 	"note.create",
 	"note.delete",
 	"settings.update",
+	"ops.test_email",
 	"post.close",
 	"post.open",
 	"post.bulk_close",

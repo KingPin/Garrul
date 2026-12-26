@@ -41,6 +41,7 @@ export const REGISTERED_ALPINE_NAMES = [
 	"operatorAuditRetention",
 	"operatorExport",
 	"operatorSeed",
+	"operatorTestEmail",
 	"operatorImport",
 	"settingsPage",
 ] as const;

@@ -18,6 +18,7 @@ import {
 	operatorIpRetention,
 	operatorRerender,
 	operatorSeed,
+	operatorTestEmail,
 	postRow,
 	postsPage,
 	savedReplyForm,
@@ -89,6 +90,7 @@ export const REGISTERED_ALPINE_COMPONENTS: Record<
 	operatorAuditRetention,
 	operatorExport,
 	operatorSeed,
+	operatorTestEmail,
 	operatorImport,
 	settingsPage,
 };
