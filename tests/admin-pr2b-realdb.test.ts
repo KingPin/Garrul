@@ -318,7 +318,10 @@ describe("PR 2b — Operator test email diagnostic", () => {
 		const sentBodies: Array<Record<string, unknown>> = [];
 		const origFetch = globalThis.fetch;
 		globalThis.fetch = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
-			if (String(url).includes("api.resend.com")) {
+			const parsedUrl = new URL(
+				typeof url === "string" ? url : url instanceof URL ? url.href : url.url,
+			);
+			if (parsedUrl.hostname === "api.resend.com") {
 				sentBodies.push(JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>);
 				if (sentBodies.length === 1) {
 					return new Response(JSON.stringify({ id: "mail_1" }), { status: 200 });
