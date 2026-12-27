@@ -3060,6 +3060,14 @@ export const upsertSubscription = async (
 			                          OR subscriptions.unsubscribed_at IS NOT NULL
 			                        THEN excluded.confirm_token
 			                        ELSE subscriptions.confirm_token END,
+			   -- Advance created_at whenever a fresh confirmation token is issued
+			   -- on a pending/cancelled row so stale-pending pruning never deletes
+			   -- a newly issued public confirmation link.
+			   created_at    = CASE WHEN excluded.confirmed_at IS NULL
+			                         AND (subscriptions.confirmed_at IS NULL
+			                           OR subscriptions.unsubscribed_at IS NOT NULL)
+			                        THEN excluded.created_at
+			                        ELSE subscriptions.created_at END,
 			   confirmed_at  = CASE WHEN excluded.confirmed_at IS NOT NULL
 			                        THEN excluded.confirmed_at
 			                        -- Coming back from an unsubscribe is a fresh

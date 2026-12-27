@@ -11,8 +11,10 @@ import {
 	adminBoundedCommentCountsByPosts,
 	adminBoundedCommentCountsByUsers,
 	adminGetUserDetail,
+	adminPruneUnconfirmedSubscriptions,
 	MAX_BULK_POST_SLUGS,
 	MAX_PRUNE_UNCONFIRMED_SUBS,
+	upsertSubscription,
 } from "../src/db/queries";
 import { adminHarness, MOD_SID } from "./helpers/admin-sqlite";
 
@@ -263,6 +265,30 @@ describe("PR 2b — Subscriptions stale-pending prune", () => {
 		expect(audit).toBeDefined();
 		expect(JSON.parse(audit!.meta)).toEqual({ deleted: 1, older_than_days: 7 });
 		expect(MAX_PRUNE_UNCONFIRMED_SUBS).toBe(500);
+	});
+
+	it("does not prune a pending subscription whose confirm token was just refreshed publicly", async () => {
+		const h = adminHarness();
+		const now = Date.now();
+		const oldTs = now - 10 * 86_400_000;
+		h.sqlite.exec(
+			`INSERT INTO posts (slug, title, url, created_at) VALUES ('p1', 'P1', NULL, 1);
+			 INSERT INTO subscriptions (id, post_slug, email, token, created_at, confirmed_at, unsubscribed_at)
+			   VALUES ('s_refresh', 'p1', 'refresh@example.com', 't1', ${oldTs}, NULL, NULL);`,
+		);
+		const fresh = await upsertSubscription(
+			h.env.DB,
+			"p1",
+			"refresh@example.com",
+			"a".repeat(64),
+			"c".repeat(64),
+			false,
+		);
+		expect(fresh.confirm_token).toBe("c".repeat(64));
+		expect(await adminPruneUnconfirmedSubscriptions(h.env.DB, now - 7 * 86_400_000)).toBe(0);
+		expect(
+			h.sqlite.prepare("SELECT COUNT(*) AS n FROM subscriptions WHERE id = 's_refresh'").get(),
+		).toEqual({ n: 1 });
 	});
 });
 
