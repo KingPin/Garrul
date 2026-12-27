@@ -1,4 +1,5 @@
 import type { Bindings } from "../../index";
+import { escapeHtml } from "../../admin-ui/escape";
 import { renderOperator } from "../../admin-ui/pages/operator";
 import {
 	auditRetentionStats,
@@ -30,7 +31,9 @@ import { runCusdisImport } from "../../lib/import/cusdis";
 import { runDisqusImport } from "../../lib/import/disqus";
 import { runIssoImport } from "../../lib/import/isso";
 import { runRemark42Import } from "../../lib/import/remark42";
+import { emailConfigured, sendEmailDetailed } from "../../lib/email";
 import { log } from "../../lib/log";
+import { checkRateLimit } from "../../lib/ratelimit";
 import { loadNumbers } from "../../lib/settings";
 import { bustSiteFeeds, bustTreeCache } from "../../lib/tree-cache";
 import { imageOriginFor } from "../../lib/uploads";
@@ -77,6 +80,12 @@ importsRoutes.get("/operator", async (c) => {
 				retention,
 				audit_retention: auditRetention,
 				seed_demo_allowed: isSeedDemoAllowed(c.env),
+				email_diagnostic: {
+					configured: emailConfigured(c.env) && Boolean(c.env.EMAIL_FROM),
+					provider: c.env.EMAIL_PROVIDER ?? null,
+					from: c.env.EMAIL_FROM ?? null,
+					admin_email: user.email ?? null,
+				},
 			}),
 			user,
 			updateInfo,
@@ -428,4 +437,62 @@ importsRoutes.post("/api/ops/seed-demo", async (c) => {
 		meta: result,
 	});
 	return c.json({ ok: true, ...result });
+});
+
+importsRoutes.post("/api/ops/test-email", async (c) => {
+	const user = await requireAdmin(c);
+	if (user instanceof Response) return user;
+	const rl = await checkRateLimit(c.req.url, `user:${user.id}`, {
+		scope: "ops_test_email",
+		env: c.env,
+		config: {
+			short: { max: 3, windowSec: 60 },
+			long: { max: 10, windowSec: 3600 },
+		},
+	});
+	if (!rl.ok) return c.json({ error: "rate_limited" }, 429);
+	const from = c.env.EMAIL_FROM;
+	if (!emailConfigured(c.env) || !from) {
+		return c.json({ error: "email_not_configured" }, 503);
+	}
+	// Never accept a caller-supplied recipient: always send to the signed-in
+	// admin's own account email.
+	const to = (user.email ?? "").trim();
+	if (!to || !to.includes("@")) {
+		return c.json({ error: "admin_email_missing" }, 400);
+	}
+	const host = new URL(c.req.url).host;
+	const provider = c.env.EMAIL_PROVIDER ?? "unknown";
+	const ts = new Date().toISOString();
+	const res = await sendEmailDetailed(c.env, {
+		to,
+		from,
+		subject: `[Garrul] Test email from ${host}`,
+		html: `<p>Your Garrul email provider (<strong>${escapeHtml(provider)}</strong>) is working.</p><p>Instance: <code>${escapeHtml(host)}</code><br>Sent: ${escapeHtml(ts)}</p>`,
+		text: `Your Garrul email provider (${provider}) is working.\nInstance: ${host}\nSent: ${ts}\n`,
+	});
+	await adminInsertAudit(c.env.DB, {
+		admin_id: user.id,
+		action: "ops.test_email",
+		target_kind: "system",
+		target_id: "email",
+		reason: null,
+		// No recipient email in audit_log metadata.
+		meta: {
+			provider: c.env.EMAIL_PROVIDER ?? "unknown",
+			ok: res.ok,
+			...(res.ok ? {} : { code: res.code }),
+		},
+	});
+	if (!res.ok) {
+		return c.json(
+			{
+				error: "email_send_failed",
+				code: res.code,
+				message: `Email send failed (${res.code})`,
+			},
+			502,
+		);
+	}
+	return c.json({ ok: true, provider: c.env.EMAIL_PROVIDER ?? "unknown" });
 });

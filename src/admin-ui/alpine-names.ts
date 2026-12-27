@@ -26,6 +26,7 @@ export const REGISTERED_ALPINE_NAMES = [
 	"postsPage",
 	"postRow",
 	"subscriptionRow",
+	"subscriptionsPrune",
 	"savedReplyForm",
 	"webhookRow",
 	"webhookDeliveryRow",
@@ -40,6 +41,7 @@ export const REGISTERED_ALPINE_NAMES = [
 	"operatorAuditRetention",
 	"operatorExport",
 	"operatorSeed",
+	"operatorTestEmail",
 	"operatorImport",
 	"settingsPage",
 ] as const;

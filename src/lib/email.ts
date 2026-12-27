@@ -138,8 +138,15 @@ const request = (env: EmailEnv, input: SendEmailInput) => {
 
 const EMAIL_TIMEOUT_MS = 10_000;
 
-export const sendEmail = async (env: EmailEnv, input: SendEmailInput): Promise<boolean> => {
-	if (!emailConfigured(env)) return false;
+export type SendEmailResult =
+	| { ok: true }
+	| { ok: false; code: string; status?: number };
+
+export const sendEmailDetailed = async (
+	env: EmailEnv,
+	input: SendEmailInput,
+): Promise<SendEmailResult> => {
+	if (!emailConfigured(env)) return { ok: false, code: "not_configured" };
 	const req = request(env, input);
 	try {
 		const res = await fetch(req.url, {
@@ -149,17 +156,21 @@ export const sendEmail = async (env: EmailEnv, input: SendEmailInput): Promise<b
 			signal: AbortSignal.timeout(EMAIL_TIMEOUT_MS),
 		});
 		if (!res.ok) {
+			const code = await providerErrorCode(res, req.errorField);
 			log.warn("email.send_failed", {
 				status: res.status,
 				provider: env.EMAIL_PROVIDER,
-				code: await providerErrorCode(res, req.errorField),
+				code,
 			});
-			return false;
+			return { ok: false, code, status: res.status };
 		}
 		await res.body?.cancel().catch(() => {});
-		return true;
+		return { ok: true };
 	} catch (err) {
 		log.warn("email.send_error", { provider: env.EMAIL_PROVIDER, error: String(err) });
-		return false;
+		return { ok: false, code: "network_error" };
 	}
 };
+
+export const sendEmail = async (env: EmailEnv, input: SendEmailInput): Promise<boolean> =>
+	(await sendEmailDetailed(env, input)).ok;

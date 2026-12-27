@@ -6,12 +6,14 @@ import {
 import { renderUserDetail } from "../../admin-ui/pages/user-detail";
 import { renderUsers, type UsersFilters } from "../../admin-ui/pages/users";
 import {
+	adminBoundedCommentCountsByUsers,
 	adminGetSubscription,
 	adminGetUserDetail,
 	adminInsertAudit,
 	adminListHosts,
 	adminListSubscriptions,
 	adminListUsers,
+	adminPruneUnconfirmedSubscriptions,
 	adminRotateSubscriptionConfirmToken,
 	countActiveAdmins,
 	exportUserData,
@@ -19,8 +21,10 @@ import {
 	getUser,
 	isUserRole,
 	listModeratorNotes,
+	MAX_PRUNE_UNCONFIRMED_SUBS,
 	peekCachedQueueCounts,
 	markSubscriptionUnsubscribed,
+	PRUNE_UNCONFIRMED_AGE_DAYS,
 	setUserRole,
 	type AdminAction,
 	type AdminUsersFilter,
@@ -85,7 +89,11 @@ usersRoutes.get("/users", async (c) => {
 	const last = trimmed[trimmed.length - 1];
 	const nextCursor =
 		rows.length > 50 && last ? `${last.created_at}|${last.id}` : null;
-	const [updateInfo, queueCounts] = await Promise.all([
+	const [commentCounts, updateInfo, queueCounts] = await Promise.all([
+		adminBoundedCommentCountsByUsers(
+			c.env.DB,
+			trimmed.map((u) => u.id),
+		),
 		peekCachedLatestVersion(c.env),
 		peekCachedQueueCounts(c.env.DB),
 	]);
@@ -94,7 +102,14 @@ usersRoutes.get("/users", async (c) => {
 		renderPage(
 			c,
 			"Users",
-			renderUsers(trimmed, filters, nextCursor, user.id, cursorTs != null && cursorId != null),
+			renderUsers(
+				trimmed,
+				filters,
+				nextCursor,
+				user.id,
+				cursorTs != null && cursorId != null,
+				commentCounts,
+			),
 			user,
 			updateInfo,
 			{ queuePending: queueCounts.pending },
@@ -487,6 +502,32 @@ const randomToken = (): string => {
 	crypto.getRandomValues(bytes);
 	return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
 };
+
+usersRoutes.post("/api/subscriptions/prune-unconfirmed", async (c) => {
+	const user = await requireAdmin(c);
+	if (user instanceof Response) return user;
+	const rl = await checkRateLimit(c.req.url, `user:${user.id}`, {
+		scope: "sub_prune",
+		env: c.env,
+		config: {
+			short: { max: 3, windowSec: 30 },
+			long: { max: 20, windowSec: 3600 },
+		},
+	});
+	if (!rl.ok) return c.json({ error: "rate_limited" }, 429);
+	const cutoff = Date.now() - PRUNE_UNCONFIRMED_AGE_DAYS * 86_400_000;
+	const deleted = await adminPruneUnconfirmedSubscriptions(
+		c.env.DB,
+		cutoff,
+		MAX_PRUNE_UNCONFIRMED_SUBS,
+		{ adminId: user.id },
+	);
+	return c.json({
+		ok: true,
+		deleted,
+		has_more: deleted === MAX_PRUNE_UNCONFIRMED_SUBS,
+	});
+});
 
 usersRoutes.post("/api/subscriptions/:id", async (c) => {
 	const user = await requireAdmin(c);

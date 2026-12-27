@@ -8,6 +8,11 @@ import { commentDetail, userDetail } from "../src/admin-ui/client/details";
 import { confirmDialog } from "../src/admin-ui/client/http";
 import {
 	operatorImport,
+	operatorTestEmail,
+	postRow,
+	postsPage,
+	subscriptionRow,
+	subscriptionsPrune,
 	webhookDeliveryRow,
 	webhookForm,
 } from "../src/admin-ui/client/pages";
@@ -567,6 +572,66 @@ describe("settingsPage", () => {
 		expect(s.dirty).toBe(true);
 		expect(s.busy).toBe(false);
 	});
+
+	it("discards unsaved changes and resets a single override without losing unrelated dirty edits", async () => {
+		const bodies: Array<Record<string, unknown>> = [];
+		globalThis.fetch = vi.fn(async (_u: string | URL | Request, init?: RequestInit) => {
+			bodies.push(JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>);
+			return okJson({
+				ok: true,
+				reset_keys: ["comments_enabled"],
+				resolved: {
+					flags: { comments_enabled: true },
+					numbers: {},
+					strings: {},
+					texts: {},
+				},
+			});
+		}) as typeof fetch;
+		globalThis.window.confirm = vi.fn(() => true) as typeof confirm;
+
+		const s = settingsPage();
+		const dispatched: string[] = [];
+		s.$dispatch = (ev: string) => {
+			dispatched.push(ev);
+		};
+		s.$root = makeRoot({
+			flags: { comments_enabled: false },
+			nums: { comments_per_page: 25 },
+			strs: { default_sort: "new" },
+			texts: { spam_blocklist: "" },
+			overridden: { comments_enabled: true, comments_per_page: true },
+			vocab: {},
+			hasFormTsSecret: false,
+			maxBlocklistTerms: 200,
+		});
+		s.init();
+
+		// Make unrelated dirty edit.
+		s.nums.comments_per_page = 40;
+		const preventDefault = vi.fn();
+		const stopPropagation = vi.fn();
+		await s.resetOne({
+			preventDefault,
+			stopPropagation,
+			currentTarget: { dataset: { resetKey: "comments_enabled" } },
+		} as unknown as Event);
+
+		expect(preventDefault).toHaveBeenCalledTimes(1);
+		expect(stopPropagation).toHaveBeenCalledTimes(1);
+		expect(bodies).toEqual([{ reset_keys: ["comments_enabled"] }]);
+		expect(s.flags.comments_enabled).toBe(true);
+		expect(s.initialFlags.comments_enabled).toBe(true);
+		expect(s.overridden.comments_enabled).toBeUndefined();
+		// Unrelated dirty edit preserved!
+		expect(s.nums.comments_per_page).toBe(40);
+		expect(s.dirty).toBe(true);
+
+		s.discard();
+		expect(s.nums.comments_per_page).toBe(25);
+		expect(s.dirty).toBe(false);
+		expect(dispatched).toContain("toast");
+	});
 });
 
 describe("webhookForm", () => {
@@ -803,5 +868,109 @@ describe("confirmDialog", () => {
 			getElementById: () => openMock.dlg,
 		} as unknown as Document;
 		expect(await confirmDialog("Already open")).toBe(false);
+	});
+});
+
+describe("postsPage bulk open/close + postRow", () => {
+	it("selects all, enforces maxBulk, dispatches posts-closed-updated, and updates rows reactively", async () => {
+		const bodies: Array<Record<string, unknown>> = [];
+		globalThis.fetch = vi.fn(async (_u: string | URL | Request, init?: RequestInit) => {
+			bodies.push(JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>);
+			return okJson({ ok: true, closed: true, touched: ["p1"], unchanged: ["p2"] });
+		}) as typeof fetch;
+		globalThis.window.confirm = vi.fn(() => true) as typeof confirm;
+
+		const page = postsPage();
+		const dispatched: Array<{ event: string; detail: unknown }> = [];
+		page.$dispatch = (event: string, detail?: unknown) => {
+			dispatched.push({ event, detail });
+		};
+		page.$root = makeRoot({ allSlugs: ["p1", "p2"], maxBulk: 2 });
+		page.init();
+
+		page.toggleAll({ target: { checked: true } } as unknown as Event);
+		expect(page.selected).toEqual(["p1", "p2"]);
+		expect(page.allSelected).toBe(true);
+		expect(page.overLimit).toBe(false);
+
+		// When allSlugs exceeds maxBulk, toggleAll caps at maxBulk.
+		page.allSlugs = ["p1", "p2", "p3"];
+		page.toggleAll({ target: { checked: true } } as unknown as Event);
+		expect(page.selected).toEqual(["p1", "p2"]);
+		page.allSlugs = ["p1", "p2"];
+
+		page.selected = ["p1", "p2", "p3"];
+		expect(page.overLimit).toBe(true);
+		expect(page.bulkDisabled).toBe(true);
+
+		page.selected = ["p1", "p2"];
+		await page.bulkCloseSelected();
+		expect(bodies).toEqual([{ slugs: ["p1", "p2"], closed: true }]);
+		expect(page.selected).toEqual([]);
+		const updatedEv = dispatched.find((d) => d.event === "posts-closed-updated");
+		expect(updatedEv?.detail).toEqual({ slugs: ["p1"], closed: true });
+
+		const row = postRow();
+		row.$root = makeRoot({ slug: "p1", closed: false });
+		row.init();
+		row.onBulkClosed({ detail: updatedEv!.detail } as CustomEvent);
+		expect(row.closed).toBe(true);
+	});
+});
+
+describe("subscriptionRow + subscriptionsPrune", () => {
+	it("confirms unsubscribe, updates status reactively, and runs prune-unconfirmed", async () => {
+		const confirmSpy = vi.fn(() => true);
+		globalThis.window.confirm = confirmSpy as typeof confirm;
+		const calls: Array<{ url: string; body: string }> = [];
+		globalThis.fetch = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+			calls.push({ url: String(url), body: String(init?.body ?? "") });
+			if (String(url).includes("prune-unconfirmed")) {
+				return okJson({ ok: true, deleted: 0, has_more: false });
+			}
+			return okJson({ ok: true, status: "unsubscribed" });
+		}) as typeof fetch;
+
+		const row = subscriptionRow();
+		row.$root = makeRoot({ id: "sub1", status: "pending" });
+		row.init();
+		expect(row.canUnsubscribe).toBe(true);
+		expect(row.canResend).toBe(true);
+
+		await row.unsubscribe();
+		expect(confirmSpy).toHaveBeenCalledTimes(1);
+		expect(row.status).toBe("unsubscribed");
+		expect(row.canUnsubscribe).toBe(false);
+		expect(row.canResend).toBe(false);
+
+		const prune = subscriptionsPrune();
+		await prune.prune();
+		expect(calls.some((c) => c.url === "/admin/api/subscriptions/prune-unconfirmed")).toBe(true);
+		expect(prune.busy).toBe(false);
+	});
+});
+
+describe("operatorTestEmail", () => {
+	it("POSTs empty body and displays success or error state", async () => {
+		globalThis.fetch = vi.fn(async () =>
+			okJson({ ok: true, provider: "resend" }),
+		) as typeof fetch;
+		const comp = operatorTestEmail();
+		await comp.send();
+		expect(comp.statusText).toBe("Test email sent via resend.");
+		expect(comp.hasStatus).toBe(true);
+		expect(comp.hasError).toBe(false);
+		expect(comp.busy).toBe(false);
+
+		globalThis.fetch = vi.fn(async () =>
+			new Response(JSON.stringify({ error: "email_send_failed", code: "unauthorized" }), {
+				status: 502,
+				headers: { "content-type": "application/json" },
+			}),
+		) as typeof fetch;
+		await comp.send();
+		expect(comp.hasError).toBe(true);
+		expect(comp.statusText).toBe("");
+		expect(comp.busy).toBe(false);
 	});
 });

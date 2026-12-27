@@ -42,6 +42,7 @@ export const renderUsers = (
 	nextCursor: string | null,
 	viewerId = "",
 	hasCursor = false,
+	commentCounts: Map<string, number> = new Map(),
 ): string => {
 	const f: UsersFilters =
 		typeof qOrFilters === "string"
@@ -70,6 +71,8 @@ export const renderUsers = (
 						: `<template x-if="notBanned">
       <button type="button" :disabled="busy" class="bad" @click="ban">Ban</button>
     </template>`;
+					const count = commentCounts.get(u.id) ?? 0;
+					const countLabel = count >= 100 ? "99+" : String(count);
 					return `
 <tr x-data="userRow" data-config="${cfg}">
   <td>
@@ -78,6 +81,7 @@ export const renderUsers = (
     <div class="muted">${escapeHtml(u.email ?? "—")}</div>
   </td>
   <td>${escapeHtml(u.provider)}</td>
+  <td><a href="/admin/queue?status=all&user_id=${encodeURIComponent(u.id)}">${countLabel}</a></td>
   <td class="muted">${formatTime(u.created_at)}</td>
   <td class="actions">
     ${banBtn}
@@ -88,7 +92,7 @@ export const renderUsers = (
 </tr>`;
 				})
 				.join("")
-		: `<tr><td colspan="4" class="muted">No users match.</td></tr>`;
+		: `<tr><td colspan="5" class="muted">No users match.</td></tr>`;
 
 	const qs = usersQueryString(f);
 	const firstLink = hasCursor ? `<a href="/admin/users${qs}">← First</a> ` : "";
@@ -134,7 +138,7 @@ export const renderUsers = (
     ${hasFilters ? '<a href="/admin/users">clear</a>' : ""}
   </form>
   <div class="table-wrap"><table>
-    <thead><tr><th>User</th><th>Provider</th><th>Joined</th><th>Actions</th></tr></thead>
+    <thead><tr><th>User</th><th>Provider</th><th>Comments</th><th>Joined</th><th>Actions</th></tr></thead>
     <tbody>${rowsHtml}</tbody>
   </table></div>
   <div class="pager">${next}</div>

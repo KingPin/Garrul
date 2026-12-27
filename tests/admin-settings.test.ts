@@ -75,7 +75,17 @@ const makeDb = (settingsRows: { key: string; value: string }[] = []) => {
 			return { meta: { changes: 1 } };
 		},
 	});
-	return { db: { prepare: (sql: string) => chain(sql) }, runs };
+	return {
+		db: {
+			prepare: (sql: string) => chain(sql),
+			async batch(stmts: Array<{ run(): Promise<unknown> }>) {
+				const out = [];
+				for (const s of stmts) out.push(await s.run());
+				return out;
+			},
+		},
+		runs,
+	};
 };
 
 const makeKv = (seed: Record<string, string> = {}) => {
@@ -289,7 +299,10 @@ describe("POST /admin/settings — numeric writes", () => {
 		await postSettings(env, { numbers: { comments_per_page: 10 } });
 		const audit = runs.find((r) => r.sql.includes("INSERT INTO audit_log"));
 		expect(audit).toBeDefined();
-		expect(audit!.binds).toContain("settings.update");
+		expect(
+			audit!.sql.includes("'settings.update'") ||
+				audit!.binds.includes("settings.update"),
+		).toBe(true);
 		expect(audit!.binds).toContain(ADMIN_ID);
 	});
 });

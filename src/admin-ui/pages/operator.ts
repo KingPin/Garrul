@@ -4,13 +4,21 @@ import { MIN_RETENTION_DAYS } from "../../db/ip-retention";
 import type { AuditRetentionStats } from "../../db/audit-retention";
 import { MIN_AUDIT_RETENTION_DAYS } from "../../db/audit-retention";
 import { MAX_IMPORT_BYTES } from "../../lib/import/core";
-import { dataConfig, formatTime } from "../escape";
+import { dataConfig, escapeHtml, formatTime } from "../escape";
+
+export type EmailDiagnosticInfo = {
+	configured: boolean;
+	provider: string | null;
+	from: string | null;
+	admin_email: string | null;
+};
 
 export type OperatorData = {
 	rerender: RerenderStats;
 	retention: RetentionStats;
 	audit_retention: AuditRetentionStats;
 	seed_demo_allowed: boolean;
+	email_diagnostic?: EmailDiagnosticInfo;
 };
 
 const MAX_IMPORT_MB = Math.floor(MAX_IMPORT_BYTES / (1024 * 1024));
@@ -148,8 +156,39 @@ const exportCard = `
   <p class="text-bad" x-show="hasError" x-cloak x-text="error"></p>
 </div>`;
 
+const emailDiagnosticCard = (info: EmailDiagnosticInfo | undefined): string => {
+	if (!info) return "";
+	if (!info.configured) {
+		return `
+<div class="card">
+  <h3>Email diagnostics</h3>
+  <p class="muted">Email is not configured. Set <code>EMAIL_PROVIDER</code> (<code>resend</code> or <code>brevo</code>), its API key, and <code>EMAIL_FROM</code> to enable delivery checks.</p>
+</div>`;
+	}
+	if (!info.admin_email || !info.admin_email.includes("@")) {
+		return `
+<div class="card">
+  <h3>Email diagnostics</h3>
+  <p class="muted">Provider: <code>${escapeHtml(info.provider ?? "unknown")}</code> · From: <code>${escapeHtml(info.from ?? "—")}</code>.</p>
+  <p class="muted">Your admin account has no email address on file, so a test email cannot be sent (recipients are always locked to your signed-in admin email).</p>
+</div>`;
+	}
+	return `
+<div class="card" x-data="operatorTestEmail">
+  <h3>Email diagnostics</h3>
+  <p class="muted">Provider: <code>${escapeHtml(info.provider ?? "unknown")}</code> · From: <code>${escapeHtml(info.from ?? "—")}</code> · To: <code>${escapeHtml(info.admin_email)}</code></p>
+  <p class="muted">Sends one diagnostic message strictly to your signed-in admin email (rate-limited: 3/min, 10/hr).</p>
+  <button type="button" class="btn" :disabled="busy" @click="send">
+    <span x-show="notBusy">Send test email</span>
+    <span x-show="busy" x-cloak>Sending…</span>
+  </button>
+  <p class="muted mt-2" role="status" x-show="hasStatus" x-cloak x-text="statusText"></p>
+  <p class="text-bad mt-2" role="alert" x-show="hasError" x-cloak x-text="error"></p>
+</div>`;
+};
+
 export const renderOperator = (data: OperatorData): string => {
-	const { rerender, retention, audit_retention, seed_demo_allowed } = data;
+	const { rerender, retention, audit_retention, seed_demo_allowed, email_diagnostic } = data;
 	const seedCard = seed_demo_allowed
 		? `
 <div class="card" x-data="operatorSeed">
@@ -198,6 +237,7 @@ export const renderOperator = (data: OperatorData): string => {
 </div>
 
 ${retentionCard(retention)}
+${emailDiagnosticCard(email_diagnostic)}
 ${auditRetentionCard(audit_retention)}
 ${exportCard}
 

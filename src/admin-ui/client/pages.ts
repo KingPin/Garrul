@@ -77,11 +77,106 @@ export const postsPage = () => ({
 	$root: null as unknown as HTMLElement,
 	$refs: {} as Record<string, HTMLElement | undefined>,
 	$dispatch: (_e: string, _d?: unknown) => {},
+	allSlugs: [] as string[],
+	maxBulk: 25,
+	selected: [] as string[],
+	bulkBusy: false,
 	edit: { slug: "", title: "", url: "", published_at: "" },
 	initialEdit: { title: "", url: "", published_at: "" },
 	saving: false,
 	editError: "",
 	lastTrigger: null as HTMLElement | null,
+	init() {
+		const cfg = parseConfig<{ allSlugs?: string[]; maxBulk?: number }>(
+			this.$root,
+		);
+		this.allSlugs = Array.isArray(cfg.allSlugs) ? cfg.allSlugs : [];
+		if (typeof cfg.maxBulk === "number" && cfg.maxBulk > 0) {
+			this.maxBulk = cfg.maxBulk;
+		}
+	},
+	get hasSelection() {
+		return this.selected.length > 0;
+	},
+	get selectionLabel() {
+		return `${this.selected.length} selected`;
+	},
+	get overLimit() {
+		return this.selected.length > this.maxBulk;
+	},
+	get bulkDisabled() {
+		return this.bulkBusy || this.selected.length === 0 || this.overLimit;
+	},
+	get allSelected() {
+		return (
+			this.allSlugs.length > 0 && this.selected.length === this.allSlugs.length
+		);
+	},
+	toggleAll(e: Event) {
+		const checked = Boolean((e.target as HTMLInputElement | null)?.checked);
+		if (!checked) {
+			this.selected = [];
+			return;
+		}
+		if (this.allSlugs.length > this.maxBulk) {
+			this.selected = this.allSlugs.slice(0, this.maxBulk);
+			dispatchToast(this, `Selected first ${this.maxBulk} posts (batch limit)`);
+		} else {
+			this.selected = [...this.allSlugs];
+		}
+	},
+	clearSelection() {
+		this.selected = [];
+	},
+	bulkCloseSelected() {
+		return this.bulkClose(true);
+	},
+	bulkOpenSelected() {
+		return this.bulkClose(false);
+	},
+	async bulkClose(closed: boolean) {
+		const slugs = [...this.selected];
+		if (this.bulkBusy || slugs.length === 0 || slugs.length > this.maxBulk) {
+			return;
+		}
+		const verb = closed ? "Close" : "Open";
+		if (!(await confirmDialog(`${verb} ${slugs.length} post(s)?`))) return;
+		if (this.bulkBusy) return;
+		this.bulkBusy = true;
+		try {
+			const j = await apiFetch<{
+				touched?: string[];
+				already_in_state?: string[];
+				closed?: boolean;
+			}>(
+				this,
+				"/admin/api/posts/bulk-close",
+				{
+					method: "POST",
+					body: JSON.stringify({ slugs, closed }),
+				},
+			);
+			const touched = Array.isArray(j.touched) ? j.touched : [];
+			const alreadyInState = Array.isArray(j.already_in_state)
+				? j.already_in_state
+				: [];
+			this.$dispatch("posts-closed-updated", {
+				slugs: [...touched, ...alreadyInState],
+				closed,
+			});
+			this.selected = [];
+			dispatchToast(
+				this,
+				touched.length === 0
+					? "No posts changed"
+					: `${verb === "Close" ? "Closed" : "Opened"} ${touched.length} post(s)`,
+			);
+		} catch (e) {
+			dispatchToast(this, errMessage(e, "Bulk update failed"), "bad");
+		} finally {
+			this.bulkBusy = false;
+		}
+	},
 	openEditFromEl(e: Event) {
 		const btn = e.currentTarget as HTMLElement | null;
 		const ds = btn?.dataset ?? {};
@@ -178,6 +273,12 @@ export const postRow = () => ({
 	get toggleText() {
 		return this.closed ? "Open" : "Close";
 	},
+	onBulkClosed(e: CustomEvent) {
+		const d = (e.detail ?? {}) as { slugs?: string[]; closed?: boolean };
+		if (Array.isArray(d.slugs) && d.slugs.includes(this.slug) && typeof d.closed === "boolean") {
+			this.closed = d.closed;
+		}
+	},
 	async toggle() {
 		if (this.busy || !this.slug) return;
 		this.busy = true;
@@ -209,12 +310,39 @@ export const subscriptionRow = () => ({
 	$root: null as unknown as HTMLElement,
 	$dispatch: (_e: string, _d?: unknown) => {},
 	id: "",
+	status: "pending" as "pending" | "confirmed" | "unsubscribed",
 	busy: false,
 	init() {
-		this.id = this.$root.dataset.id ?? "";
+		const cfg = parseConfig<{ id?: string; status?: string }>(this.$root);
+		this.id = cfg.id ?? this.$root.dataset.id ?? "";
+		if (
+			cfg.status === "pending" ||
+			cfg.status === "confirmed" ||
+			cfg.status === "unsubscribed"
+		) {
+			this.status = cfg.status;
+		}
+	},
+	get pillClass() {
+		if (this.status === "unsubscribed") return "banned";
+		if (this.status === "confirmed") return "approved";
+		return "pending";
+	},
+	get canUnsubscribe() {
+		return this.status !== "unsubscribed";
+	},
+	get canResend() {
+		return this.status === "pending";
 	},
 	async run(action: "unsubscribe" | "resend") {
 		if (this.busy || !this.id) return;
+		if (
+			action === "unsubscribe" &&
+			!(await confirmDialog("Unsubscribe this email from this post?"))
+		) {
+			return;
+		}
+		if (this.busy) return;
 		this.busy = true;
 		try {
 			await apiFetch(
@@ -222,11 +350,12 @@ export const subscriptionRow = () => ({
 				`/admin/api/subscriptions/${encodeURIComponent(this.id)}`,
 				{ method: "POST", body: JSON.stringify({ action }) },
 			);
-			dispatchToast(
-				this,
-				action === "unsubscribe" ? "Unsubscribed" : "Confirmation resent",
-			);
-			setTimeout(() => location.reload(), 500);
+			if (action === "unsubscribe") {
+				this.status = "unsubscribed";
+				dispatchToast(this, "Unsubscribed");
+			} else {
+				dispatchToast(this, "Confirmation resent");
+			}
 		} catch (e) {
 			dispatchToast(this, errMessage(e), "bad");
 		} finally {
@@ -238,6 +367,47 @@ export const subscriptionRow = () => ({
 	},
 	resend() {
 		return this.run("resend");
+	},
+});
+
+export const subscriptionsPrune = () => ({
+	$root: null as unknown as HTMLElement,
+	$dispatch: (_e: string, _d?: unknown) => {},
+	busy: false,
+	async prune() {
+		if (
+			this.busy ||
+			!(await confirmDialog(
+				"Delete up to 500 unconfirmed subscriptions older than 7 days?",
+			))
+		) {
+			return;
+		}
+		if (this.busy) return;
+		this.busy = true;
+		try {
+			const j = await apiFetch<{ deleted?: number; has_more?: boolean }>(
+				this,
+				"/admin/api/subscriptions/prune-unconfirmed",
+				{ method: "POST", body: "{}" },
+			);
+			const deleted = typeof j.deleted === "number" ? j.deleted : 0;
+			if (deleted === 0) {
+				dispatchToast(this, "No stale pending subscriptions to prune");
+				this.busy = false;
+				return;
+			}
+			dispatchToast(
+				this,
+				j.has_more
+					? `Pruned ${deleted} stale pending subscription(s) — more remain`
+					: `Pruned ${deleted} stale pending subscription(s)`,
+			);
+			setTimeout(() => location.reload(), 400);
+		} catch (e) {
+			dispatchToast(this, errMessage(e, "Prune failed"), "bad");
+			this.busy = false;
+		}
 	},
 });
 
@@ -1038,6 +1208,43 @@ export const operatorExport = () => ({
 			dispatchToast(this, `Exported ${filename}`);
 		} catch (e) {
 			this.error = errMessage(e, "Export failed");
+		} finally {
+			this.busy = false;
+		}
+	},
+});
+
+export const operatorTestEmail = () => ({
+	$dispatch: (_e: string, _d?: unknown) => {},
+	busy: false,
+	statusText: "",
+	error: "",
+	get notBusy() {
+		return !this.busy;
+	},
+	get hasStatus() {
+		return Boolean(this.statusText);
+	},
+	get hasError() {
+		return Boolean(this.error);
+	},
+	async send() {
+		if (this.busy) return;
+		this.busy = true;
+		this.statusText = "";
+		this.error = "";
+		try {
+			const j = await apiFetch<{ provider?: string }>(
+				this,
+				"/admin/api/ops/test-email",
+				{ method: "POST", body: "{}" },
+			);
+			const provider = j.provider ? ` via ${j.provider}` : "";
+			this.statusText = `Test email sent${provider}.`;
+			dispatchToast(this, this.statusText);
+		} catch (e) {
+			this.error = errMessage(e, "Test email failed");
+			dispatchToast(this, this.error, "bad");
 		} finally {
 			this.busy = false;
 		}

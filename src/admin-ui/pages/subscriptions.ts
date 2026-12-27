@@ -1,6 +1,10 @@
-import type { Subscription } from "../../db/queries";
+import {
+	MAX_PRUNE_UNCONFIRMED_SUBS,
+	PRUNE_UNCONFIRMED_AGE_DAYS,
+	type Subscription,
+} from "../../db/queries";
 import { renderHostFilter } from "../components/host-filter";
-import { escapeHtml, formatTime } from "../escape";
+import { dataConfig, escapeHtml, formatTime } from "../escape";
 
 export type SubscriptionsFilters = {
 	q: string;
@@ -21,24 +25,29 @@ const queryString = (f: SubscriptionsFilters): string => {
 	return s ? `?${s}` : "";
 };
 
+const subStatus = (sub: Subscription): "unsubscribed" | "confirmed" | "pending" => {
+	if (sub.unsubscribed_at != null) return "unsubscribed";
+	if (sub.confirmed_at != null) return "confirmed";
+	return "pending";
+};
+
 const statusPill = (sub: Subscription): string => {
-	if (sub.unsubscribed_at != null)
-		return '<span class="pill banned">unsubscribed</span>';
-	if (sub.confirmed_at != null)
-		return '<span class="pill approved">confirmed</span>';
-	return '<span class="pill pending">pending</span>';
+	const st = subStatus(sub);
+	const cls =
+		st === "unsubscribed" ? "banned" : st === "confirmed" ? "approved" : "pending";
+	return `<span class="pill ${cls}" :class="pillClass" x-text="status">${st}</span>`;
 };
 
 const actionButtons = (sub: Subscription): string => {
 	const parts: string[] = [];
 	if (sub.unsubscribed_at == null) {
 		parts.push(
-			`<button type="button" :disabled="busy" class="bad" @click="unsubscribe">Unsubscribe</button>`,
+			`<button type="button" :disabled="busy" x-show="canUnsubscribe" class="bad" @click="unsubscribe">Unsubscribe</button>`,
 		);
 	}
 	if (sub.confirmed_at == null && sub.unsubscribed_at == null) {
 		parts.push(
-			`<button type="button" :disabled="busy" @click="resend">Resend confirm</button>`,
+			`<button type="button" :disabled="busy" x-show="canResend" @click="resend">Resend confirm</button>`,
 		);
 	}
 	return parts.join("");
@@ -72,11 +81,11 @@ export const renderSubscriptions = (
 		? rows
 				.map(
 					(s) => `
-<tr x-data="subscriptionRow" data-id="${escapeHtml(s.id)}">
+<tr x-data="subscriptionRow" data-config="${dataConfig({ id: s.id, status: subStatus(s) })}">
   <td>${statusPill(s)}</td>
   <td class="muted">${formatTime(s.created_at)}</td>
   <td><code>${escapeHtml(s.email)}</code></td>
-  <td><code>${escapeHtml(s.post_slug)}</code></td>
+  <td><a href="/admin/queue?status=all&post_slug=${encodeURIComponent(s.post_slug)}"><code>${escapeHtml(s.post_slug)}</code></a></td>
   <td class="muted">${formatTime(s.last_notified_at)}</td>
   <td class="actions">${actionButtons(s)}</td>
 </tr>`,
@@ -118,6 +127,10 @@ export const renderSubscriptions = (
 </form>
 
 <div class="card">
+  <div class="flex-row mb-2" x-data="subscriptionsPrune">
+    <button type="button" class="secondary" :disabled="busy" @click="prune">Prune stale pending (&gt;${PRUNE_UNCONFIRMED_AGE_DAYS}d)</button>
+    <span class="muted fs-xs">Deletes up to ${MAX_PRUNE_UNCONFIRMED_SUBS} unconfirmed rows older than ${PRUNE_UNCONFIRMED_AGE_DAYS} days.</span>
+  </div>
   <div class="table-wrap"><table>
     <thead><tr>
       <th>Status</th><th>Subscribed</th><th>Email</th><th>Post</th><th>Last notified</th><th>Actions</th>
