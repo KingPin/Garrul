@@ -407,6 +407,451 @@ export const adminBulkSetPostsClosed = async (
 	return { changed, unchanged, already_in_state: alreadyInState };
 };
 
+export const MAX_POST_MERGE_WRITES = 20_000;
+
+export type PostMergeMode = "rename" | "merge";
+
+export type PostMergeImpact = {
+	mode: PostMergeMode;
+	from_slug: string;
+	to_slug: string;
+	comments: number;
+	unpinned_source: boolean;
+	subscriptions: number;
+	colliding_subscriptions: number;
+	colliding_notifications: number;
+	page_reactions: number;
+	colliding_page_reactions: number;
+	page_votes: number;
+	colliding_page_votes: number;
+	estimated_writes: number;
+	max_writes: number;
+	exceeds_write_budget: boolean;
+};
+
+export type AdminPostMergeResult =
+	| { ok: true; dry_run: true; impact: PostMergeImpact }
+	| {
+			ok: true;
+			dry_run: false;
+			impact: PostMergeImpact;
+			moved_comments: number;
+			unpinned_source: boolean;
+			moved_subscriptions: number;
+			merged_subscriptions: number;
+			repointed_notifications: number;
+			moved_page_reactions: number;
+			deduped_page_reactions: number;
+			moved_page_votes: number;
+			deduped_page_votes: number;
+	  }
+	| {
+			ok: false;
+			error:
+				| "source_not_found"
+				| "target_exists"
+				| "target_not_found"
+				| "write_budget_exceeded";
+			estimated_writes?: number;
+			max_writes?: number;
+	  };
+
+const estimatePostMergeWrites = (c: {
+	comments: number;
+	subscriptions: number;
+	colliding_notifications: number;
+	page_reactions: number;
+	page_votes: number;
+}): number =>
+	c.comments * 7 +
+	c.subscriptions * 4 +
+	c.colliding_notifications * 3 +
+	c.page_reactions * 3 +
+	c.page_votes * 3 +
+	10;
+
+type PostMergeSummaryRow = {
+	comments: number;
+	source_has_pin: number;
+	target_has_pin: number;
+	subscriptions: number;
+	colliding_subscriptions: number;
+	colliding_notifications: number;
+	page_reactions: number;
+	colliding_page_reactions: number;
+	page_votes: number;
+	colliding_page_votes: number;
+};
+
+/**
+ * Atomically rename a post slug or merge one post thread into another while
+ * preserving `PRAGMA foreign_keys = ON` at every statement in `db.batch`.
+ * Enforces `MAX_POST_MERGE_WRITES` estimated row+index writes both pre-flight
+ * and atomically inside the transaction.
+ */
+export const adminMergeOrRenamePost = async (args: {
+	db: D1Database;
+	adminId: string;
+	mode: PostMergeMode;
+	fromSlug: string;
+	toSlug: string;
+	toUrl?: string | null;
+	setToUrl?: boolean;
+	reason: string | null;
+	dryRun: boolean;
+	now?: number;
+}): Promise<AdminPostMergeResult> => {
+	const { db, mode, fromSlug, toSlug, dryRun } = args;
+	const src = await getPost(db, fromSlug);
+	if (!src) return { ok: false, error: "source_not_found" };
+	const dst = await getPost(db, toSlug);
+	if (mode === "rename" && dst) return { ok: false, error: "target_exists" };
+	if (mode === "merge" && !dst) return { ok: false, error: "target_not_found" };
+
+	const summary = await db
+		.prepare(
+			`SELECT
+			   (SELECT COUNT(*) FROM comments WHERE post_slug = ?1) AS comments,
+			   EXISTS (SELECT 1 FROM comments WHERE post_slug = ?1 AND pinned_at IS NOT NULL) AS source_has_pin,
+			   EXISTS (SELECT 1 FROM comments WHERE post_slug = ?2 AND pinned_at IS NOT NULL) AS target_has_pin,
+			   (SELECT COUNT(*) FROM subscriptions WHERE post_slug = ?1) AS subscriptions,
+			   (SELECT COUNT(*) FROM subscriptions s
+			      WHERE s.post_slug = ?1
+			        AND EXISTS (SELECT 1 FROM subscriptions d WHERE d.post_slug = ?2 AND d.email = s.email)) AS colliding_subscriptions,
+			   (SELECT COUNT(*) FROM notifications n
+			      JOIN subscriptions s ON s.id = n.subscription_id
+			      WHERE s.post_slug = ?1
+			        AND EXISTS (SELECT 1 FROM subscriptions d WHERE d.post_slug = ?2 AND d.email = s.email)) AS colliding_notifications,
+			   (SELECT COUNT(*) FROM page_reactions WHERE post_slug = ?1) AS page_reactions,
+			   (SELECT COUNT(*) FROM page_reactions r
+			      WHERE r.post_slug = ?1
+			        AND EXISTS (SELECT 1 FROM page_reactions d WHERE d.post_slug = ?2 AND d.user_id = r.user_id AND d.kind = r.kind)) AS colliding_page_reactions,
+			   (SELECT COUNT(*) FROM page_votes WHERE post_slug = ?1) AS page_votes,
+			   (SELECT COUNT(*) FROM page_votes v
+			      WHERE v.post_slug = ?1
+			        AND EXISTS (SELECT 1 FROM page_votes d WHERE d.post_slug = ?2 AND d.user_id = v.user_id)) AS colliding_page_votes`,
+		)
+		.bind(fromSlug, toSlug)
+		.first<PostMergeSummaryRow>();
+
+	const counts = {
+		comments: Number(summary?.comments ?? 0),
+		source_has_pin: Boolean(summary?.source_has_pin),
+		target_has_pin: Boolean(summary?.target_has_pin),
+		subscriptions: Number(summary?.subscriptions ?? 0),
+		colliding_subscriptions: Number(summary?.colliding_subscriptions ?? 0),
+		colliding_notifications: Number(summary?.colliding_notifications ?? 0),
+		page_reactions: Number(summary?.page_reactions ?? 0),
+		colliding_page_reactions: Number(summary?.colliding_page_reactions ?? 0),
+		page_votes: Number(summary?.page_votes ?? 0),
+		colliding_page_votes: Number(summary?.colliding_page_votes ?? 0),
+	};
+	const estimatedWrites = estimatePostMergeWrites(counts);
+	const impact: PostMergeImpact = {
+		mode,
+		from_slug: fromSlug,
+		to_slug: toSlug,
+		comments: counts.comments,
+		unpinned_source:
+			mode === "merge" && counts.source_has_pin && counts.target_has_pin,
+		subscriptions: counts.subscriptions,
+		colliding_subscriptions: counts.colliding_subscriptions,
+		colliding_notifications: counts.colliding_notifications,
+		page_reactions: counts.page_reactions,
+		colliding_page_reactions: counts.colliding_page_reactions,
+		page_votes: counts.page_votes,
+		colliding_page_votes: counts.colliding_page_votes,
+		estimated_writes: estimatedWrites,
+		max_writes: MAX_POST_MERGE_WRITES,
+		exceeds_write_budget: estimatedWrites > MAX_POST_MERGE_WRITES,
+	};
+
+	if (dryRun) return { ok: true, dry_run: true, impact };
+	if (impact.exceeds_write_budget) {
+		return {
+			ok: false,
+			error: "write_budget_exceeded",
+			estimated_writes: estimatedWrites,
+			max_writes: MAX_POST_MERGE_WRITES,
+		};
+	}
+
+	const now = args.now ?? Date.now();
+	const stmts: D1PreparedStatement[] = [];
+	const queue = (stmt: D1PreparedStatement): number => stmts.push(stmt) - 1;
+
+	// Guard 1: source post must still exist.
+	queue(
+		db
+			.prepare(
+				"SELECT CASE WHEN NOT EXISTS (SELECT 1 FROM posts WHERE slug = ?1) THEN json('') END",
+			)
+			.bind(fromSlug),
+	);
+	// Guard 2: rename requires target absent; merge requires target present.
+	queue(
+		mode === "rename"
+			? db
+					.prepare(
+						"SELECT CASE WHEN EXISTS (SELECT 1 FROM posts WHERE slug = ?1) THEN json('') END",
+					)
+					.bind(toSlug)
+			: db
+					.prepare(
+						"SELECT CASE WHEN NOT EXISTS (SELECT 1 FROM posts WHERE slug = ?1) THEN json('') END",
+					)
+					.bind(toSlug),
+	);
+	// Guard 3: enforce write budget atomically inside the transaction.
+	queue(
+		db
+			.prepare(
+				`SELECT CASE WHEN (
+				   (SELECT COUNT(*) FROM comments WHERE post_slug = ?1) * 7
+				   + (SELECT COUNT(*) FROM subscriptions WHERE post_slug = ?1) * 4
+				   + (SELECT COUNT(*) FROM notifications n
+				        JOIN subscriptions s ON s.id = n.subscription_id
+				        WHERE s.post_slug = ?1
+				          AND EXISTS (SELECT 1 FROM subscriptions d WHERE d.post_slug = ?2 AND d.email = s.email)) * 3
+				   + (SELECT COUNT(*) FROM page_reactions WHERE post_slug = ?1) * 3
+				   + (SELECT COUNT(*) FROM page_votes WHERE post_slug = ?1) * 3
+				   + 10
+				 ) > ?3 THEN json('') END`,
+			)
+			.bind(fromSlug, toSlug, MAX_POST_MERGE_WRITES),
+	);
+
+	// Step 4: rename inserts target row BEFORE repointing any FK-referencing child.
+	if (mode === "rename") {
+		queue(
+			db
+				.prepare(
+					`INSERT INTO posts
+					   (slug, title, url, created_at, closed, published_at, page_votes_up, page_votes_down)
+					 SELECT ?2, title, CASE WHEN ?3 = 1 THEN ?4 ELSE url END,
+					        created_at, closed, published_at, 0, 0
+					   FROM posts WHERE slug = ?1`,
+				)
+				.bind(fromSlug, toSlug, args.setToUrl ? 1 : 0, args.toUrl ?? null),
+		);
+	}
+
+	// Step 5: unpin colliding source comment BEFORE moving (comments_pinned_idx).
+	let atUnpin: number | null = null;
+	if (mode === "merge") {
+		atUnpin = queue(
+			db
+				.prepare(
+					`UPDATE comments
+					    SET pinned_at = NULL
+					  WHERE post_slug = ?1
+					    AND pinned_at IS NOT NULL
+					    AND EXISTS (SELECT 1 FROM comments WHERE post_slug = ?2 AND pinned_at IS NOT NULL)`,
+				)
+				.bind(fromSlug, toSlug),
+		);
+	}
+
+	// Step 6: move comments.
+	const atComments = queue(
+		db
+			.prepare("UPDATE comments SET post_slug = ?2 WHERE post_slug = ?1")
+			.bind(fromSlug, toSlug),
+	);
+
+	// Step 7: reconcile colliding subscriptions + repoint notifications BEFORE delete.
+	let atRepointNotifs: number | null = null;
+	let atMergedSubs: number | null = null;
+	if (mode === "merge") {
+		queue(
+			db
+				.prepare(
+					`UPDATE subscriptions
+					    SET unsubscribed_at = CASE
+					          WHEN subscriptions.unsubscribed_at IS NOT NULL THEN subscriptions.unsubscribed_at
+					          WHEN src.unsubscribed_at IS NOT NULL
+					               AND (subscriptions.confirmed_at IS NULL OR src.unsubscribed_at >= subscriptions.confirmed_at)
+					            THEN src.unsubscribed_at
+					          ELSE NULL
+					        END,
+					        confirmed_at = CASE
+					          WHEN subscriptions.unsubscribed_at IS NULL AND src.unsubscribed_at IS NULL
+					            THEN COALESCE(subscriptions.confirmed_at, src.confirmed_at)
+					          ELSE subscriptions.confirmed_at
+					        END,
+					        confirm_token = CASE
+					          WHEN subscriptions.unsubscribed_at IS NULL AND src.unsubscribed_at IS NULL
+					               AND subscriptions.confirmed_at IS NULL AND src.confirmed_at IS NOT NULL
+					            THEN NULL
+					          ELSE subscriptions.confirm_token
+					        END,
+					        last_notified_at = CASE
+					          WHEN subscriptions.last_notified_at IS NULL THEN src.last_notified_at
+					          WHEN src.last_notified_at IS NULL THEN subscriptions.last_notified_at
+					          WHEN src.last_notified_at > subscriptions.last_notified_at THEN src.last_notified_at
+					          ELSE subscriptions.last_notified_at
+					        END,
+					        locale = COALESCE(subscriptions.locale, src.locale)
+					   FROM subscriptions AS src
+					  WHERE subscriptions.post_slug = ?2
+					    AND src.post_slug = ?1
+					    AND subscriptions.email = src.email`,
+				)
+				.bind(fromSlug, toSlug),
+		);
+		atRepointNotifs = queue(
+			db
+				.prepare(
+					`UPDATE notifications
+					    SET subscription_id = dst.id
+					   FROM subscriptions AS src
+					   JOIN subscriptions AS dst
+					     ON dst.post_slug = ?2 AND dst.email = src.email
+					  WHERE notifications.subscription_id = src.id
+					    AND src.post_slug = ?1`,
+				)
+				.bind(fromSlug, toSlug),
+		);
+		atMergedSubs = queue(
+			db
+				.prepare(
+					`DELETE FROM subscriptions
+					  WHERE post_slug = ?1
+					    AND email IN (SELECT email FROM subscriptions WHERE post_slug = ?2)`,
+				)
+				.bind(fromSlug, toSlug),
+		);
+	}
+
+	// Step 8: move remaining non-colliding subscriptions.
+	const atMovedSubs = queue(
+		db
+			.prepare("UPDATE subscriptions SET post_slug = ?2 WHERE post_slug = ?1")
+			.bind(fromSlug, toSlug),
+	);
+
+	// Step 9: reconcile page_reactions and rebuild page_reaction_totals.
+	const atMovedReactions = queue(
+		db
+			.prepare(
+				"UPDATE OR IGNORE page_reactions SET post_slug = ?2 WHERE post_slug = ?1",
+			)
+			.bind(fromSlug, toSlug),
+	);
+	const atDedupedReactions = queue(
+		db
+			.prepare("DELETE FROM page_reactions WHERE post_slug = ?1")
+			.bind(fromSlug),
+	);
+	queue(
+		db
+			.prepare("DELETE FROM page_reaction_totals WHERE post_slug IN (?1, ?2)")
+			.bind(fromSlug, toSlug),
+	);
+	queue(
+		db
+			.prepare(
+				`INSERT INTO page_reaction_totals (post_slug, kind, count)
+				 SELECT post_slug, kind, COUNT(*)
+				   FROM page_reactions
+				  WHERE post_slug = ?1
+				  GROUP BY post_slug, kind`,
+			)
+			.bind(toSlug),
+	);
+
+	// Step 10: reconcile page_votes and rebuild posts.page_votes_up/down.
+	const atMovedVotes = queue(
+		db
+			.prepare(
+				"UPDATE OR IGNORE page_votes SET post_slug = ?2 WHERE post_slug = ?1",
+			)
+			.bind(fromSlug, toSlug),
+	);
+	const atDedupedVotes = queue(
+		db.prepare("DELETE FROM page_votes WHERE post_slug = ?1").bind(fromSlug),
+	);
+	queue(
+		db
+			.prepare(
+				`UPDATE posts
+				    SET page_votes_up = (SELECT COUNT(*) FROM page_votes WHERE post_slug = ?1 AND value = 1),
+				        page_votes_down = (SELECT COUNT(*) FROM page_votes WHERE post_slug = ?1 AND value = -1)
+				  WHERE slug = ?1`,
+			)
+			.bind(toSlug),
+	);
+
+	// Step 11: delete source post row (all FK children moved or cleared).
+	queue(db.prepare("DELETE FROM posts WHERE slug = ?1").bind(fromSlug));
+
+	// Step 12: audit row.
+	const action: AdminAction = mode === "rename" ? "post.rename" : "post.merge";
+	queue(
+		db
+			.prepare(
+				`INSERT INTO audit_log
+				   (id, admin_id, action, target_kind, target_id, reason, meta, created_at)
+				 VALUES (?, ?, ?, 'post', ?, ?, ?, ?)`,
+			)
+			.bind(
+				ulid(),
+				args.adminId,
+				action,
+				toSlug,
+				args.reason,
+				JSON.stringify({
+					mode,
+					from_slug: fromSlug,
+					to_slug: toSlug,
+					...(args.setToUrl ? { to_url: args.toUrl ?? null } : {}),
+					comments: impact.comments,
+					unpinned_source: impact.unpinned_source,
+					subscriptions: impact.subscriptions,
+					colliding_subscriptions: impact.colliding_subscriptions,
+					page_reactions: impact.page_reactions,
+					page_votes: impact.page_votes,
+				}),
+				now,
+			),
+	);
+
+	try {
+		const results = await db.batch(stmts);
+		const ch = (idx: number | null): number => {
+			if (idx === null) return 0;
+			return (results[idx]?.meta as { changes?: number } | undefined)?.changes ?? 0;
+		};
+		return {
+			ok: true,
+			dry_run: false,
+			impact,
+			moved_comments: ch(atComments),
+			unpinned_source: ch(atUnpin) > 0,
+			moved_subscriptions: ch(atMovedSubs),
+			merged_subscriptions: ch(atMergedSubs),
+			repointed_notifications: ch(atRepointNotifs),
+			moved_page_reactions: ch(atMovedReactions),
+			deduped_page_reactions: ch(atDedupedReactions),
+			moved_page_votes: ch(atMovedVotes),
+			deduped_page_votes: ch(atDedupedVotes),
+		};
+	} catch (err) {
+		if (!isBatchGuardError(err)) throw err;
+		const afterSrc = await getPost(db, fromSlug);
+		if (!afterSrc) return { ok: false, error: "source_not_found" };
+		const afterDst = await getPost(db, toSlug);
+		if (mode === "rename" && afterDst) return { ok: false, error: "target_exists" };
+		if (mode === "merge" && !afterDst) return { ok: false, error: "target_not_found" };
+		return {
+			ok: false,
+			error: "write_budget_exceeded",
+			estimated_writes: estimatedWrites,
+			max_writes: MAX_POST_MERGE_WRITES,
+		};
+	}
+};
+
 /** Update admin-editable post metadata (`title`, `url`, `published_at`). */
 export const adminUpdatePost = async (
 	db: D1Database,
@@ -3989,6 +4434,8 @@ export const ADMIN_ACTIONS = [
 	"post.bulk_close",
 	"post.bulk_open",
 	"post.update",
+	"post.rename",
+	"post.merge",
 	"report.resolve",
 	"owner.login",
 	"telegram.link_code",
