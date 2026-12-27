@@ -152,7 +152,7 @@ export const renderPosts = (
     </p>
     <div class="mt-2">
       <label>Mode<br>
-        <select x-model="migrate.mode" @change="clearMigratePreview" class="w-full input-pad-lg">
+        <select x-model="migrate.mode" :disabled="migrateBusy" @change="clearMigratePreview" class="w-full input-pad-lg">
           <option value="rename">Rename to new slug</option>
           <option value="merge">Merge into existing post</option>
         </select>
@@ -160,21 +160,21 @@ export const renderPosts = (
     </div>
     <div class="mt-2">
       <label>Destination slug<br>
-        <input type="text" x-model="migrate.to_slug" @input="clearMigratePreview" maxlength="200" placeholder="new-post-slug" class="w-full input-pad-lg">
+        <input type="text" x-model="migrate.to_slug" :disabled="migrateBusy" @input="clearMigratePreview" maxlength="200" placeholder="new-post-slug" class="w-full input-pad-lg">
       </label>
     </div>
     <div class="mt-2" x-show="isMigrateRename" x-cloak>
       <label class="fs-sm">
-        <input type="checkbox" x-model="migrate.update_url" @change="clearMigratePreview">
+        <input type="checkbox" x-model="migrate.update_url" :disabled="migrateBusy" @change="clearMigratePreview">
         Update canonical URL
       </label>
       <div class="mt-2" x-show="showMigrateUrlInput" x-cloak>
-        <input type="text" x-model="migrate.to_url" @input="clearMigratePreview" maxlength="2048" placeholder="https://example.com/new-post (empty clears URL)" class="w-full input-pad-lg">
+        <input type="text" x-model="migrate.to_url" :disabled="migrateBusy" @input="clearMigratePreview" maxlength="2048" placeholder="https://example.com/new-post (empty clears URL)" class="w-full input-pad-lg">
       </div>
     </div>
     <div class="mt-2">
       <label>Reason (optional, saved to audit log)<br>
-        <input type="text" x-model="migrate.reason" maxlength="300" placeholder="e.g. URL restructured" class="w-full input-pad-lg">
+        <input type="text" x-model="migrate.reason" :disabled="migrateBusy" maxlength="300" placeholder="e.g. URL restructured" class="w-full input-pad-lg">
       </label>
     </div>
     <div class="actions mt-2 max-w-none">
@@ -188,13 +188,14 @@ export const renderPosts = (
         <li x-text="migrateEngagementText"></li>
         <li x-text="migrateWriteBudgetText"></li>
       </ul>
+      <p class="fs-sm text-bad" x-show="migrateClosedMismatch" x-cloak>Note: source and destination open/closed states differ; the destination's state is kept.</p>
       <p class="fs-sm text-bad" x-show="migrateUnpinsSource" x-cloak>The destination already has a pinned comment, so the source pin will be cleared.</p>
-      <p class="fs-sm text-bad" x-show="migrateHasSubCollisions" x-cloak>Colliding source subscriptions will be merged into the destination (their old unsubscribe links retire; consent rules keep unsubscribes).</p>
+      <p class="fs-sm muted" x-show="migrateHasSubCollisions" x-cloak>Colliding subscriptions will be merged into the destination; existing unsubscribe links remain valid via aliases.</p>
       <p class="fs-sm text-bad" x-show="migrateOverBudget" x-cloak>Estimated D1 writes exceed the safety cap for a single merge. Split or prune before retrying.</p>
     </div>
     <div class="mt-2" x-show="canConfirmMigrate" x-cloak>
       <label>Type destination slug to confirm (<code x-text="migrate.to_slug"></code>)<br>
-        <input type="text" x-model="migrate.confirmText" maxlength="200" autocomplete="off" class="w-full input-pad-lg">
+        <input type="text" x-model="migrate.confirmText" :disabled="migrateBusy" maxlength="200" autocomplete="off" class="w-full input-pad-lg">
       </label>
     </div>
     <p class="text-bad fs-sm mt-2" role="alert" x-show="hasMigrateError" x-cloak x-text="migrateError"></p>

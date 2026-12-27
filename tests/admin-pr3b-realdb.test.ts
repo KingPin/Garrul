@@ -1,5 +1,12 @@
+import { Hono } from "hono";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { MAX_POST_MERGE_WRITES, getPost } from "../src/db/queries";
+import {
+	MAX_POST_MERGE_WRITES,
+	getPost,
+	getSubscriptionByToken,
+} from "../src/db/queries";
+import type { Bindings } from "../src/index";
+import { subscriptions } from "../src/routes/api.subscriptions";
 import { ADMIN_ID, MOD_SID, adminHarness } from "./helpers/admin-sqlite";
 import { installMockCaches, uninstallMockCaches } from "./helpers/mock-caches";
 
@@ -58,6 +65,7 @@ const setup = (extraEnv: Record<string, unknown> = {}) => {
 		slug: string;
 		email: string;
 		token?: string;
+		createdAt?: number;
 		confirmedAt?: number | null;
 		confirmToken?: string | null;
 		unsubscribedAt?: number | null;
@@ -73,8 +81,8 @@ const setup = (extraEnv: Record<string, unknown> = {}) => {
 				opts.id,
 				opts.slug,
 				opts.email,
-				opts.token ?? `tok-${opts.id}`,
-				now,
+				opts.token ?? `${opts.id.replace(/[^a-f0-9]/gi, "0").padEnd(64, "a").slice(0, 64)}`,
+				opts.createdAt ?? now,
 				opts.confirmedAt ?? null,
 				opts.confirmToken ?? null,
 				opts.unsubscribedAt ?? null,
@@ -234,8 +242,8 @@ describe("POST /admin/api/posts/merge — rename & merge", () => {
 		s.addSub({ id: "d3", slug: "dst", email: "e3@example.com", confirmedAt: 500 });
 		s.addSub({ id: "s3", slug: "src", email: "e3@example.com", confirmedAt: 100, unsubscribedAt: 200 });
 
-		// 4. (dst pending, src unsub) -> becomes unsub, stays unconfirmed
-		s.addSub({ id: "d4", slug: "dst", email: "e4@example.com", confirmToken: "ct4" });
+		// 4. (dst pending created at 10, src unsub at 50) -> becomes unsub, stays unconfirmed
+		s.addSub({ id: "d4", slug: "dst", email: "e4@example.com", createdAt: 10, confirmToken: "ct4" });
 		s.addSub({ id: "s4", slug: "src", email: "e4@example.com", unsubscribedAt: 50 });
 
 		// 5. (dst pending, src active) -> upgrades to active, clears confirm_token
@@ -449,7 +457,7 @@ describe("POST /admin/api/posts/merge — rename & merge", () => {
 			(
 				await s.request("/admin/api/posts/merge", {
 					method: "POST",
-					body: { mode: "rename", from_slug: "missing", to_slug: "c" },
+					body: { mode: "rename", from_slug: "missing", to_slug: "c", dry_run: true },
 				})
 			).status,
 		).toBe(404);
@@ -457,7 +465,7 @@ describe("POST /admin/api/posts/merge — rename & merge", () => {
 			(
 				await s.request("/admin/api/posts/merge", {
 					method: "POST",
-					body: { mode: "rename", from_slug: "a", to_slug: "b" },
+					body: { mode: "rename", from_slug: "a", to_slug: "b", dry_run: true },
 				})
 			).status,
 		).toBe(409);
@@ -465,14 +473,14 @@ describe("POST /admin/api/posts/merge — rename & merge", () => {
 			(
 				await s.request("/admin/api/posts/merge", {
 					method: "POST",
-					body: { mode: "merge", from_slug: "a", to_slug: "missing" },
+					body: { mode: "merge", from_slug: "a", to_slug: "missing", dry_run: true },
 				})
 			).status,
 		).toBe(404);
 
-		// Burst limit: 5/60s -> 6th execute returns 429
+		// Burst limit: 2/60s -> 3rd execute returns 429
 		let lastStatus = 0;
-		for (let i = 0; i < 6; i++) {
+		for (let i = 0; i < 3; i++) {
 			const r = await s.request("/admin/api/posts/merge", {
 				method: "POST",
 				body: { mode: "rename", from_slug: `miss-${i}`, to_slug: `dst-${i}` },
@@ -480,5 +488,107 @@ describe("POST /admin/api/posts/merge — rename & merge", () => {
 			lastStatus = r.status;
 		}
 		expect(lastStatus).toBe(429);
+	});
+
+	it("preserves unsubscribe aliases across chained A -> B -> C merges and works with one-click POST", async () => {
+		const s = setup();
+		const tokA = "a".repeat(64);
+		const tokB = "b".repeat(64);
+		const tokC = "c".repeat(64);
+		s.addPost("pA", "Title A", "https://blog.example.com/a", 0, 1_500_000_000_000);
+		s.addPost("pB", null, null, 0, null);
+		s.addPost("pC", "Title C", "https://blog.example.com/c", 1, 1_600_000_000_000);
+		s.addComment("ca1", "pA");
+		s.addComment("cb1", "pB");
+
+		s.addSub({ id: "sa", slug: "pA", email: "chain@example.com", token: tokA, confirmedAt: 100 });
+		s.addSub({ id: "sb", slug: "pB", email: "chain@example.com", token: tokB, confirmedAt: 200 });
+		s.addSub({ id: "sc", slug: "pC", email: "chain@example.com", token: tokC, confirmedAt: 300 });
+
+		// Unsent notification on opted-out source must be deleted, not repointed.
+		s.addSub({ id: "s-optout", slug: "pA", email: "opt@example.com", confirmedAt: 100, unsubscribedAt: 150 });
+		s.addSub({ id: "d-active", slug: "pB", email: "opt@example.com", confirmedAt: 200 });
+		s.addNotif("n-optout", "s-optout", "ca1");
+
+		// Older source unsubscribe must NOT suppress a newer pending destination signup.
+		s.addSub({ id: "s-old-unsub", slug: "pA", email: "newpend@example.com", confirmedAt: 10, unsubscribedAt: 50 });
+		s.addSub({ id: "d-new-pend", slug: "pB", email: "newpend@example.com", createdAt: 200, confirmToken: "ct-new" });
+
+		const m1 = await s.request("/admin/api/posts/merge", {
+			method: "POST",
+			body: { mode: "merge", from_slug: "pA", to_slug: "pB" },
+		});
+		expect(m1.status).toBe(200);
+		// NULL target metadata backfilled from source pA.
+		expect(await getPost(s.env.DB, "pB")).toMatchObject({
+			title: "Title A",
+			url: "https://blog.example.com/a",
+			published_at: 1_500_000_000_000,
+		});
+		// Opted-out source notification was dropped.
+		expect(
+			s.sqlite.prepare("SELECT id FROM notifications WHERE id = 'n-optout'").get(),
+		).toBeUndefined();
+		// Newer pending signup stayed un-suppressed.
+		expect(
+			s.sqlite.prepare("SELECT unsubscribed_at FROM subscriptions WHERE id = 'd-new-pend'").get(),
+		).toEqual({ unsubscribed_at: null });
+
+		const m2 = await s.request("/admin/api/posts/merge", {
+			method: "POST",
+			body: { mode: "merge", from_slug: "pB", to_slug: "pC" },
+		});
+		expect(m2.status).toBe(200);
+
+		// Audit stores source_meta and preflight counts.
+		const audit = s.sqlite
+			.prepare("SELECT meta FROM audit_log WHERE action = 'post.merge' AND target_id = 'pC'")
+			.get() as { meta: string };
+		const parsedAudit = JSON.parse(audit.meta) as {
+			source_meta: { title: string; closed: boolean };
+			preflight: { comments: number };
+		};
+		expect(parsedAudit.source_meta.title).toBe("Title A");
+		expect(parsedAudit.preflight.comments).toBe(2);
+
+		// Original tokA still resolves to surviving sc after A -> B -> C merge.
+		const resolved = await getSubscriptionByToken(s.env.DB, tokA);
+		expect(resolved?.id).toBe("sc");
+
+		// One-click unsubscribe POST using tokA unsubscribes surviving sc.
+		const subApp = new Hono<{ Bindings: Bindings }>().route(
+			"/api/v1/subscribe",
+			subscriptions,
+		);
+		const unsubRes = await subApp.request(
+			`/api/v1/subscribe/unsubscribe/${tokA}/one-click`,
+			{ method: "POST" },
+			s.env as unknown as Record<string, unknown>,
+		);
+		expect(unsubRes.status).toBe(200);
+		const afterSc = s.sqlite
+			.prepare("SELECT unsubscribed_at FROM subscriptions WHERE id = 'sc'")
+			.get() as { unsubscribed_at: number | null };
+		expect(afterSc.unsubscribed_at).not.toBeNull();
+	});
+
+	it("schema invariant: every table referencing posts is explicitly handled", () => {
+		const s = setup();
+		const tables = s.sqlite
+			.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'")
+			.all() as Array<{ name: string }>;
+		const refsPosts: string[] = [];
+		for (const { name } of tables) {
+			const fks = s.sqlite
+				.prepare(`PRAGMA foreign_key_list("${name}")`)
+				.all() as Array<{ table: string }>;
+			if (fks.some((fk) => fk.table === "posts")) refsPosts.push(name);
+		}
+		expect(refsPosts.sort()).toEqual([
+			"comments",
+			"page_reaction_totals",
+			"page_reactions",
+			"page_votes",
+		]);
 	});
 });

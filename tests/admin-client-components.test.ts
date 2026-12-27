@@ -1089,6 +1089,8 @@ describe("postsPage bulk open/close + postRow", () => {
 						mode: b.mode,
 						from_slug: b.from_slug,
 						to_slug: b.to_slug,
+						source_closed: false,
+						target_closed: true,
 						comments: 3,
 						unpinned_source: true,
 						subscriptions: 2,
@@ -1142,6 +1144,105 @@ describe("postsPage bulk open/close + postRow", () => {
 		page.clearMigratePreview();
 		expect(page.hasMigratePreview).toBe(false);
 		expect(page.migrate.confirmText).toBe("");
+	});
+
+	it("ignores stale preview responses and blocks closing while busy", async () => {
+		let resolveFirst!: (res: Response) => void;
+		let resolveSecond!: (res: Response) => void;
+		let n = 0;
+		globalThis.fetch = vi.fn(() => {
+			n++;
+			return new Promise<Response>((r) => {
+				if (n === 1) resolveFirst = r;
+				else resolveSecond = r;
+			});
+		}) as typeof fetch;
+
+		const page = postsPage();
+		const dlg = { open: false, showModal() { this.open = true; }, close() { this.open = false; } };
+		page.$refs = { migrateDialog: dlg as unknown as HTMLElement };
+
+		// Start preview X -> C
+		page.openMigrate("post-x", "");
+		page.migrate.mode = "merge";
+		page.migrate.to_slug = "post-c";
+		const p1 = page.previewMigrate();
+		expect(page.migrateBusy).toBe(true);
+		// Closing while busy is blocked.
+		page.closeMigrate();
+		expect(dlg.open).toBe(true);
+
+		// Open Y -> C (invalidates X -> C sequence)
+		page.openMigrate("post-y", "");
+		page.migrate.mode = "merge";
+		page.migrate.to_slug = "post-c";
+		const p2 = page.previewMigrate();
+
+		// Resolve stale X -> C first: must be ignored!
+		resolveFirst(
+			okJson({
+				ok: true,
+				dry_run: true,
+				impact: {
+					mode: "merge",
+					from_slug: "post-x",
+					to_slug: "post-c",
+					source_closed: false,
+					target_closed: false,
+					comments: 99,
+					unpinned_source: false,
+					subscriptions: 0,
+					colliding_subscriptions: 0,
+					colliding_notifications: 0,
+					page_reactions: 0,
+					colliding_page_reactions: 0,
+					page_votes: 0,
+					colliding_page_votes: 0,
+					estimated_writes: 700,
+					max_writes: 20000,
+					exceeds_write_budget: false,
+				},
+			}),
+		);
+		await p1;
+		expect(page.migratePreview).toBeNull();
+		expect(page.migrateBusy).toBe(true);
+
+		// Resolve current Y -> C: populates dialog.
+		resolveSecond(
+			okJson({
+				ok: true,
+				dry_run: true,
+				impact: {
+					mode: "merge",
+					from_slug: "post-y",
+					to_slug: "post-c",
+					source_closed: false,
+					target_closed: false,
+					comments: 2,
+					unpinned_source: false,
+					subscriptions: 0,
+					colliding_subscriptions: 0,
+					colliding_notifications: 0,
+					page_reactions: 0,
+					colliding_page_reactions: 0,
+					page_votes: 0,
+					colliding_page_votes: 0,
+					estimated_writes: 24,
+					max_writes: 20000,
+					exceeds_write_budget: false,
+				},
+			}),
+		);
+		await p2;
+		expect(page.migratePreview?.from_slug).toBe("post-y");
+		expect(page.migratePreview?.comments).toBe(2);
+		expect(page.migrateBusy).toBe(false);
+		page.migrate.confirmText = "post-c";
+		expect(page.migrateExecuteDisabled).toBe(false);
+		// Editing to_slug mismatches preview and disables execute.
+		page.migrate.to_slug = "post-d";
+		expect(page.migrateExecuteDisabled).toBe(true);
 	});
 });
 

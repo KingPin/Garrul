@@ -194,6 +194,8 @@ type MigratePreview = {
 	mode: "rename" | "merge";
 	from_slug: string;
 	to_slug: string;
+	source_closed: boolean;
+	target_closed: boolean;
 	comments: number;
 	unpinned_source: boolean;
 	subscriptions: number;
@@ -233,6 +235,7 @@ export const postsPage = () => ({
 	migratePreview: null as MigratePreview | null,
 	migrateBusy: false,
 	migrateError: "",
+	migrateReqSeq: 0,
 	migrateTrigger: null as HTMLElement | null,
 	init() {
 		const cfg = parseConfig<{ allSlugs?: string[]; maxBulk?: number }>(
@@ -405,6 +408,7 @@ export const postsPage = () => ({
 		this.openMigrate(ds.slug ?? "", ds.url ?? "");
 	},
 	openMigrate(slug: string, url: string) {
+		this.migrateReqSeq++;
 		this.migrateTrigger = document.activeElement as HTMLElement | null;
 		this.migrate = {
 			from_slug: slug,
@@ -421,7 +425,9 @@ export const postsPage = () => ({
 		const dlg = this.$refs.migrateDialog as HTMLDialogElement | undefined;
 		if (dlg && !dlg.open && typeof dlg.showModal === "function") dlg.showModal();
 	},
-	closeMigrate() {
+	closeMigrate(force = false) {
+		if (this.migrateBusy && !force) return;
+		this.migrateReqSeq++;
 		const dlg = this.$refs.migrateDialog as HTMLDialogElement | undefined;
 		if (dlg && dlg.open && typeof dlg.close === "function") dlg.close();
 		const prev = this.migrateTrigger;
@@ -434,6 +440,7 @@ export const postsPage = () => ({
 		if (e.target === this.$refs.migrateDialog) this.closeMigrate();
 	},
 	clearMigratePreview() {
+		this.migrateReqSeq++;
 		this.migratePreview = null;
 		this.migrate.confirmText = "";
 		this.migrateError = "";
@@ -446,6 +453,10 @@ export const postsPage = () => ({
 	},
 	get hasMigratePreview() {
 		return this.migratePreview !== null;
+	},
+	get migrateClosedMismatch() {
+		const p = this.migratePreview;
+		return Boolean(p && p.mode === "merge" && p.source_closed !== p.target_closed);
 	},
 	get migrateUnpinsSource() {
 		return Boolean(this.migratePreview?.unpinned_source);
@@ -464,9 +475,17 @@ export const postsPage = () => ({
 		return this.migrateBusy || !dst || dst === this.migrate.from_slug;
 	},
 	get migrateExecuteDisabled() {
-		if (this.migrateBusy || !this.migratePreview) return true;
-		if (this.migratePreview.exceeds_write_budget) return true;
-		return this.migrate.confirmText.trim() !== this.migratePreview.to_slug;
+		const p = this.migratePreview;
+		if (this.migrateBusy || !p) return true;
+		if (p.exceeds_write_budget) return true;
+		if (
+			p.mode !== this.migrate.mode ||
+			p.from_slug !== this.migrate.from_slug ||
+			p.to_slug !== this.migrate.to_slug.trim()
+		) {
+			return true;
+		}
+		return this.migrate.confirmText.trim() !== p.to_slug;
 	},
 	get migrateExecuteLabel() {
 		return this.migrate.mode === "rename" ? "Rename post" : "Merge posts";
@@ -493,16 +512,20 @@ export const postsPage = () => ({
 		if (!p) return "";
 		return `Estimated D1 writes: ${p.estimated_writes.toLocaleString()} / ${p.max_writes.toLocaleString()}`;
 	},
-	migratePayload(dryRun: boolean): Record<string, unknown> {
+	migratePayload(
+		dryRun: boolean,
+		preview?: MigratePreview | null,
+	): Record<string, unknown> {
+		const mode = preview ? preview.mode : this.migrate.mode;
 		const payload: Record<string, unknown> = {
-			mode: this.migrate.mode,
-			from_slug: this.migrate.from_slug,
-			to_slug: this.migrate.to_slug.trim(),
+			mode,
+			from_slug: preview ? preview.from_slug : this.migrate.from_slug,
+			to_slug: preview ? preview.to_slug : this.migrate.to_slug.trim(),
 			dry_run: dryRun,
 		};
 		const reason = this.migrate.reason.trim();
 		if (reason) payload.reason = reason;
-		if (this.migrate.mode === "rename" && this.migrate.update_url) {
+		if (mode === "rename" && this.migrate.update_url) {
 			payload.to_url = this.migrate.to_url.trim();
 		}
 		return payload;
@@ -531,6 +554,7 @@ export const postsPage = () => ({
 	},
 	async previewMigrate() {
 		if (this.migratePreviewDisabled) return;
+		const seq = ++this.migrateReqSeq;
 		this.migrateBusy = true;
 		this.migrateError = "";
 		this.migratePreview = null;
@@ -542,27 +566,30 @@ export const postsPage = () => ({
 				method: "POST",
 				body: JSON.stringify(this.migratePayload(true)),
 			});
+			if (seq !== this.migrateReqSeq) return;
 			this.migratePreview = j.impact;
 		} catch (e) {
+			if (seq !== this.migrateReqSeq) return;
 			this.migrateError = this.migrateErrText(e);
 		} finally {
-			this.migrateBusy = false;
+			if (seq === this.migrateReqSeq) this.migrateBusy = false;
 		}
 	},
 	async executeMigrate() {
-		if (this.migrateExecuteDisabled) return;
+		if (this.migrateExecuteDisabled || !this.migratePreview) return;
+		const target = this.migratePreview;
 		this.migrateBusy = true;
 		this.migrateError = "";
 		try {
 			await apiFetch(this, "/admin/api/posts/merge", {
 				method: "POST",
-				body: JSON.stringify(this.migratePayload(false)),
+				body: JSON.stringify(this.migratePayload(false, target)),
 			});
 			dispatchToast(
 				this,
-				this.migrate.mode === "rename" ? "Post renamed" : "Posts merged",
+				target.mode === "rename" ? "Post renamed" : "Posts merged",
 			);
-			this.closeMigrate();
+			this.closeMigrate(true);
 			setTimeout(() => location.reload(), 600);
 		} catch (e) {
 			this.migrateError = this.migrateErrText(e);

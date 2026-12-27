@@ -326,12 +326,14 @@ postsRoutes.post("/api/posts/merge", async (c) => {
 	}
 
 	if (!dryRun) {
+		// Cap at 4 merges/day × 20k max estimated writes = 80k/day, leaving 20k
+		// headroom below the Workers Free Tier 100k D1 writes/day allowance.
 		const rl = await checkRateLimit(c.req.url, `user:${user.id}`, {
 			scope: "posts_merge",
 			env: c.env,
 			config: {
-				short: { max: 5, windowSec: 60 },
-				long: { max: 20, windowSec: 3600 },
+				short: { max: 2, windowSec: 60 },
+				long: { max: 4, windowSec: 86_400 },
 			},
 		});
 		if (!rl.ok) return c.json({ error: "rate_limited" }, 429);
@@ -370,19 +372,20 @@ postsRoutes.post("/api/posts/merge", async (c) => {
 		return c.json({ ok: true, dry_run: true, impact: result.impact });
 	}
 
-	try {
-		await Promise.all([
-			bustTreeCache(c.env, c.req.url, fromSlug, undefined, { siteFeeds: false }),
-			bustTreeCache(c.env, c.req.url, toSlug),
-			bustPageEngagementCache(c.req.url, fromSlug),
-			bustPageEngagementCache(c.req.url, toSlug),
-		]);
-	} catch (err) {
-		log.warn("posts.merge_cache_bust_failed", {
-			from_slug: fromSlug,
-			to_slug: toSlug,
-			error: err instanceof Error ? err.message : String(err),
-		});
+	const busts = await Promise.allSettled([
+		bustTreeCache(c.env, c.req.url, fromSlug, undefined, { siteFeeds: false }),
+		bustTreeCache(c.env, c.req.url, toSlug),
+		bustPageEngagementCache(c.req.url, fromSlug),
+		bustPageEngagementCache(c.req.url, toSlug),
+	]);
+	for (const b of busts) {
+		if (b.status === "rejected") {
+			log.warn("posts.merge_cache_bust_failed", {
+				from_slug: fromSlug,
+				to_slug: toSlug,
+				error: b.reason instanceof Error ? b.reason.message : String(b.reason),
+			});
+		}
 	}
 
 	return c.json({
