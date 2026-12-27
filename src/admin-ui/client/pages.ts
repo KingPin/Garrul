@@ -190,6 +190,24 @@ export const userRow = () => ({
 
 // ── Posts ───────────────────────────────────────────────────────────────────
 
+type MigratePreview = {
+	mode: "rename" | "merge";
+	from_slug: string;
+	to_slug: string;
+	comments: number;
+	unpinned_source: boolean;
+	subscriptions: number;
+	colliding_subscriptions: number;
+	colliding_notifications: number;
+	page_reactions: number;
+	colliding_page_reactions: number;
+	page_votes: number;
+	colliding_page_votes: number;
+	estimated_writes: number;
+	max_writes: number;
+	exceeds_write_budget: boolean;
+};
+
 export const postsPage = () => ({
 	$root: null as unknown as HTMLElement,
 	$refs: {} as Record<string, HTMLElement | undefined>,
@@ -203,6 +221,19 @@ export const postsPage = () => ({
 	saving: false,
 	editError: "",
 	lastTrigger: null as HTMLElement | null,
+	migrate: {
+		from_slug: "",
+		mode: "rename" as "rename" | "merge",
+		to_slug: "",
+		update_url: false,
+		to_url: "",
+		reason: "",
+		confirmText: "",
+	},
+	migratePreview: null as MigratePreview | null,
+	migrateBusy: false,
+	migrateError: "",
+	migrateTrigger: null as HTMLElement | null,
 	init() {
 		const cfg = parseConfig<{ allSlugs?: string[]; maxBulk?: number }>(
 			this.$root,
@@ -366,6 +397,176 @@ export const postsPage = () => ({
 			this.editError = msg;
 		} finally {
 			this.saving = false;
+		}
+	},
+	openMigrateFromEl(e: Event) {
+		const btn = e.currentTarget as HTMLElement | null;
+		const ds = btn?.dataset ?? {};
+		this.openMigrate(ds.slug ?? "", ds.url ?? "");
+	},
+	openMigrate(slug: string, url: string) {
+		this.migrateTrigger = document.activeElement as HTMLElement | null;
+		this.migrate = {
+			from_slug: slug,
+			mode: "rename",
+			to_slug: "",
+			update_url: false,
+			to_url: url,
+			reason: "",
+			confirmText: "",
+		};
+		this.migratePreview = null;
+		this.migrateError = "";
+		this.migrateBusy = false;
+		const dlg = this.$refs.migrateDialog as HTMLDialogElement | undefined;
+		if (dlg && !dlg.open && typeof dlg.showModal === "function") dlg.showModal();
+	},
+	closeMigrate() {
+		const dlg = this.$refs.migrateDialog as HTMLDialogElement | undefined;
+		if (dlg && dlg.open && typeof dlg.close === "function") dlg.close();
+		const prev = this.migrateTrigger;
+		this.migrateTrigger = null;
+		if (prev && prev.isConnected && typeof prev.focus === "function") {
+			prev.focus();
+		}
+	},
+	onMigrateBackdropClick(e: MouseEvent) {
+		if (e.target === this.$refs.migrateDialog) this.closeMigrate();
+	},
+	clearMigratePreview() {
+		this.migratePreview = null;
+		this.migrate.confirmText = "";
+		this.migrateError = "";
+	},
+	get isMigrateRename() {
+		return this.migrate.mode === "rename";
+	},
+	get showMigrateUrlInput() {
+		return this.migrate.mode === "rename" && this.migrate.update_url;
+	},
+	get hasMigratePreview() {
+		return this.migratePreview !== null;
+	},
+	get migrateUnpinsSource() {
+		return Boolean(this.migratePreview?.unpinned_source);
+	},
+	get migrateHasSubCollisions() {
+		return (this.migratePreview?.colliding_subscriptions ?? 0) > 0;
+	},
+	get migrateOverBudget() {
+		return Boolean(this.migratePreview?.exceeds_write_budget);
+	},
+	get canConfirmMigrate() {
+		return this.migratePreview !== null && !this.migratePreview.exceeds_write_budget;
+	},
+	get migratePreviewDisabled() {
+		const dst = this.migrate.to_slug.trim();
+		return this.migrateBusy || !dst || dst === this.migrate.from_slug;
+	},
+	get migrateExecuteDisabled() {
+		if (this.migrateBusy || !this.migratePreview) return true;
+		if (this.migratePreview.exceeds_write_budget) return true;
+		return this.migrate.confirmText.trim() !== this.migratePreview.to_slug;
+	},
+	get migrateExecuteLabel() {
+		return this.migrate.mode === "rename" ? "Rename post" : "Merge posts";
+	},
+	get hasMigrateError() {
+		return this.migrateError !== "";
+	},
+	get migrateCommentsText() {
+		const n = this.migratePreview?.comments ?? 0;
+		return `Comments to move: ${n}`;
+	},
+	get migrateSubsText() {
+		const p = this.migratePreview;
+		if (!p) return "";
+		return `Subscriptions: ${p.subscriptions} (${p.colliding_subscriptions} colliding, ${p.colliding_notifications} notifications repointed)`;
+	},
+	get migrateEngagementText() {
+		const p = this.migratePreview;
+		if (!p) return "";
+		return `Page reactions: ${p.page_reactions} (${p.colliding_page_reactions} dupes) · Page votes: ${p.page_votes} (${p.colliding_page_votes} dupes)`;
+	},
+	get migrateWriteBudgetText() {
+		const p = this.migratePreview;
+		if (!p) return "";
+		return `Estimated D1 writes: ${p.estimated_writes.toLocaleString()} / ${p.max_writes.toLocaleString()}`;
+	},
+	migratePayload(dryRun: boolean): Record<string, unknown> {
+		const payload: Record<string, unknown> = {
+			mode: this.migrate.mode,
+			from_slug: this.migrate.from_slug,
+			to_slug: this.migrate.to_slug.trim(),
+			dry_run: dryRun,
+		};
+		const reason = this.migrate.reason.trim();
+		if (reason) payload.reason = reason;
+		if (this.migrate.mode === "rename" && this.migrate.update_url) {
+			payload.to_url = this.migrate.to_url.trim();
+		}
+		return payload;
+	},
+	migrateErrText(err: unknown): string {
+		const code = err instanceof Error ? err.message : "";
+		if (code === "target_exists") {
+			return "Destination slug already exists. Switch mode to Merge or pick a new slug.";
+		}
+		if (code === "target_not_found") {
+			return "Destination post not found. Switch mode to Rename or check the slug.";
+		}
+		if (code === "url_origin_not_allowed") {
+			return "URL origin must be in ALLOWED_ORIGINS.";
+		}
+		if (code === "write_budget_exceeded") {
+			return "Estimated D1 writes exceed the safety cap for a single merge.";
+		}
+		if (code === "same_slug") {
+			return "Destination slug must differ from source slug.";
+		}
+		if (code === "rate_limited") {
+			return "Too many merge operations. Wait a moment and retry.";
+		}
+		return errMessage(err, "Operation failed");
+	},
+	async previewMigrate() {
+		if (this.migratePreviewDisabled) return;
+		this.migrateBusy = true;
+		this.migrateError = "";
+		this.migratePreview = null;
+		this.migrate.confirmText = "";
+		try {
+			const j = await apiFetch<{
+				impact: MigratePreview;
+			}>(this, "/admin/api/posts/merge", {
+				method: "POST",
+				body: JSON.stringify(this.migratePayload(true)),
+			});
+			this.migratePreview = j.impact;
+		} catch (e) {
+			this.migrateError = this.migrateErrText(e);
+		} finally {
+			this.migrateBusy = false;
+		}
+	},
+	async executeMigrate() {
+		if (this.migrateExecuteDisabled) return;
+		this.migrateBusy = true;
+		this.migrateError = "";
+		try {
+			await apiFetch(this, "/admin/api/posts/merge", {
+				method: "POST",
+				body: JSON.stringify(this.migratePayload(false)),
+			});
+			dispatchToast(
+				this,
+				this.migrate.mode === "rename" ? "Post renamed" : "Posts merged",
+			);
+			this.closeMigrate();
+			setTimeout(() => location.reload(), 600);
+		} catch (e) {
+			this.migrateError = this.migrateErrText(e);
+			this.migrateBusy = false;
 		}
 	},
 });

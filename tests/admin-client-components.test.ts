@@ -1075,6 +1075,74 @@ describe("postsPage bulk open/close + postRow", () => {
 		row.onBulkClosed({ detail: updatedEv!.detail } as CustomEvent);
 		expect(row.closed).toBe(true);
 	});
+
+	it("previews post migration, gates execute on typed destination slug, invalidates on edit, and keeps busy on success", async () => {
+		const bodies: Array<Record<string, unknown>> = [];
+		globalThis.fetch = vi.fn(async (_u: string | URL | Request, init?: RequestInit) => {
+			const b = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+			bodies.push(b);
+			if (b.dry_run) {
+				return okJson({
+					ok: true,
+					dry_run: true,
+					impact: {
+						mode: b.mode,
+						from_slug: b.from_slug,
+						to_slug: b.to_slug,
+						comments: 3,
+						unpinned_source: true,
+						subscriptions: 2,
+						colliding_subscriptions: 1,
+						colliding_notifications: 1,
+						page_reactions: 4,
+						colliding_page_reactions: 1,
+						page_votes: 2,
+						colliding_page_votes: 0,
+						estimated_writes: 55,
+						max_writes: 20000,
+						exceeds_write_budget: false,
+					},
+				});
+			}
+			return okJson({ ok: true, dry_run: false });
+		}) as typeof fetch;
+
+		const page = postsPage();
+		const dlg = { open: false, showModal() { this.open = true; }, close() { this.open = false; } };
+		page.$refs = { migrateDialog: dlg as unknown as HTMLElement };
+		page.openMigrate("old-post", "https://blog.example.com/old");
+		expect(dlg.open).toBe(true);
+		expect(page.migratePreviewDisabled).toBe(true);
+		expect(page.migrateExecuteDisabled).toBe(true);
+
+		page.migrate.mode = "merge";
+		page.migrate.to_slug = "new-post";
+		await page.previewMigrate();
+		expect(page.hasMigratePreview).toBe(true);
+		expect(page.migrateUnpinsSource).toBe(true);
+		expect(page.migrateHasSubCollisions).toBe(true);
+		expect(page.migrateExecuteDisabled).toBe(true);
+
+		// Typing wrong slug keeps Execute disabled.
+		page.migrate.confirmText = "wrong";
+		expect(page.migrateExecuteDisabled).toBe(true);
+
+		// Exact slug enables Execute.
+		page.migrate.confirmText = "new-post";
+		expect(page.migrateExecuteDisabled).toBe(false);
+		await page.executeMigrate();
+		expect(bodies).toEqual([
+			{ mode: "merge", from_slug: "old-post", to_slug: "new-post", dry_run: true },
+			{ mode: "merge", from_slug: "old-post", to_slug: "new-post", dry_run: false },
+		]);
+		expect(page.migrateBusy).toBe(true);
+		expect(dlg.open).toBe(false);
+
+		// Clearing invalidates preview.
+		page.clearMigratePreview();
+		expect(page.hasMigratePreview).toBe(false);
+		expect(page.migrate.confirmText).toBe("");
+	});
 });
 
 describe("subscriptionRow + subscriptionsPrune", () => {

@@ -5,14 +5,18 @@ import {
 	adminInsertAudit,
 	adminListHosts,
 	adminListPosts,
+	adminMergeOrRenamePost,
 	adminUpdatePost,
 	getPost,
 	MAX_BULK_POST_SLUGS,
 	peekCachedQueueCounts,
 	type AdminPostsFilter,
+	type PostMergeMode,
 } from "../../db/queries";
 import { allowedPostUrl } from "../../lib/cors";
 import { log } from "../../lib/log";
+import { bustPageEngagementCache } from "../../lib/page-engagement-cache";
+import { checkRateLimit } from "../../lib/ratelimit";
 import { PUBLISHED_AT_MAX } from "../../lib/thread";
 import { bustSiteFeeds, bustTreeCache } from "../../lib/tree-cache";
 import { peekCachedLatestVersion } from "../../lib/version-check";
@@ -250,4 +254,149 @@ postsRoutes.patch("/api/posts", async (c) => {
 	});
 	await bustTreeCache(c.env, c.req.url, slug);
 	return c.json({ ok: true, post: updated });
+});
+
+// Admin-only post slug migration (rename) and thread merge.
+// Supports `dry_run: true` for previewing counts and D1 write budget without
+// mutating state or spending the merge rate limit.
+postsRoutes.post("/api/posts/merge", async (c) => {
+	const user = await requireAdmin(c);
+	if (user instanceof Response) return user;
+
+	const raw = await c.req.json<unknown>().catch(() => null);
+	if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+		return c.json({ error: "invalid_body" }, 400);
+	}
+	const body = raw as Record<string, unknown>;
+	if (body.mode !== "rename" && body.mode !== "merge") {
+		return c.json({ error: "invalid_mode" }, 400);
+	}
+	const mode: PostMergeMode = body.mode;
+
+	if (typeof body.from_slug !== "string" || typeof body.to_slug !== "string") {
+		return c.json({ error: "invalid_slug" }, 400);
+	}
+	const fromSlug = body.from_slug.trim();
+	const toSlug = body.to_slug.trim();
+	if (!POST_SLUG_RE.test(fromSlug) || !POST_SLUG_RE.test(toSlug)) {
+		return c.json({ error: "invalid_slug" }, 400);
+	}
+	if (fromSlug === toSlug) {
+		return c.json({ error: "same_slug" }, 400);
+	}
+
+	const dryRun = body.dry_run === undefined ? false : body.dry_run;
+	if (typeof dryRun !== "boolean") {
+		return c.json({ error: "invalid_body" }, 400);
+	}
+
+	let reason: string | null = null;
+	if (body.reason !== undefined && body.reason !== null) {
+		if (typeof body.reason !== "string") {
+			return c.json({ error: "invalid_body" }, 400);
+		}
+		reason = body.reason.trim().slice(0, 300) || null;
+	}
+
+	let setToUrl = false;
+	let toUrl: string | null | undefined;
+	if (body.to_url !== undefined) {
+		if (mode === "merge") {
+			return c.json({ error: "to_url_only_for_rename" }, 400);
+		}
+		if (body.to_url === null) {
+			setToUrl = true;
+			toUrl = null;
+		} else if (typeof body.to_url === "string") {
+			const u = body.to_url.trim();
+			if (u === "") {
+				setToUrl = true;
+				toUrl = null;
+			} else if (u.length > MAX_URL_CHARS || !isValidHttpUrl(u)) {
+				return c.json({ error: "invalid_url" }, 400);
+			} else {
+				const allowed = allowedPostUrl(u, c.env.ALLOWED_ORIGINS);
+				if (!allowed) return c.json({ error: "url_origin_not_allowed" }, 400);
+				setToUrl = true;
+				toUrl = allowed;
+			}
+		} else {
+			return c.json({ error: "invalid_url" }, 400);
+		}
+	}
+
+	if (!dryRun) {
+		const rl = await checkRateLimit(c.req.url, `user:${user.id}`, {
+			scope: "posts_merge",
+			env: c.env,
+			config: {
+				short: { max: 5, windowSec: 60 },
+				long: { max: 20, windowSec: 3600 },
+			},
+		});
+		if (!rl.ok) return c.json({ error: "rate_limited" }, 429);
+	}
+
+	const result = await adminMergeOrRenamePost({
+		db: c.env.DB,
+		adminId: user.id,
+		mode,
+		fromSlug,
+		toSlug,
+		...(setToUrl ? { setToUrl: true, toUrl: toUrl ?? null } : {}),
+		reason,
+		dryRun,
+	});
+	if (!result.ok) {
+		if (
+			result.error === "source_not_found" ||
+			result.error === "target_not_found"
+		) {
+			return c.json({ error: result.error }, 404);
+		}
+		if (result.error === "write_budget_exceeded") {
+			return c.json(
+				{
+					error: result.error,
+					estimated_writes: result.estimated_writes,
+					max_writes: result.max_writes,
+				},
+				409,
+			);
+		}
+		return c.json({ error: result.error }, 409);
+	}
+	if (result.dry_run) {
+		return c.json({ ok: true, dry_run: true, impact: result.impact });
+	}
+
+	try {
+		await Promise.all([
+			bustTreeCache(c.env, c.req.url, fromSlug, undefined, { siteFeeds: false }),
+			bustTreeCache(c.env, c.req.url, toSlug),
+			bustPageEngagementCache(c.req.url, fromSlug),
+			bustPageEngagementCache(c.req.url, toSlug),
+		]);
+	} catch (err) {
+		log.warn("posts.merge_cache_bust_failed", {
+			from_slug: fromSlug,
+			to_slug: toSlug,
+			error: err instanceof Error ? err.message : String(err),
+		});
+	}
+
+	return c.json({
+		ok: true,
+		dry_run: false,
+		impact: result.impact,
+		moved_comments: result.moved_comments,
+		unpinned_source: result.unpinned_source,
+		moved_subscriptions: result.moved_subscriptions,
+		merged_subscriptions: result.merged_subscriptions,
+		repointed_notifications: result.repointed_notifications,
+		moved_page_reactions: result.moved_page_reactions,
+		deduped_page_reactions: result.deduped_page_reactions,
+		moved_page_votes: result.moved_page_votes,
+		deduped_page_votes: result.deduped_page_votes,
+	});
 });
