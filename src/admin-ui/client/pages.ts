@@ -347,6 +347,7 @@ export const postsPage = () => ({
 		if (dlg && !dlg.open && typeof dlg.showModal === "function") dlg.showModal();
 	},
 	closeEdit() {
+		if (this.saving) return;
 		const dlg = this.$refs.editDialog as HTMLDialogElement | undefined;
 		if (dlg && dlg.open && typeof dlg.close === "function") dlg.close();
 		const prev = this.lastTrigger;
@@ -425,8 +426,9 @@ export const postsPage = () => ({
 		const dlg = this.$refs.migrateDialog as HTMLDialogElement | undefined;
 		if (dlg && !dlg.open && typeof dlg.showModal === "function") dlg.showModal();
 	},
-	closeMigrate(force = false) {
-		if (this.migrateBusy && !force) return;
+	closeMigrate(force?: unknown) {
+		const forced = force === true;
+		if (this.migrateBusy && !forced) return;
 		this.migrateReqSeq++;
 		const dlg = this.$refs.migrateDialog as HTMLDialogElement | undefined;
 		if (dlg && dlg.open && typeof dlg.close === "function") dlg.close();

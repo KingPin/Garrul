@@ -4,10 +4,13 @@ import {
 	MAX_POST_MERGE_WRITES,
 	getPost,
 	getSubscriptionByToken,
+	listPendingDigests,
+	upsertSubscription,
 } from "../src/db/queries";
 import type { Bindings } from "../src/index";
+import { comments } from "../src/routes/api.comments";
 import { subscriptions } from "../src/routes/api.subscriptions";
-import { ADMIN_ID, MOD_SID, adminHarness } from "./helpers/admin-sqlite";
+import { ADMIN_ID, ADMIN_SID, MOD_SID, adminHarness } from "./helpers/admin-sqlite";
 import { installMockCaches, uninstallMockCaches } from "./helpers/mock-caches";
 
 beforeEach(() => {
@@ -249,6 +252,7 @@ describe("POST /admin/api/posts/merge — rename & merge", () => {
 		// 5. (dst pending, src active) -> upgrades to active, clears confirm_token
 		s.addSub({ id: "d5", slug: "dst", email: "e5@example.com", confirmToken: "ct5" });
 		s.addSub({ id: "s5", slug: "src", email: "e5@example.com", confirmedAt: 400 });
+		s.addNotif("n5", "s5", "cs-2");
 
 		// 6. Non-colliding source sub keeps its id & token
 		s.addSub({ id: "s6", slug: "src", email: "e6@example.com", token: "tok-unique", confirmedAt: 100 });
@@ -298,10 +302,14 @@ describe("POST /admin/api/posts/merge — rename & merge", () => {
 			s.sqlite.prepare("SELECT pinned_at FROM comments WHERE id = 'cd-pin'").get(),
 		).toEqual({ pinned_at: 20 });
 
-		// Notification repointed from s1 -> d1
+		// Unsent notification on active s1 merged into opted-out d1 is dropped (never wakes up later).
 		expect(
 			s.sqlite.prepare("SELECT subscription_id FROM notifications WHERE id = 'n1'").get(),
-		).toEqual({ subscription_id: "d1" });
+		).toBeUndefined();
+		// Active-to-active notification repointed from s5 -> d5.
+		expect(
+			s.sqlite.prepare("SELECT subscription_id FROM notifications WHERE id = 'n5'").get(),
+		).toEqual({ subscription_id: "d5" });
 
 		// Consent outcomes
 		const subById = (id: string) =>
@@ -319,6 +327,7 @@ describe("POST /admin/api/posts/merge — rename & merge", () => {
 		expect(subById("d3").unsubscribed_at).toBeNull();
 		expect(subById("d4")).toMatchObject({
 			confirmed_at: null,
+			confirm_token: null,
 			unsubscribed_at: 50,
 		});
 		expect(subById("d5")).toMatchObject({
@@ -570,6 +579,169 @@ describe("POST /admin/api/posts/merge — rename & merge", () => {
 			.prepare("SELECT unsubscribed_at FROM subscriptions WHERE id = 'sc'")
 			.get() as { unsubscribed_at: number | null };
 		expect(afterSc.unsubscribed_at).not.toBeNull();
+	});
+
+	it("invalidates an older pending confirm token when a newer source opt-out wins a merge", async () => {
+		const s = setup();
+		s.addPost("src");
+		s.addPost("dst");
+		const oldTok = "c".repeat(64);
+		s.addSub({
+			id: "s",
+			slug: "src",
+			email: "a@example.test",
+			createdAt: 10,
+			confirmedAt: 12,
+			unsubscribedAt: 40,
+		});
+		s.addSub({
+			id: "d",
+			slug: "dst",
+			email: "a@example.test",
+			createdAt: 20,
+			confirmToken: oldTok,
+		});
+		const mergeRes = await s.request("/admin/api/posts/merge", {
+			method: "POST",
+			body: { mode: "merge", from_slug: "src", to_slug: "dst" },
+		});
+		expect(mergeRes.status).toBe(200);
+		const confirmApp = new Hono<{ Bindings: Bindings }>().route(
+			"/api/v1/subscribe",
+			subscriptions,
+		);
+		await confirmApp.request(
+			`/api/v1/subscribe/confirm/${oldTok}`,
+			{ method: "POST" },
+			s.env as unknown as Record<string, unknown>,
+		);
+		expect(
+			s.sqlite.prepare("SELECT unsubscribed_at, confirm_token FROM subscriptions WHERE id = 'd'").get(),
+		).toEqual({ unsubscribed_at: 40, confirm_token: null });
+	});
+
+	it("reconciles pre-existing destination subscriptions on rename", async () => {
+		const s = setup();
+		s.addPost("src");
+		s.addSub({ id: "s", slug: "src", email: "a@example.test", confirmedAt: 40 });
+		await upsertSubscription(s.env.DB, "dst", "a@example.test", "c".repeat(64), "d".repeat(64), false);
+		const preview = await s.request("/admin/api/posts/merge", {
+			method: "POST",
+			body: { mode: "rename", from_slug: "src", to_slug: "dst", dry_run: true },
+		});
+		expect(preview.status).toBe(200);
+		const exec = await s.request("/admin/api/posts/merge", {
+			method: "POST",
+			body: { mode: "rename", from_slug: "src", to_slug: "dst" },
+		});
+		expect(exec.status).toBe(200);
+		expect(
+			s.sqlite.prepare("SELECT COUNT(*) AS n FROM subscriptions WHERE post_slug = 'dst'").get(),
+		).toEqual({ n: 1 });
+	});
+
+	it("retires unsent notifications on both sides when merged destination is inactive", async () => {
+		const s = setup();
+		s.addPost("src");
+		s.addPost("dst");
+		s.addComment("c1", "src");
+		s.addComment("c2", "dst");
+		// Case 1: active src merged into opted-out dst
+		s.addSub({ id: "s1", slug: "src", email: "a@example.test", createdAt: 10, confirmedAt: 12 });
+		s.addSub({ id: "d1", slug: "dst", email: "a@example.test", createdAt: 20, confirmedAt: 25, unsubscribedAt: 40 });
+		s.addNotif("n1", "s1", "c1");
+		// Case 2: opted-out src winning over active dst with queued mail
+		s.addSub({ id: "s2", slug: "src", email: "b@example.test", createdAt: 10, confirmedAt: 12, unsubscribedAt: 50 });
+		s.addSub({ id: "d2", slug: "dst", email: "b@example.test", createdAt: 20, confirmedAt: 25 });
+		s.addNotif("n2", "d2", "c2");
+
+		const res = await s.request("/admin/api/posts/merge", {
+			method: "POST",
+			body: { mode: "merge", from_slug: "src", to_slug: "dst" },
+		});
+		expect(res.status).toBe(200);
+		await upsertSubscription(s.env.DB, "dst", "a@example.test", "e".repeat(64), null, true);
+		await upsertSubscription(s.env.DB, "dst", "b@example.test", "f".repeat(64), null, true);
+		expect(await listPendingDigests(s.env.DB, Date.now() + 50_000, 10)).toHaveLength(0);
+	});
+
+	it("counts existing subscription_aliases in the merge write-budget guard", async () => {
+		const s = setup();
+		s.addPost("src");
+		s.addPost("dst");
+		s.sqlite.exec(`
+WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<1500)
+INSERT INTO subscriptions (id,post_slug,email,token,created_at,confirmed_at)
+SELECT 's'||i,'src',i||'@example.test',printf('%064x',i),1,1 FROM n
+UNION ALL
+SELECT 'd'||i,'dst',i||'@example.test',printf('%064x',i+1500),1,1 FROM n;
+WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<21000)
+INSERT INTO subscription_aliases SELECT printf('%064x',i+3000),'s'||(1+((i-1)%1500)),1 FROM n;
+`);
+		const preview = (await (
+			await s.request("/admin/api/posts/merge", {
+				method: "POST",
+				body: { mode: "merge", from_slug: "src", to_slug: "dst", dry_run: true },
+			})
+		).json()) as { impact: { estimated_writes: number; exceeds_write_budget: boolean } };
+		expect(preview.impact.estimated_writes).toBeGreaterThan(MAX_POST_MERGE_WRITES);
+		expect(preview.impact.exceeds_write_budget).toBe(true);
+		const exec = await s.request("/admin/api/posts/merge", {
+			method: "POST",
+			body: { mode: "merge", from_slug: "src", to_slug: "dst" },
+		});
+		expect(exec.status).toBe(409);
+	});
+
+	it("keeps a concurrent reply and its parent on the same slug when a merge races POST /api/v1/comments", async () => {
+		const s = setup({ IP_HASH_SECRET: "local-test" });
+		s.addPost("src");
+		s.addPost("dst");
+		s.addComment("parent", "src");
+		const app = new Hono<{ Bindings: Bindings }>().route("/api/v1/comments", comments);
+		let moved = false;
+		const prepare = s.env.DB.prepare.bind(s.env.DB);
+		s.env.DB.prepare = (sql: string) => {
+			const statement = prepare(sql);
+			if (sql.includes("FROM comments WHERE id = ?") && !moved) {
+				const getFirst = statement.first.bind(statement);
+				statement.first = async () => {
+					const row = await getFirst();
+					moved = true;
+					const m = await s.request("/admin/api/posts/merge", {
+						method: "POST",
+						body: { mode: "merge", from_slug: "src", to_slug: "dst" },
+					});
+					expect(m.status).toBe(200);
+					return row;
+				};
+			}
+			return statement;
+		};
+		const r = await app.request(
+			"/api/v1/comments",
+			{
+				method: "POST",
+				headers: {
+					"cf-connecting-ip": "192.0.2.1",
+					cookie: `__Host-garrul_sess=${ADMIN_SID}`,
+					"content-type": "application/json",
+				},
+				body: JSON.stringify({ slug: "src", parent_id: "parent", body: "Hello there" }),
+			},
+			s.env as unknown as Record<string, unknown>,
+			{ waitUntil() {}, passThroughOnException() {}, props: {} } as unknown as ExecutionContext,
+		);
+		expect(moved).toBe(true);
+		expect(r.status).toBe(400);
+		expect(
+			s.sqlite
+				.prepare(
+					"SELECT COUNT(*) AS total FROM comments c JOIN comments p ON c.parent_id = p.id WHERE c.post_slug <> p.post_slug",
+				)
+				.get(),
+		).toEqual({ total: 0 });
+		expect(await getPost(s.env.DB, "src")).toBeNull();
 	});
 
 	it("schema invariant: every table referencing posts is explicitly handled", () => {

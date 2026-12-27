@@ -48,7 +48,7 @@ import {
 	TREE_ROW_LIMIT,
 	TREE_SCAN_LIMIT,
 	updateCommentBodyStmt,
-	upsertPost,
+	upsertPostStmt,
 	COMMENT_SORTS,
 	type Comment,
 	type CommentSort,
@@ -734,21 +734,6 @@ comments.post("/", async (c) => {
 	if (images.error) return c.json({ error: t(images.error, images.args) }, 400);
 	const { body_html, keys } = images;
 
-	// Make sure the post row exists so the FK on comments resolves. published_at
-	// is INSERT-only in upsertPost, so this can establish a fresh thread's anchor
-	// but can never move an existing row's — see the comment there for why
-	// first-writer-wins was not enough for that one column.
-	await upsertPost(
-		c.env.DB,
-		slug,
-		// post_title is caller-supplied at the same trust level as the comment
-		// body but had no validation at all; see lib/post-title.ts for where it
-		// fans out to (mail subjects, Atom, Slack/Discord).
-		sanitizePostTitle(body.post_title),
-		postUrl,
-		parsePublishedAt(body.post_published),
-	);
-
 	const userAgent = c.req.header("user-agent") ?? null;
 	const verdict = await evaluateSpam(
 		c.env,
@@ -789,18 +774,32 @@ comments.post("/", async (c) => {
 		as_staff: asStaff,
 	});
 	const inserted = insert.comment;
-	// The insert, the parent-live guard, the attach and the image guard are one
-	// transaction: a deleted parent or lost race for a key rolls the comment back.
+	// The parent-live + slug guard, post upsert, comment insert, image attach,
+	// and image guard all run in one atomic transaction: a deleted or moved
+	// parent (e.g. concurrent post merge) rolls everything back without
+	// recreating the old post row or detaching the reply.
 	const guard = attachGuardStmt(c.env.DB, inserted.id, keys);
 	const parentGuard = parent_id
-		? parentLiveGuardStmt(c.env.DB, parent_id, author.id)
+		? parentLiveGuardStmt(c.env.DB, parent_id, author.id, slug)
 		: null;
-	if (!guard && !parentGuard) {
+	const postStmt = upsertPostStmt(
+		c.env.DB,
+		slug,
+		sanitizePostTitle(body.post_title),
+		postUrl,
+		parsePublishedAt(body.post_published),
+		now,
+	);
+	if (!parentGuard && !guard) {
+		await postStmt.run();
 		await insert.stmt.run();
 	} else {
 		try {
+			if (!parentGuard) {
+				await postStmt.run();
+			}
 			await c.env.DB.batch([
-				...(parentGuard ? [parentGuard] : []),
+				...(parentGuard ? [parentGuard, postStmt] : []),
 				insert.stmt,
 				...attachStmts(c.env.DB, author.id, inserted.id, keys, now),
 				...(guard ? [guard] : []),
@@ -816,6 +815,9 @@ comments.post("/", async (c) => {
 					(latestParent.status === "pending" && latestParent.user_id !== author.id)
 				) {
 					return c.json({ error: t("err.parent.not_found") }, 400);
+				}
+				if (latestParent.post_slug !== slug) {
+					return c.json({ error: t("err.parent.different_post") }, 400);
 				}
 			}
 			log.info("comment.images.conflict", { post_slug: slug, images: keys.length });

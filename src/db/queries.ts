@@ -162,40 +162,15 @@ const toUser = (row: UserRow): User => ({
 	role: isUserRole(row.role) ? row.role : "user",
 });
 
-export const upsertPost = async (
+export const upsertPostStmt = (
 	db: D1Database,
 	slug: string,
 	title: string | null,
 	url: string | null,
 	publishedAt: number | null = null,
-): Promise<Post> => {
-	const now = Date.now();
-	// title and url are first-writer-wins: COALESCE(existing, excluded). Both
-	// arrive on an unauthenticated POST /api/v1/comments at the same trust level
-	// as the comment body, and this upsert runs *before* spam evaluation, so a
-	// last-writer-wins update let anyone who could post a comment — even one that
-	// lands quarantined — repoint an established thread's title and canonical URL,
-	// which fan out into mail subjects, the Atom feed and webhooks. The cost is that
-	// a genuinely renamed page keeps its original title; there is no admin edit
-	// path for it yet. closed is operator-controlled and never set here.
-	//
-	// published_at is stricter: INSERT-only, absent from DO UPDATE entirely. It
-	// anchors age-based auto-close, so a bogus old date forces a thread closed
-	// permanently — and unlike a repointed title there is no repair path short of
-	// direct D1 SQL. COALESCE looks like it covers that, but it only protects a
-	// value that is already *there*; a row whose published_at is NULL stayed
-	// writable by every later commenter, and NULL is the normal state (the two
-	// other callers — page-engagement and admin — pass no date at all, and most
-	// host pages never set `data-published`). So the column is fixed by whichever
-	// request creates the row and never moves again.
-	//
-	// The cost is real: a row created by a reaction, a page vote or an admin
-	// pre-close can no longer pick up a `data-published` anchor from a later
-	// comment, so age-based close on that slug measures from created_at (first
-	// engagement) instead. That is the pre-`data-published` behavior and it errs
-	// toward closing *later* than the operator asked, which is the safe
-	// direction — where the poisoned value errs toward closed forever.
-	await db
+	now = Date.now(),
+): D1PreparedStatement =>
+	db
 		.prepare(
 			`INSERT INTO posts (slug, title, url, created_at, published_at)
 			 VALUES (?, ?, ?, ?, ?)
@@ -203,8 +178,16 @@ export const upsertPost = async (
 			   title        = COALESCE(posts.title, excluded.title),
 			   url          = COALESCE(posts.url,   excluded.url)`,
 		)
-		.bind(slug, title, url, now, publishedAt)
-		.run();
+		.bind(slug, title, url, now, publishedAt);
+
+export const upsertPost = async (
+	db: D1Database,
+	slug: string,
+	title: string | null,
+	url: string | null,
+	publishedAt: number | null = null,
+): Promise<Post> => {
+	await upsertPostStmt(db, slug, title, url, publishedAt).run();
 	const row = await db
 		.prepare(`SELECT ${POST_COLS} FROM posts WHERE slug = ?`)
 		.bind(slug)
@@ -462,14 +445,18 @@ const estimatePostMergeWrites = (c: {
 	comments: number;
 	subscriptions: number;
 	colliding_subscriptions: number;
+	colliding_aliases: number;
 	colliding_notifications: number;
+	colliding_dst_unsent_notifications: number;
 	page_reactions: number;
 	page_votes: number;
 }): number =>
 	c.comments * 7 +
 	c.subscriptions * 4 +
 	c.colliding_subscriptions * 4 +
+	c.colliding_aliases * 3 +
 	c.colliding_notifications * 3 +
+	c.colliding_dst_unsent_notifications * 2 +
 	c.page_reactions * 3 +
 	c.page_votes * 3 +
 	10;
@@ -480,7 +467,9 @@ type PostMergeSummaryRow = {
 	target_has_pin: number;
 	subscriptions: number;
 	colliding_subscriptions: number;
+	colliding_aliases: number;
 	colliding_notifications: number;
+	colliding_dst_unsent_notifications: number;
 	page_reactions: number;
 	colliding_page_reactions: number;
 	page_votes: number;
@@ -523,10 +512,18 @@ export const adminMergeOrRenamePost = async (args: {
 				   (SELECT COUNT(*) FROM subscriptions s
 				      WHERE s.post_slug = ?1
 				        AND EXISTS (SELECT 1 FROM subscriptions d WHERE d.post_slug = ?2 AND d.email = s.email)) AS colliding_subscriptions,
+				   (SELECT COUNT(*) FROM subscription_aliases a
+				      JOIN subscriptions s ON s.id = a.subscription_id
+				      WHERE s.post_slug = ?1
+				        AND EXISTS (SELECT 1 FROM subscriptions d WHERE d.post_slug = ?2 AND d.email = s.email)) AS colliding_aliases,
 				   (SELECT COUNT(*) FROM notifications n
 				      JOIN subscriptions s ON s.id = n.subscription_id
 				      WHERE s.post_slug = ?1
 				        AND EXISTS (SELECT 1 FROM subscriptions d WHERE d.post_slug = ?2 AND d.email = s.email)) AS colliding_notifications,
+				   (SELECT COUNT(*) FROM notifications n
+				      JOIN subscriptions d ON d.id = n.subscription_id
+				      WHERE d.post_slug = ?2 AND n.sent_at IS NULL
+				        AND EXISTS (SELECT 1 FROM subscriptions s WHERE s.post_slug = ?1 AND s.email = d.email)) AS colliding_dst_unsent_notifications,
 				   (SELECT COUNT(*) FROM page_reactions WHERE post_slug = ?1) AS page_reactions,
 				   (SELECT COUNT(*) FROM page_reactions r
 				      WHERE r.post_slug = ?1
@@ -544,7 +541,11 @@ export const adminMergeOrRenamePost = async (args: {
 		target_has_pin: Boolean(s?.target_has_pin),
 		subscriptions: Number(s?.subscriptions ?? 0),
 		colliding_subscriptions: Number(s?.colliding_subscriptions ?? 0),
+		colliding_aliases: Number(s?.colliding_aliases ?? 0),
 		colliding_notifications: Number(s?.colliding_notifications ?? 0),
+		colliding_dst_unsent_notifications: Number(
+			s?.colliding_dst_unsent_notifications ?? 0,
+		),
 		page_reactions: Number(s?.page_reactions ?? 0),
 		colliding_page_reactions: Number(s?.colliding_page_reactions ?? 0),
 		page_votes: Number(s?.page_votes ?? 0),
@@ -620,10 +621,18 @@ export const adminMergeOrRenamePost = async (args: {
 				   + (SELECT COUNT(*) FROM subscriptions s
 				        WHERE s.post_slug = ?1
 				          AND EXISTS (SELECT 1 FROM subscriptions d WHERE d.post_slug = ?2 AND d.email = s.email)) * 4
+				   + (SELECT COUNT(*) FROM subscription_aliases a
+				        JOIN subscriptions s ON s.id = a.subscription_id
+				        WHERE s.post_slug = ?1
+				          AND EXISTS (SELECT 1 FROM subscriptions d WHERE d.post_slug = ?2 AND d.email = s.email)) * 3
 				   + (SELECT COUNT(*) FROM notifications n
 				        JOIN subscriptions s ON s.id = n.subscription_id
 				        WHERE s.post_slug = ?1
 				          AND EXISTS (SELECT 1 FROM subscriptions d WHERE d.post_slug = ?2 AND d.email = s.email)) * 3
+				   + (SELECT COUNT(*) FROM notifications n
+				        JOIN subscriptions d ON d.id = n.subscription_id
+				        WHERE d.post_slug = ?2 AND n.sent_at IS NULL
+				          AND EXISTS (SELECT 1 FROM subscriptions s WHERE s.post_slug = ?1 AND s.email = d.email)) * 2
 				   + (SELECT COUNT(*) FROM page_reactions WHERE post_slug = ?1) * 3
 				   + (SELECT COUNT(*) FROM page_votes WHERE post_slug = ?1) * 3
 				   + 10
@@ -684,112 +693,136 @@ export const adminMergeOrRenamePost = async (args: {
 	);
 
 	// Step 7: reconcile colliding subscriptions + repoint notifications BEFORE delete.
-	let atRepointNotifs: number | null = null;
-	let atMergedSubs: number | null = null;
-	if (mode === "merge") {
-		queue(
-			db
-				.prepare(
-					`UPDATE subscriptions
-					    SET unsubscribed_at = CASE
-					          WHEN subscriptions.unsubscribed_at IS NOT NULL THEN subscriptions.unsubscribed_at
-					          WHEN src.unsubscribed_at IS NOT NULL
-					               AND src.unsubscribed_at >= COALESCE(subscriptions.confirmed_at, subscriptions.created_at)
-					            THEN src.unsubscribed_at
-					          ELSE NULL
-					        END,
-					        confirmed_at = CASE
-					          WHEN subscriptions.unsubscribed_at IS NULL AND src.unsubscribed_at IS NULL
-					            THEN COALESCE(subscriptions.confirmed_at, src.confirmed_at)
-					          ELSE subscriptions.confirmed_at
-					        END,
-					        confirm_token = CASE
-					          WHEN subscriptions.unsubscribed_at IS NULL AND src.unsubscribed_at IS NULL
-					               AND subscriptions.confirmed_at IS NULL AND src.confirmed_at IS NOT NULL
-					            THEN NULL
-					          ELSE subscriptions.confirm_token
-					        END,
-					        last_notified_at = CASE
-					          WHEN subscriptions.last_notified_at IS NULL THEN src.last_notified_at
-					          WHEN src.last_notified_at IS NULL THEN subscriptions.last_notified_at
-					          WHEN src.last_notified_at > subscriptions.last_notified_at THEN src.last_notified_at
-					          ELSE subscriptions.last_notified_at
-					        END,
-					        locale = COALESCE(subscriptions.locale, src.locale)
-					   FROM subscriptions AS src
-					  WHERE subscriptions.post_slug = ?2
-					    AND src.post_slug = ?1
-					    AND subscriptions.email = src.email`,
-				)
-				.bind(fromSlug, toSlug),
-		);
-		// Preserve unsubscribe links across single and chained (A -> B -> C) merges.
-		queue(
-			db
-				.prepare(
-					`UPDATE subscription_aliases
-					    SET subscription_id = dst.id
-					   FROM subscriptions AS src
-					   JOIN subscriptions AS dst
-					     ON dst.post_slug = ?2 AND dst.email = src.email
-					  WHERE subscription_aliases.subscription_id = src.id
-					    AND src.post_slug = ?1`,
-				)
-				.bind(fromSlug, toSlug),
-		);
-		queue(
-			db
-				.prepare(
-					`INSERT OR IGNORE INTO subscription_aliases (old_token, subscription_id, created_at)
-					 SELECT src.token, dst.id, ?3
-					   FROM subscriptions AS src
-					   JOIN subscriptions AS dst
-					     ON dst.post_slug = ?2 AND dst.email = src.email
-					  WHERE src.post_slug = ?1`,
-				)
-				.bind(fromSlug, toSlug, now),
-		);
-		// Drop unsent notifications queued for opted-out or unconfirmed source rows
-		// so they cannot be delivered through an active destination subscription.
-		queue(
-			db
-				.prepare(
-					`DELETE FROM notifications
-					  WHERE sent_at IS NULL
-					    AND subscription_id IN (
-					      SELECT src.id
-					        FROM subscriptions AS src
-					        JOIN subscriptions AS dst
-					          ON dst.post_slug = ?2 AND dst.email = src.email
-					       WHERE src.post_slug = ?1
-					         AND (src.unsubscribed_at IS NOT NULL OR src.confirmed_at IS NULL)
-					    )`,
-				)
-				.bind(fromSlug, toSlug),
-		);
-		atRepointNotifs = queue(
-			db
-				.prepare(
-					`UPDATE notifications
-					    SET subscription_id = dst.id
-					   FROM subscriptions AS src
-					   JOIN subscriptions AS dst
-					     ON dst.post_slug = ?2 AND dst.email = src.email
-					  WHERE notifications.subscription_id = src.id
-					    AND src.post_slug = ?1`,
-				)
-				.bind(fromSlug, toSlug),
-		);
-		atMergedSubs = queue(
-			db
-				.prepare(
-					`DELETE FROM subscriptions
-					  WHERE post_slug = ?1
-					    AND email IN (SELECT email FROM subscriptions WHERE post_slug = ?2)`,
-				)
-				.bind(fromSlug, toSlug),
-		);
-	}
+	// Runs for both merge and rename because a destination slug may already have
+	// subscriptions created before its first comment (no posts row yet).
+	queue(
+		db
+			.prepare(
+				`UPDATE subscriptions
+				    SET unsubscribed_at = CASE
+				          WHEN subscriptions.unsubscribed_at IS NOT NULL AND src.unsubscribed_at IS NOT NULL
+				            THEN CASE WHEN src.unsubscribed_at > subscriptions.unsubscribed_at
+				                      THEN src.unsubscribed_at
+				                      ELSE subscriptions.unsubscribed_at END
+				          WHEN subscriptions.unsubscribed_at IS NOT NULL THEN subscriptions.unsubscribed_at
+				          WHEN src.unsubscribed_at IS NOT NULL
+				               AND src.unsubscribed_at >= COALESCE(subscriptions.confirmed_at, subscriptions.created_at)
+				            THEN src.unsubscribed_at
+				          ELSE NULL
+				        END,
+				        confirmed_at = CASE
+				          WHEN subscriptions.unsubscribed_at IS NULL AND src.unsubscribed_at IS NULL
+				            THEN COALESCE(subscriptions.confirmed_at, src.confirmed_at)
+				          ELSE subscriptions.confirmed_at
+				        END,
+				        confirm_token = CASE
+				          WHEN subscriptions.unsubscribed_at IS NULL AND src.unsubscribed_at IS NULL
+				               AND subscriptions.confirmed_at IS NULL AND src.confirmed_at IS NOT NULL
+				            THEN NULL
+				          WHEN src.unsubscribed_at IS NOT NULL
+				               AND src.unsubscribed_at >= COALESCE(subscriptions.confirmed_at, subscriptions.created_at)
+				            THEN NULL
+				          ELSE subscriptions.confirm_token
+				        END,
+				        last_notified_at = CASE
+				          WHEN subscriptions.last_notified_at IS NULL THEN src.last_notified_at
+				          WHEN src.last_notified_at IS NULL THEN subscriptions.last_notified_at
+				          WHEN src.last_notified_at > subscriptions.last_notified_at THEN src.last_notified_at
+				          ELSE subscriptions.last_notified_at
+				        END,
+				        locale = COALESCE(subscriptions.locale, src.locale)
+				   FROM subscriptions AS src
+				  WHERE subscriptions.post_slug = ?2
+				    AND src.post_slug = ?1
+				    AND subscriptions.email = src.email`,
+			)
+			.bind(fromSlug, toSlug),
+	);
+	// Preserve unsubscribe links across single and chained (A -> B -> C) merges.
+	queue(
+		db
+			.prepare(
+				`UPDATE subscription_aliases
+				    SET subscription_id = dst.id
+				   FROM subscriptions AS src
+				   JOIN subscriptions AS dst
+				     ON dst.post_slug = ?2 AND dst.email = src.email
+				  WHERE subscription_aliases.subscription_id = src.id
+				    AND src.post_slug = ?1`,
+			)
+			.bind(fromSlug, toSlug),
+	);
+	queue(
+		db
+			.prepare(
+				`INSERT OR IGNORE INTO subscription_aliases (old_token, subscription_id, created_at)
+				 SELECT src.token, dst.id, ?3
+				   FROM subscriptions AS src
+				   JOIN subscriptions AS dst
+				     ON dst.post_slug = ?2 AND dst.email = src.email
+				  WHERE src.post_slug = ?1`,
+			)
+			.bind(fromSlug, toSlug, now),
+	);
+	// Drop unsent source notifications whenever either source or merged
+	// destination is inactive so they cannot be delivered after resubscription.
+	queue(
+		db
+			.prepare(
+				`DELETE FROM notifications
+				  WHERE sent_at IS NULL
+				    AND subscription_id IN (
+				      SELECT src.id
+				        FROM subscriptions AS src
+				        JOIN subscriptions AS dst
+				          ON dst.post_slug = ?2 AND dst.email = src.email
+				       WHERE src.post_slug = ?1
+				         AND (src.unsubscribed_at IS NOT NULL OR src.confirmed_at IS NULL
+				              OR dst.unsubscribed_at IS NOT NULL OR dst.confirmed_at IS NULL)
+				    )`,
+			)
+			.bind(fromSlug, toSlug),
+	);
+	// Retire unsent destination notifications when the merged destination is
+	// inactive (matching markSubscriptionUnsubscribed sentinel semantics).
+	queue(
+		db
+			.prepare(
+				`UPDATE notifications SET sent_at = ?3
+				  WHERE sent_at IS NULL
+				    AND subscription_id IN (
+				      SELECT dst.id
+				        FROM subscriptions AS dst
+				        JOIN subscriptions AS src
+				          ON src.post_slug = ?1 AND src.email = dst.email
+				       WHERE dst.post_slug = ?2
+				         AND (dst.unsubscribed_at IS NOT NULL OR dst.confirmed_at IS NULL)
+				    )`,
+			)
+			.bind(fromSlug, toSlug, now),
+	);
+	const atRepointNotifs = queue(
+		db
+			.prepare(
+				`UPDATE notifications
+				    SET subscription_id = dst.id
+				   FROM subscriptions AS src
+				   JOIN subscriptions AS dst
+				     ON dst.post_slug = ?2 AND dst.email = src.email
+				  WHERE notifications.subscription_id = src.id
+				    AND src.post_slug = ?1`,
+			)
+			.bind(fromSlug, toSlug),
+	);
+	const atMergedSubs = queue(
+		db
+			.prepare(
+				`DELETE FROM subscriptions
+				  WHERE post_slug = ?1
+				    AND email IN (SELECT email FROM subscriptions WHERE post_slug = ?2)`,
+			)
+			.bind(fromSlug, toSlug),
+	);
 
 	// Step 8: move remaining non-colliding subscriptions.
 	const atMovedSubs = queue(
@@ -2440,15 +2473,17 @@ export const parentLiveGuardStmt = (
 	db: D1Database,
 	parentId: string,
 	authorId: string,
+	postSlug: string,
 ): D1PreparedStatement =>
 	db
 		.prepare(
 			`SELECT CASE WHEN NOT EXISTS (
 			   SELECT 1 FROM comments
-			    WHERE id = ? AND (status = 'approved' OR (status = 'pending' AND user_id = ?))
+			    WHERE id = ? AND post_slug = ?
+			      AND (status = 'approved' OR (status = 'pending' AND user_id = ?))
 			 ) THEN json('') END`,
 		)
-		.bind(parentId, authorId);
+		.bind(parentId, postSlug, authorId);
 
 /**
  * Toggle a (comment_id, user_id, kind) reaction. Returns the new state:
@@ -3885,16 +3920,27 @@ export const getSubscriptionByConfirmToken = async (
 export const confirmSubscription = async (
 	db: D1Database,
 	id: string,
+	expectedConfirmToken?: string,
 ): Promise<boolean> => {
 	const now = Date.now();
-	const res = await db
-		.prepare(
-			`UPDATE subscriptions
-			    SET confirmed_at = ?, unsubscribed_at = NULL
-			  WHERE id = ? AND confirmed_at IS NULL`,
-		)
-		.bind(now, id)
-		.run();
+	const res =
+		expectedConfirmToken !== undefined
+			? await db
+					.prepare(
+						`UPDATE subscriptions
+						    SET confirmed_at = ?, unsubscribed_at = NULL
+						  WHERE id = ? AND confirmed_at IS NULL AND confirm_token = ?`,
+					)
+					.bind(now, id, expectedConfirmToken)
+					.run()
+			: await db
+					.prepare(
+						`UPDATE subscriptions
+						    SET confirmed_at = ?, unsubscribed_at = NULL
+						  WHERE id = ? AND confirmed_at IS NULL`,
+					)
+					.bind(now, id)
+					.run();
 	return (res.meta?.changes ?? 0) > 0;
 };
 
@@ -3935,7 +3981,9 @@ export const markSubscriptionUnsubscribed = async (
 ): Promise<void> => {
 	const now = Date.now();
 	await db
-		.prepare(`UPDATE subscriptions SET unsubscribed_at = ? WHERE id = ?`)
+		.prepare(
+			`UPDATE subscriptions SET unsubscribed_at = ?, confirm_token = NULL WHERE id = ?`,
+		)
 		.bind(now, id)
 		.run();
 	// Pending rows for a cancelled subscription would otherwise sit in the
@@ -3977,7 +4025,7 @@ export const markAllSubscriptionsUnsubscribedForEmail = async (
 	const normalized = email.toLowerCase();
 	const res = await db
 		.prepare(
-			`UPDATE subscriptions SET unsubscribed_at = ?
+			`UPDATE subscriptions SET unsubscribed_at = ?, confirm_token = NULL
 			  WHERE email = ? AND unsubscribed_at IS NULL`,
 		)
 		.bind(now, normalized)

@@ -405,7 +405,16 @@ subscriptions.post("/confirm/:token", async (c) => {
 	}
 
 	// Idempotent by its WHERE clause: a second submit lands on the same page.
-	await confirmSubscription(c.env.DB, sub.id);
+	// Bind confirm_token so a concurrent opt-out or merge invalidation cannot be
+	// overridden between lookup and write.
+	const confirmedNow = await confirmSubscription(c.env.DB, sub.id, token);
+	if (!confirmedNow && sub.confirmed_at == null) {
+		const locale = landingLocale(sub.locale, c.get("locale"));
+		return subHtml(
+			c,
+			pageHtml(escapeHtml(tFor(locale)("ui.subscribe.link_expired")), locale),
+		);
+	}
 
 	const post = await getPost(c.env.DB, sub.post_slug);
 	const postLabel = post?.title ?? sub.post_slug;

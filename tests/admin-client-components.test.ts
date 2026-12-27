@@ -1168,9 +1168,14 @@ describe("postsPage bulk open/close + postRow", () => {
 		page.migrate.to_slug = "post-c";
 		const p1 = page.previewMigrate();
 		expect(page.migrateBusy).toBe(true);
-		// Closing while busy is blocked.
+		// Closing while busy is blocked — including when Escape/cancel passes a truthy Event.
+		const seqBefore = page.migrateReqSeq;
 		page.closeMigrate();
 		expect(dlg.open).toBe(true);
+		expect(page.migrateReqSeq).toBe(seqBefore);
+		page.closeMigrate(new Event("cancel"));
+		expect(dlg.open).toBe(true);
+		expect(page.migrateReqSeq).toBe(seqBefore);
 
 		// Open Y -> C (invalidates X -> C sequence)
 		page.openMigrate("post-y", "");
