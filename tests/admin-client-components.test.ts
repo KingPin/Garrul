@@ -1195,25 +1195,58 @@ describe("replyComposer polish + opbot copy buttons", () => {
 });
 
 describe("embedCopy inline snippet builder", () => {
-	it("builds canonical script and lazy-load snippets and strips unsafe slug chars", () => {
-		const comp = embedCopy();
-		comp.$root = makeRoot({ origin: "https://comments.example.com" });
-		comp.init();
+	it("validates slugs against SLUG_RE, refuses invalid copies, and builds canonical/lazy snippets", async () => {
+		const dispatched: Array<{ event: string; detail: unknown }> = [];
+		const writeText = vi.fn(async () => {});
+		const origNav = globalThis.navigator;
+		Object.defineProperty(globalThis, "navigator", {
+			configurable: true,
+			value: { clipboard: { writeText } },
+		});
+		try {
+			const comp = embedCopy();
+			comp.$root = makeRoot({ origin: "https://comments.example.com" });
+			comp.$dispatch = (event: string, detail?: unknown) => {
+				dispatched.push({ event, detail });
+			};
+			comp.init();
 
-		expect(comp.snippet).toBe(
-			'<div id="garrul" data-slug="YOUR_PAGE_SLUG" data-api="https://comments.example.com"></div>\n<script src="https://comments.example.com/embed.js" defer></script>',
-		);
+			expect(comp.hasSlugError).toBe(false);
+			expect(comp.snippet).toBe(
+				'<div id="garrul" data-slug="YOUR_PAGE_SLUG" data-api="https://comments.example.com"></div>\n<script src="https://comments.example.com/embed.js" defer></script>',
+			);
 
-		comp.slug = 'my-post"><script>';
-		comp.mode = "reactions";
-		comp.lang = "de";
-		comp.lazy = true;
-		const s = comp.snippet;
-		expect(s).toContain('data-slug="my-postscript"');
-		expect(s).not.toContain('"><script>');
-		expect(s).toContain('data-lang="de"');
-		expect(s).toContain('data-mode="reactions"');
-		expect(s).toContain("IntersectionObserver");
-		expect(s).toContain('"https://comments.example.com/embed.js"');
+			// Invalid slugs (spaces, HTML chars, >200 chars) are rejected before copy.
+			for (const bad of ["new post", 'my-post"><script>', "a".repeat(201)]) {
+				comp.slug = bad;
+				expect(comp.hasSlugError).toBe(true);
+				expect(comp.slugError).toContain("Slug may only use");
+				expect(comp.snippet).toContain('data-slug="YOUR_PAGE_SLUG"');
+				expect(comp.snippet).not.toContain(bad);
+				await comp.copy();
+			}
+			expect(writeText).not.toHaveBeenCalled();
+			expect(dispatched).toHaveLength(3);
+			expect((dispatched[0]!.detail as { kind: string }).kind).toBe("bad");
+
+			comp.slug = "my-post/2026";
+			comp.mode = "reactions";
+			comp.lang = "de";
+			comp.lazy = true;
+			expect(comp.hasSlugError).toBe(false);
+			const s = comp.snippet;
+			expect(s).toContain('data-slug="my-post/2026"');
+			expect(s).toContain('data-lang="de"');
+			expect(s).toContain('data-mode="reactions"');
+			expect(s).toContain("IntersectionObserver");
+			expect(s).toContain('"https://comments.example.com/embed.js"');
+			await comp.copy();
+			expect(writeText).toHaveBeenCalledWith(s);
+		} finally {
+			Object.defineProperty(globalThis, "navigator", {
+				configurable: true,
+				value: origNav,
+			});
+		}
 	});
 });

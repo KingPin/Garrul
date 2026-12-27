@@ -524,7 +524,7 @@ moderationRoutes.post("/api/audit/export", async (c) => {
 	});
 	if (!rl.ok) return c.json({ error: "rate_limited" }, 429);
 
-	const rawBody: unknown = await c.req.json().catch(() => ({}));
+	const rawBody: unknown = await c.req.json().catch(() => null);
 	if (!rawBody || typeof rawBody !== "object" || Array.isArray(rawBody)) {
 		return c.json({ error: "invalid_body" }, 400);
 	}

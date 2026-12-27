@@ -116,6 +116,26 @@ describe("PR 2c — Audit target links & paginated export", () => {
 		expect(badNull.status).toBe(400);
 		expect(await badNull.json()).toEqual({ error: "invalid_body" });
 
+		// Truncated / malformed JSON must fail with 400 rather than silently exporting all records.
+		const app = (await import("hono")).Hono;
+		const { admin } = await import("../src/routes/admin");
+		const { ADMIN_SID } = await import("./helpers/admin-sqlite");
+		const malformedRes = await new app().route("/admin", admin).request(
+			"/admin/api/audit/export",
+			{
+				method: "POST",
+				headers: {
+					cookie: `__Host-garrul_sess=${ADMIN_SID}`,
+					origin: "http://localhost",
+					"content-type": "application/json",
+				},
+				body: '{"action":',
+			},
+			h.env,
+		);
+		expect(malformedRes.status).toBe(400);
+		expect(await malformedRes.json()).toEqual({ error: "invalid_body" });
+
 		// Audited on every page with `continued` flag so forged cursors cannot bypass audit.
 		const exportAudits = h.sqlite
 			.prepare("SELECT action, meta FROM audit_log WHERE action = 'audit.export' ORDER BY rowid")
@@ -131,6 +151,13 @@ describe("PR 2c — Audit target links & paginated export", () => {
 			filters: [],
 			continued: true,
 		});
+
+		// Explicit empty object {} remains a valid unfiltered export.
+		const explicitEmpty = await h.request("/admin/api/audit/export", {
+			method: "POST",
+			body: {},
+		});
+		expect(explicitEmpty.status).toBe(200);
 	});
 });
 

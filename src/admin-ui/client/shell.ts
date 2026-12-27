@@ -1,6 +1,7 @@
 /**
  * Shell & lightweight page Alpine components (`@alpinejs/csp`).
  */
+import { SLUG_RE } from "../../lib/slug";
 import type { AlpineHost } from "./http";
 import { apiFetch, copyText, dispatchToast, errMessage, parseConfig } from "./http";
 
@@ -278,10 +279,22 @@ export const embedCopy = () => ({
 		const cfg = parseConfig<{ origin?: string }>(this.$root);
 		this.origin = typeof cfg.origin === "string" ? cfg.origin : "";
 	},
+	get trimmedSlug(): string {
+		return this.slug.trim();
+	},
+	get hasSlugError(): boolean {
+		return this.trimmedSlug.length > 0 && !SLUG_RE.test(this.trimmedSlug);
+	},
+	get slugError(): string {
+		return this.hasSlugError
+			? "Slug may only use letters, numbers, _, -, ., and / (max 200 chars)."
+			: "";
+	},
 	get snippet(): string {
 		if (!this.origin) return this.$refs.embed?.textContent ?? "";
-		const cleanSlug =
-			this.slug.replace(/["<>\\\r\n]/g, "").trim() || "YOUR_PAGE_SLUG";
+		const cleanSlug = this.hasSlugError
+			? "YOUR_PAGE_SLUG"
+			: this.trimmedSlug || "YOUR_PAGE_SLUG";
 		const attrs = [
 			'id="garrul"',
 			`data-slug="${cleanSlug}"`,
@@ -326,6 +339,10 @@ export const embedCopy = () => ({
 </script>`;
 	},
 	async copy() {
+		if (this.hasSlugError) {
+			dispatchToast(this, this.slugError, "bad");
+			return;
+		}
 		const text = this.origin ? this.snippet : (this.$refs.embed?.textContent ?? "");
 		if (!text) return;
 		await copyText(this, text, "Embed code copied");

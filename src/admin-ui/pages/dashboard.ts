@@ -159,12 +159,12 @@ const embedCard = (env: Bindings, collapsed = false): string => {
 	const inner = `
   <div class="card-head">
     ${collapsed ? "" : "<h3>Embed on your site</h3>"}
-    <button type="button" class="btn btn-secondary" @click="copy">Copy</button>
+    <button type="button" class="btn btn-secondary" :disabled="hasSlugError" @click="copy">Copy</button>
   </div>
   <p class="muted">Paste this where comments should appear. Set <code>data-slug</code> to a stable per-page id.</p>
   <div class="filter-bar mb-2">
     <label>Slug
-      <input type="text" x-model="slug" placeholder="YOUR_PAGE_SLUG" aria-label="Post slug"></label>
+      <input type="text" x-model="slug" maxlength="200" placeholder="YOUR_PAGE_SLUG" aria-label="Post slug"></label>
     <label>Mode
       <select x-model="mode" aria-label="Embed mode">
         <option value="thread">Comments thread</option>
@@ -176,6 +176,7 @@ const embedCard = (env: Bindings, collapsed = false): string => {
       <input type="checkbox" x-model="lazy"> Lazy-load (IntersectionObserver)
     </label>
   </div>
+  <p class="text-bad fs-sm mt-1" x-show="hasSlugError" x-cloak x-text="slugError"></p>
   <pre class="embed-snippet" x-ref="embed"><code x-text="snippet">${snippet}</code></pre>
   <p class="muted">Want a different look? The <a href="https://garrul.com/theme" target="_blank" rel="noopener">theme builder</a> previews presets and colors on the real widget and hands you the snippet to paste next to this one.</p>`;
 	if (collapsed) {
