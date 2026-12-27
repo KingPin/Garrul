@@ -2386,7 +2386,7 @@ const buildActions = (
 
 	const isOwn =
 		ctx.me != null && n.author.id === ctx.me.id && n.status !== "deleted";
-	if (isOwn && ctx.acceptingComments) {
+	if (isOwn && ctx.acceptingComments && n.edited_by !== "moderator") {
 		const editControl = buildEditControl(n, ctx, main);
 		if (editControl) row.appendChild(editControl);
 	}
@@ -2668,6 +2668,7 @@ const openEditor = (n: TreeNode, ctx: WidgetCtx, main: HTMLElement): void => {
 	ta.disabled = true;
 	save.disabled = true;
 	let loaded = false;
+	let lockedErr = "";
 	fetch(
 		`${ctx.apiBase}/api/v1/comments/${encodeURIComponent(n.id)}/source`,
 		{ credentials: "include" },
@@ -2677,11 +2678,17 @@ const openEditor = (n: TreeNode, ctx: WidgetCtx, main: HTMLElement): void => {
 			if (sessionLost(res, null, true)) {
 				ctx.revealAfterReload(null, s("w.session_expired"));
 				ctx.reload();
+				return null;
 			}
-			return res.ok ? res.json() : null;
+			return res.json().then(
+				(d) => (res.ok ? d : d && (d as { code?: string }).code === "redacted_by_moderator" ? d : null),
+				() => null,
+			);
 		})
-		.then((data: { body_md?: string } | null) => {
-			if (data && typeof data.body_md === "string") {
+		.then((data: { body_md?: string; code?: string; error?: string } | null) => {
+			if (data?.code === "redacted_by_moderator" && typeof data.error === "string") {
+				lockedErr = data.error;
+			} else if (data && typeof data.body_md === "string") {
 				ta.value = data.body_md;
 				loaded = true;
 			}
@@ -2697,6 +2704,12 @@ const openEditor = (n: TreeNode, ctx: WidgetCtx, main: HTMLElement): void => {
 			// whole surface exists to prevent, so say so instead.
 			if (isExpired()) {
 				expire();
+				return;
+			}
+			if (lockedErr) {
+				ta.placeholder = "";
+				main.querySelector(".gr-edit-window")?.remove();
+				showStatus(errBox, lockedErr);
 				return;
 			}
 			// A blank, saveable editor would overwrite the comment with nothing.

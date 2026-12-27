@@ -34,6 +34,8 @@ export type TreeNode = {
 	body_html: string;
 	status: "approved" | "pending" | "spam" | "deleted";
 	edited_at: number | null;
+	/** Mirrors lib/tree.ts: who last edited this comment ('author' | 'moderator'). */
+	edited_by?: "author" | "moderator";
 	deleted_at: number | null;
 	deleted_by: "author" | "moderator" | null;
 	created_at: number;

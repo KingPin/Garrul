@@ -870,6 +870,12 @@ Two caveats worth knowing:
 - Any other refusal from `PATCH` — a rate limit, a validation failure, a spam
   verdict — now renders in that same box. Before v2.21.0 the editor had no
   status surface at all and those failures silently re-enabled Save.
+- Tree nodes expose `edited_by` (`"author"` or `"moderator"`) when a comment
+  has been edited and is not deleted. Once a moderator edits or redacts a
+  comment, the author can no longer edit it: `GET /api/v1/comments/:id/source`
+  and `PATCH /api/v1/comments/:id` return `403` with `code: "redacted_by_moderator"`,
+  and the widget hides the **Edit** button (or displays the server message and
+  removes the button if a moderator edit lands while the page is open).
 
 A saved edit **updates the comment in place**: the widget redraws that one
 comment from the `PATCH` echo (`{ comment }`), keeps its replies, and focuses
