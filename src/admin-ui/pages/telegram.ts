@@ -76,6 +76,7 @@ const linkCard = (data: TelegramPageData): string => {
     <div>
       <p>Your one-time code:
         <code x-text="code" class="select-all fs-lg"></code>
+        <button type="button" class="btn btn-secondary" @click="copyCode">Copy</button>
       </p>
       <p x-show="hasDeepLink" x-cloak>
         <a class="btn" :href="deepLink" target="_blank" rel="noopener">Open in Telegram</a>

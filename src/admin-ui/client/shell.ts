@@ -1,6 +1,7 @@
 /**
  * Shell & lightweight page Alpine components (`@alpinejs/csp`).
  */
+import { SLUG_RE } from "../../lib/slug";
 import type { AlpineHost } from "./http";
 import { apiFetch, copyText, dispatchToast, errMessage, parseConfig } from "./http";
 
@@ -42,6 +43,88 @@ const writeStorage = (key: string, value: string): void => {
 	} catch {
 		// Private browsing / blocked storage must not break the admin shell.
 	}
+};
+
+export const adminLogin = () => {
+	// Keep the cross-origin Window handle and timers in closure scope so Alpine's
+	// reactivity Proxy never probes `__v_isRef` / `__v_raw` on a cross-origin popup.
+	let popup: Window | null = null;
+	let pollTimer: number | null = null;
+	let graceTimer: number | null = null;
+	const clearTimers = () => {
+		if (pollTimer !== null) {
+			clearInterval(pollTimer);
+			pollTimer = null;
+		}
+		if (graceTimer !== null) {
+			clearTimeout(graceTimer);
+			graceTimer = null;
+		}
+	};
+	return {
+		busy: false,
+		statusText: "",
+		get hasStatus() {
+			return Boolean(this.statusText);
+		},
+		openProvider(e: Event) {
+			const provider =
+				(e.currentTarget as HTMLElement | null)?.dataset?.provider ?? "";
+			if (!provider || this.busy) return;
+			clearTimers();
+			const url = `/api/v1/auth/${encodeURIComponent(provider)}/start?return=${encodeURIComponent(location.origin)}`;
+			const w = window.open(url, "garrul_admin_auth", "width=520,height=640,popup=yes");
+			if (!w) {
+				this.statusText =
+					"Popup blocked — allow popups or sign in via the widget, then click Reload.";
+				return;
+			}
+			popup = w;
+			this.busy = true;
+			this.statusText = "Completing sign-in in popup…";
+			pollTimer = window.setInterval(() => {
+				let isClosed = false;
+				try {
+					isClosed = !popup || popup.closed;
+				} catch {
+					isClosed = true;
+				}
+				if (isClosed) {
+					if (pollTimer !== null) {
+						clearInterval(pollTimer);
+						pollTimer = null;
+					}
+					// Keep the popup reference for a short grace window so a
+					// postMessage fired right before window.close() is still accepted.
+					graceTimer = window.setTimeout(() => {
+						graceTimer = null;
+						popup = null;
+						this.busy = false;
+						this.statusText =
+							"Sign-in window closed. Click Reload if you completed sign-in.";
+					}, 1000);
+				}
+			}, 500);
+		},
+		onAuthMessage(e: MessageEvent) {
+			if (e.origin !== location.origin) return;
+			if (!popup || e.source !== popup) return;
+			const d = e.data as { type?: unknown; ok?: unknown } | null;
+			if (!d || typeof d !== "object" || d.type !== "garrul:auth") return;
+			clearTimers();
+			popup = null;
+			if (d.ok === true) {
+				this.statusText = "Signed in — reloading…";
+				location.reload();
+			} else {
+				this.busy = false;
+				this.statusText = "Sign-in failed — try again.";
+			}
+		},
+		reload() {
+			location.reload();
+		},
+	};
 };
 
 export const adminShell = (): AdminShellData => ({
@@ -187,8 +270,80 @@ export const embedCopy = () => ({
 	$root: null as unknown as HTMLElement,
 	$refs: {} as Record<string, HTMLElement | undefined>,
 	$dispatch: (_e: string, _d?: unknown) => {},
+	origin: "",
+	slug: "YOUR_PAGE_SLUG",
+	mode: "thread",
+	lang: "",
+	lazy: false,
+	init() {
+		const cfg = parseConfig<{ origin?: string }>(this.$root);
+		this.origin = typeof cfg.origin === "string" ? cfg.origin : "";
+	},
+	get trimmedSlug(): string {
+		return this.slug.trim();
+	},
+	get hasSlugError(): boolean {
+		return this.trimmedSlug.length > 0 && !SLUG_RE.test(this.trimmedSlug);
+	},
+	get slugError(): string {
+		return this.hasSlugError
+			? "Slug may only use letters, numbers, _, -, ., and / (max 200 chars)."
+			: "";
+	},
+	get snippet(): string {
+		if (!this.origin) return this.$refs.embed?.textContent ?? "";
+		const cleanSlug = this.hasSlugError
+			? "YOUR_PAGE_SLUG"
+			: this.trimmedSlug || "YOUR_PAGE_SLUG";
+		const attrs = [
+			'id="garrul"',
+			`data-slug="${cleanSlug}"`,
+			`data-api="${this.origin}"`,
+		];
+		if (this.lang) attrs.push(`data-lang="${this.lang}"`);
+		if (this.mode === "reactions") attrs.push('data-mode="reactions"');
+		const div = `<div ${attrs.join(" ")}></div>`;
+		if (!this.lazy) {
+			return `${div}\n<script src="${this.origin}/embed.js" defer></script>`;
+		}
+		return `${div}
+<script>
+  (function () {
+    var mount = document.getElementById("garrul");
+    if (!mount) return;
+    var loaded = false;
+    function load() {
+      if (loaded) return;
+      loaded = true;
+      var s = document.createElement("script");
+      s.src = ${JSON.stringify(`${this.origin}/embed.js`)};
+      s.defer = true;
+      document.body.appendChild(s);
+    }
+    if (location.hash.indexOf("#garrul-comment-") === 0) { load(); return; }
+    window.addEventListener("hashchange", function () {
+      if (location.hash.indexOf("#garrul-comment-") === 0) load();
+    });
+    if ("IntersectionObserver" in window) {
+      var io = new IntersectionObserver(function (entries) {
+        if (entries.some(function (e) { return e.isIntersecting; })) {
+          io.disconnect();
+          load();
+        }
+      }, { rootMargin: "500px 0px" });
+      io.observe(mount);
+    } else {
+      load();
+    }
+  })();
+</script>`;
+	},
 	async copy() {
-		const text = this.$refs.embed?.textContent ?? "";
+		if (this.hasSlugError) {
+			dispatchToast(this, this.slugError, "bad");
+			return;
+		}
+		const text = this.origin ? this.snippet : (this.$refs.embed?.textContent ?? "");
 		if (!text) return;
 		await copyText(this, text, "Embed code copied");
 	},
@@ -200,7 +355,8 @@ export const copyIdBtn = () => ({
 	async copy() {
 		const id = this.$root.dataset.copy ?? "";
 		if (!id) return;
-		await copyText(this, id, "ID copied");
+		const toast = this.$root.dataset.toast || "ID copied";
+		await copyText(this, id, toast);
 	},
 });
 

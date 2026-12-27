@@ -3831,6 +3831,7 @@ export const ADMIN_ACTIONS = [
 	"note.delete",
 	"settings.update",
 	"ops.test_email",
+	"audit.export",
 	"post.close",
 	"post.open",
 	"post.bulk_close",
@@ -4115,11 +4116,21 @@ export const adminListSpamVerdicts = async (
 
 export type TimelinePoint = { day: string; count: number };
 
+const utcRangeStartMs = (days: number, now = Date.now()): number => {
+	const d = new Date(now);
+	const utcMidnight = Date.UTC(
+		d.getUTCFullYear(),
+		d.getUTCMonth(),
+		d.getUTCDate(),
+	);
+	return utcMidnight - (Math.max(1, Math.trunc(days)) - 1) * 86_400_000;
+};
+
 export const adminTimeline = async (
 	db: D1Database,
 	days: number,
 ): Promise<TimelinePoint[]> => {
-	const from = Date.now() - days * 24 * 3600 * 1000;
+	const from = utcRangeStartMs(days);
 	const result = await db
 		.prepare(
 			`SELECT strftime('%Y-%m-%d', created_at / 1000, 'unixepoch') AS day,
@@ -4145,7 +4156,7 @@ export const adminTopPosts = async (
 	days: number,
 	limit: number,
 ): Promise<TopPost[]> => {
-	const from = Date.now() - days * 24 * 3600 * 1000;
+	const from = utcRangeStartMs(days);
 	const result = await db
 		.prepare(
 			`SELECT c.post_slug AS post_slug,
@@ -4176,7 +4187,7 @@ export const adminTopCommenters = async (
 	days: number,
 	limit: number,
 ): Promise<TopCommenter[]> => {
-	const from = Date.now() - days * 24 * 3600 * 1000;
+	const from = utcRangeStartMs(days);
 	const result = await db
 		.prepare(
 			`SELECT c.user_id      AS user_id,
@@ -4266,7 +4277,7 @@ export const adminSpamRate = async (
 	db: D1Database,
 	days: number,
 ): Promise<SpamRate> => {
-	const from = Date.now() - days * 24 * 3600 * 1000;
+	const from = utcRangeStartMs(days);
 	const row = await db
 		.prepare(
 			`SELECT COUNT(*) AS total,

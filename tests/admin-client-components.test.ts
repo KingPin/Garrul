@@ -7,12 +7,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { commentDetail, userDetail } from "../src/admin-ui/client/details";
 import { confirmDialog } from "../src/admin-ui/client/http";
 import {
+	auditExport,
+	csvEscapeCell,
+	discordLink,
 	operatorImport,
 	operatorTestEmail,
 	postRow,
 	postsPage,
 	subscriptionRow,
 	subscriptionsPrune,
+	telegramLink,
 	webhookDeliveryRow,
 	webhookForm,
 } from "../src/admin-ui/client/pages";
@@ -22,7 +26,7 @@ import {
 	replyComposer,
 } from "../src/admin-ui/client/queue";
 import { settingsPage } from "../src/admin-ui/client/settings";
-import { adminShell } from "../src/admin-ui/client/shell";
+import { adminLogin, adminShell, copyIdBtn, embedCopy } from "../src/admin-ui/client/shell";
 
 const makeRoot = (config?: unknown, extra: Partial<HTMLElement> = {}): HTMLElement =>
 	({
@@ -972,5 +976,277 @@ describe("operatorTestEmail", () => {
 		expect(comp.hasError).toBe(true);
 		expect(comp.statusText).toBe("");
 		expect(comp.busy).toBe(false);
+	});
+});
+
+describe("auditExport + csvEscapeCell", () => {
+	it("neutralizes spreadsheet formulas and paginates multi-page exports", async () => {
+		expect(csvEscapeCell("=CMD()")).toBe("'=CMD()");
+		expect(csvEscapeCell("+1")).toBe("'+1");
+		expect(csvEscapeCell("-1")).toBe("'-1");
+		expect(csvEscapeCell("@SUM(A1)")).toBe("'@SUM(A1)");
+		expect(csvEscapeCell("  =SUM(A1)")).toBe("'  =SUM(A1)");
+		expect(csvEscapeCell("\nhello")).toBe('"\'\nhello"');
+		expect(csvEscapeCell('a, "b"')).toBe('"a, ""b"""');
+		expect(csvEscapeCell("plain")).toBe("plain");
+
+		const cursors: Array<string | undefined> = [];
+		globalThis.fetch = vi.fn(async (_u: string | URL | Request, init?: RequestInit) => {
+			const b = JSON.parse(String(init?.body ?? "{}")) as { cursor?: string };
+			cursors.push(b.cursor);
+			if (!b.cursor) {
+				return okJson({
+					rows: [{ created_at: 1_700_000_000_000, action: "approve", reason: "=evil" }],
+					next_cursor: "1700000000000|a1",
+				});
+			}
+			return okJson({
+				rows: [{ created_at: 1_700_000_001_000, action: "spam", reason: "ok" }],
+				next_cursor: null,
+			});
+		}) as typeof fetch;
+
+		const createdUrls: string[] = [];
+		const origUrl = globalThis.URL;
+		let capturedBlob: Blob | null = null;
+		globalThis.URL = Object.assign(origUrl, {
+			createObjectURL: (b: Blob) => {
+				capturedBlob = b;
+				createdUrls.push("blob:mock");
+				return "blob:mock";
+			},
+			revokeObjectURL: () => {},
+		});
+		const origDoc = globalThis.document;
+		globalThis.document = {
+			...origDoc,
+			createElement: () =>
+				({
+					href: "",
+					download: "",
+					click: () => {},
+					remove: () => {},
+				}) as unknown as HTMLElement,
+			body: { appendChild: () => {} } as unknown as HTMLElement,
+		} as unknown as Document;
+
+		try {
+			const comp = auditExport();
+			comp.$root = makeRoot({ filters: { action: "approve" }, maxPages: 5 });
+			comp.init();
+			await comp.exportCsv();
+			expect(cursors).toEqual([undefined, "1700000000000|a1"]);
+			expect(comp.statusText).toBe("Exported 2 row(s)");
+			expect(createdUrls).toHaveLength(1);
+			const text = await (capturedBlob as unknown as Blob).text();
+			expect(text).toContain("'=evil");
+		} finally {
+			globalThis.URL = origUrl;
+			globalThis.document = origDoc;
+		}
+	});
+});
+
+describe("adminLogin", () => {
+	it("verifies both event.origin and event.source === popup before reloading (closure handle)", () => {
+		const reload = vi.fn();
+		const popup = { closed: false } as unknown as Window;
+		const other = { closed: false } as unknown as Window;
+		const origLoc = globalThis.location;
+		const origOpen = globalThis.window.open;
+		const origSetInterval = globalThis.window.setInterval;
+		const origSetTimeout = globalThis.window.setTimeout;
+		globalThis.location = {
+			origin: "https://comments.example.com",
+			reload,
+		} as unknown as Location;
+		globalThis.window.open = vi.fn(() => popup) as typeof window.open;
+		globalThis.window.setInterval = globalThis.setInterval;
+		globalThis.window.setTimeout = globalThis.setTimeout;
+		try {
+			const comp = adminLogin();
+			const openEv = {
+				currentTarget: { dataset: { provider: "github" } },
+			} as unknown as Event;
+			comp.openProvider(openEv);
+			expect(comp.busy).toBe(true);
+			// Cross-origin popup must NOT live on reactive component state.
+			expect("popup" in comp).toBe(false);
+
+			// Wrong origin ignored
+			comp.onAuthMessage({
+				origin: "https://evil.example",
+				source: popup,
+				data: { type: "garrul:auth", ok: true },
+			} as unknown as MessageEvent);
+			expect(reload).not.toHaveBeenCalled();
+
+			// Wrong source ignored
+			comp.onAuthMessage({
+				origin: "https://comments.example.com",
+				source: other,
+				data: { type: "garrul:auth", ok: true },
+			} as unknown as MessageEvent);
+			expect(reload).not.toHaveBeenCalled();
+
+			// ok: false resets busy without reloading
+			comp.onAuthMessage({
+				origin: "https://comments.example.com",
+				source: popup,
+				data: { type: "garrul:auth", ok: false },
+			} as unknown as MessageEvent);
+			expect(reload).not.toHaveBeenCalled();
+			expect(comp.busy).toBe(false);
+
+			// Matching origin + source + ok: true reloads
+			comp.openProvider(openEv);
+			comp.onAuthMessage({
+				origin: "https://comments.example.com",
+				source: popup,
+				data: { type: "garrul:auth", ok: true },
+			} as unknown as MessageEvent);
+			expect(reload).toHaveBeenCalledTimes(1);
+		} finally {
+			globalThis.location = origLoc;
+			globalThis.window.open = origOpen;
+			globalThis.window.setInterval = origSetInterval;
+			globalThis.window.setTimeout = origSetTimeout;
+		}
+	});
+});
+
+describe("replyComposer polish + opbot copy buttons", () => {
+	it("submits on Ctrl/Cmd+Enter, ignores IME composition, formats char count, and filters saved replies", () => {
+		const comp = replyComposer();
+		const sendSpy = vi.spyOn(comp, "send").mockResolvedValue(undefined);
+
+		comp.body = "hello";
+		expect(comp.charCountLabel).toBe("5 / 10,000");
+
+		// IME composing must be ignored
+		comp.onComposerKeydown({
+			isComposing: true,
+			ctrlKey: true,
+			metaKey: false,
+			key: "Enter",
+			preventDefault: vi.fn(),
+		} as unknown as KeyboardEvent);
+		expect(sendSpy).not.toHaveBeenCalled();
+
+		// Ctrl+Enter posts
+		const prevent = vi.fn();
+		comp.onComposerKeydown({
+			isComposing: false,
+			ctrlKey: true,
+			metaKey: false,
+			key: "Enter",
+			preventDefault: prevent,
+		} as unknown as KeyboardEvent);
+		expect(prevent).toHaveBeenCalledTimes(1);
+		expect(sendSpy).toHaveBeenCalledTimes(1);
+
+		// Saved-reply search filters by title and body_md
+		comp.replies = [
+			{ id: "r1", title: "Welcome", body_md: "Hello friend", scope: "shared" },
+			{ id: "r2", title: "Spam", body_md: "Removed for promo links", scope: "private" },
+		];
+		comp.replyQuery = "promo";
+		expect(comp.filteredReplies.map((r) => r.id)).toEqual(["r2"]);
+		comp.replyQuery = "nonexistent";
+		expect(comp.emptyFilteredReplies).toBe(true);
+	});
+
+	it("copies custom toast text on copyIdBtn and link codes on telegramLink/discordLink", async () => {
+		const writeText = vi.fn(async () => undefined);
+		const origNav = globalThis.navigator;
+		Object.defineProperty(globalThis, "navigator", {
+			configurable: true,
+			value: { clipboard: { writeText } },
+		});
+		try {
+			const toasts: string[] = [];
+			const btn = copyIdBtn();
+			btn.$root = {
+				dataset: { copy: "https://example.com/discord/interactions", toast: "Endpoint URL copied" },
+			} as unknown as HTMLElement;
+			btn.$dispatch = (_ev: string, d?: unknown) => {
+				toasts.push((d as { text: string }).text);
+			};
+			await btn.copy();
+			expect(writeText).toHaveBeenCalledWith("https://example.com/discord/interactions");
+			expect(toasts).toContain("Endpoint URL copied");
+
+			const tg = telegramLink();
+			tg.code = "TG1234";
+			await tg.copyCode();
+			expect(writeText).toHaveBeenCalledWith("TG1234");
+
+			const dc = discordLink();
+			dc.code = "DC5678";
+			await dc.copyCode();
+			expect(writeText).toHaveBeenCalledWith("DC5678");
+		} finally {
+			Object.defineProperty(globalThis, "navigator", {
+				configurable: true,
+				value: origNav,
+			});
+		}
+	});
+});
+
+describe("embedCopy inline snippet builder", () => {
+	it("validates slugs against SLUG_RE, refuses invalid copies, and builds canonical/lazy snippets", async () => {
+		const dispatched: Array<{ event: string; detail: unknown }> = [];
+		const writeText = vi.fn(async () => {});
+		const origNav = globalThis.navigator;
+		Object.defineProperty(globalThis, "navigator", {
+			configurable: true,
+			value: { clipboard: { writeText } },
+		});
+		try {
+			const comp = embedCopy();
+			comp.$root = makeRoot({ origin: "https://comments.example.com" });
+			comp.$dispatch = (event: string, detail?: unknown) => {
+				dispatched.push({ event, detail });
+			};
+			comp.init();
+
+			expect(comp.hasSlugError).toBe(false);
+			expect(comp.snippet).toBe(
+				'<div id="garrul" data-slug="YOUR_PAGE_SLUG" data-api="https://comments.example.com"></div>\n<script src="https://comments.example.com/embed.js" defer></script>',
+			);
+
+			// Invalid slugs (spaces, HTML chars, >200 chars) are rejected before copy.
+			for (const bad of ["new post", 'my-post"><script>', "a".repeat(201)]) {
+				comp.slug = bad;
+				expect(comp.hasSlugError).toBe(true);
+				expect(comp.slugError).toContain("Slug may only use");
+				expect(comp.snippet).toContain('data-slug="YOUR_PAGE_SLUG"');
+				expect(comp.snippet).not.toContain(bad);
+				await comp.copy();
+			}
+			expect(writeText).not.toHaveBeenCalled();
+			expect(dispatched).toHaveLength(3);
+			expect((dispatched[0]!.detail as { kind: string }).kind).toBe("bad");
+
+			comp.slug = "my-post/2026";
+			comp.mode = "reactions";
+			comp.lang = "de";
+			comp.lazy = true;
+			expect(comp.hasSlugError).toBe(false);
+			const s = comp.snippet;
+			expect(s).toContain('data-slug="my-post/2026"');
+			expect(s).toContain('data-lang="de"');
+			expect(s).toContain('data-mode="reactions"');
+			expect(s).toContain("IntersectionObserver");
+			expect(s).toContain('"https://comments.example.com/embed.js"');
+			await comp.copy();
+			expect(writeText).toHaveBeenCalledWith(s);
+		} finally {
+			Object.defineProperty(globalThis, "navigator", {
+				configurable: true,
+				value: origNav,
+			});
+		}
 	});
 });

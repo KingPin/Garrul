@@ -1,6 +1,6 @@
 import { AUDIT_TARGET_KINDS, type AuditRowWithAdmin, type AdminAction } from "../../db/queries";
 import { renderHostFilter } from "../components/host-filter";
-import { escapeHtml, formatTime } from "../escape";
+import { dataConfig, escapeHtml, formatTime } from "../escape";
 
 export type AuditFilters = {
 	admin_id: string;
@@ -28,9 +28,15 @@ const queryString = (f: AuditFilters): string => {
 const targetLink = (kind: string, id: string | null): string => {
 	if (!id) return "—";
 	if (kind === "comment")
-		return `<a href="/admin/comments/${escapeHtml(id)}">comment <code>${escapeHtml(id.slice(0, 8))}</code></a>`;
+		return `<a href="/admin/comments/${encodeURIComponent(id)}">comment <code>${escapeHtml(id.slice(0, 8))}</code></a>`;
 	if (kind === "user")
-		return `<a href="/admin/users/${escapeHtml(id)}">user <code>${escapeHtml(id.slice(0, 8))}</code></a>`;
+		return `<a href="/admin/users/${encodeURIComponent(id)}">user <code>${escapeHtml(id.slice(0, 8))}</code></a>`;
+	if (kind === "post")
+		return `<a href="/admin/queue?status=all&post_slug=${encodeURIComponent(id)}">post <code>${escapeHtml(id.slice(0, 24))}</code></a>`;
+	if (kind === "webhook")
+		return `<a href="/admin/webhooks/${encodeURIComponent(id)}">webhook <code>${escapeHtml(id.slice(0, 8))}</code></a>`;
+	if (kind === "saved_reply")
+		return `<a href="/admin/saved-replies/${encodeURIComponent(id)}">saved_reply <code>${escapeHtml(id.slice(0, 8))}</code></a>`;
 	return `<code>${escapeHtml(kind)}:${escapeHtml(id.slice(0, 8))}</code>`;
 };
 
@@ -143,6 +149,11 @@ export const renderAudit = (
 </form>
 
 <div class="card">
+  <div class="flex-row mb-2" x-data="auditExport" data-config="${dataConfig({ filters, maxPages: 5 })}">
+    <button type="button" class="secondary" :disabled="busy" @click="exportCsv">Export CSV</button>
+    <button type="button" class="secondary" :disabled="busy" @click="exportJson">Export JSON</button>
+    <span class="muted fs-xs" role="status" x-show="hasStatus" x-cloak x-text="statusText"></span>
+  </div>
   <div class="table-wrap"><table>
     <thead><tr>
       <th>When</th><th>Action</th><th>Admin</th><th>Kind</th><th>Target</th><th>Reason</th><th>Meta</th>

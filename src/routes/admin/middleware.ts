@@ -6,6 +6,7 @@ import { accessDeniedHtml, layout, type LayoutOpts } from "../../admin-ui/layout
 import { ADMIN_CSP } from "../../admin-ui/styles";
 import { isActiveUser } from "../../lib/active-user";
 import { isUsageConfigured } from "../../lib/cf-usage";
+import { PROVIDERS, type ProviderId } from "../../lib/oauth";
 import { readSession } from "../../lib/session";
 import { refreshVersionCache, type UpdateInfo } from "../../lib/version-check";
 
@@ -54,6 +55,28 @@ export const renderPage = (
 		activePath: c.req.path,
 	});
 
+const PROVIDER_LABELS: Record<ProviderId, string> = {
+	github: "GitHub",
+	google: "Google",
+	facebook: "Facebook",
+	twitter: "X",
+	discord: "Discord",
+};
+
+export const configuredOAuthProviders = (
+	env: Bindings,
+): Array<{ id: ProviderId; label: string }> => {
+	const rec = env as unknown as Record<string, string | undefined>;
+	const out: Array<{ id: ProviderId; label: string }> = [];
+	for (const id of Object.keys(PROVIDERS) as ProviderId[]) {
+		const cfg = PROVIDERS[id];
+		if (rec[cfg.client_id_env] && rec[cfg.client_secret_env]) {
+			out.push({ id, label: PROVIDER_LABELS[id] });
+		}
+	}
+	return out;
+};
+
 // Gate the admin-area pages and APIs. `level: "admin"` is the historical
 // behavior — only users with role='admin' (equivalently is_admin=1) pass.
 // `level: "mod"` is the new gate for moderation endpoints: role='mod' OR
@@ -66,7 +89,9 @@ export const requireRole = async (
 	if (!session) {
 		if (wantsHtml(c)) {
 			return c.html(
-				accessDeniedHtml(401, "You need to sign in to access the admin area."),
+				accessDeniedHtml(401, "You need to sign in to access the admin area.", {
+					providers: configuredOAuthProviders(c.env),
+				}),
 				401,
 			);
 		}

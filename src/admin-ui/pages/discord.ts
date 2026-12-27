@@ -36,7 +36,7 @@ const setupCard = (d: DiscordPageData): string => `
   <p>Interactions endpoint URL:
     ${
 			d.endpointUrl
-				? `<code class="select-all">${escapeHtml(d.endpointUrl)}</code>`
+				? `<code class="select-all">${escapeHtml(d.endpointUrl)}</code> <button type="button" class="btn btn-secondary" x-data="copyIdBtn" data-copy="${escapeHtml(d.endpointUrl)}" data-toast="Endpoint URL copied" @click="copy">Copy</button>`
 				: `<span class="text-warn">Set <code>PUBLIC_BASE_URL</code> to see the endpoint URL.</span>`
 		}
   </p>
@@ -99,7 +99,7 @@ const linkCard = (): string => `
     <span x-show="busy" x-cloak>Generating…</span>
   </button></p>
   <template x-if="hasCode">
-    <p>Your one-time code: <code x-text="code" class="select-all fs-lg"></code></p>
+    <p>Your one-time code: <code x-text="code" class="select-all fs-lg"></code> <button type="button" class="btn btn-secondary" @click="copyCode">Copy</button></p>
   </template>
 </div>`;
 

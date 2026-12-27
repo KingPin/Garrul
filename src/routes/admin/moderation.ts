@@ -60,6 +60,7 @@ import {
 	type CommentAction,
 } from "../../lib/moderation";
 import { postModeratorReply } from "../../lib/opbot/reply";
+import { checkRateLimit } from "../../lib/ratelimit";
 import { loadSettings } from "../../lib/settings";
 import { bustSiteFeeds, bustTreeCache } from "../../lib/tree-cache";
 import { imageOriginFor } from "../../lib/uploads";
@@ -77,64 +78,101 @@ import {
 
 export const moderationRoutes = adminRouter();
 
-// The dashboard's seven aggregates, per D1 binding, for DASHBOARD_MEMO_MS.
-// Several still count whole tables (totals, per-host breakdown), so a refresh
-// loop would otherwise re-read every comment each time. Counts lag a
-// moderation action by up to a minute; the queue itself is never memoized.
-const DASHBOARD_MEMO_MS = 60_000;
-const dashboardMemo = new WeakMap<
+// The dashboard's aggregates, resolved data only (never cache in-flight
+// Promises across Workers requests to avoid cross-request I/O errors).
+// 7d/30d stay warm for 60s; 90d stays warm for 5m to protect D1 row reads.
+type DashboardRange = 7 | 30 | 90;
+const DASHBOARD_MEMO_SHORT_MS = 60_000;
+const DASHBOARD_MEMO_LONG_MS = 300_000;
+type DashboardBaseData = Pick<
+	DashboardData,
+	"stats" | "oldest_pending" | "by_host" | "open_reported_comments"
+>;
+type DashboardRangeData = Pick<
+	DashboardData,
+	"timeline" | "top_posts" | "top_commenters" | "spam_rate"
+>;
+// Cache range-independent full-table aggregates separately from range-scoped
+// metrics so toggling 7d / 30d / 90d never re-runs the whole-table scans.
+const dashboardBaseMemo = new WeakMap<
 	D1Database,
-	{ at: number; data: Promise<DashboardData> }
+	{ at: number; data: DashboardBaseData }
+>();
+const dashboardRangeMemo = new WeakMap<
+	D1Database,
+	Map<DashboardRange, { at: number; data: DashboardRangeData }>
 >();
 type DashboardData = Parameters<typeof renderDashboard>[0];
 
-const loadDashboardData = (db: D1Database): Promise<DashboardData> => {
+const parseDashboardRange = (raw: string | undefined): DashboardRange =>
+	raw === "7" ? 7 : raw === "90" ? 90 : 30;
+
+const loadDashboardBase = async (db: D1Database): Promise<DashboardBaseData> => {
 	const now = Date.now();
-	const hit = dashboardMemo.get(db);
-	if (hit && now - hit.at < DASHBOARD_MEMO_MS) return hit.data;
-	const data = Promise.all([
+	const hit = dashboardBaseMemo.get(db);
+	if (hit && now - hit.at < DASHBOARD_MEMO_SHORT_MS) return hit.data;
+	const [stats, oldestPending, byHost, queueCounts] = await Promise.all([
 		adminStats(db),
-		adminTimeline(db, 30),
-		adminTopPosts(db, 30, 5),
-		adminTopCommenters(db, 30, 5),
 		adminOldestPending(db),
-		adminSpamRate(db, 30),
 		adminCommentsByHost(db),
 		adminBoundedQueueCounts(db),
-	]).then(
-		([
-			stats,
-			timeline,
-			topPosts,
-			topCommenters,
-			oldestPending,
-			spamRate,
-			byHost,
-			queueCounts,
-		]) => ({
-			stats,
-			timeline,
-			top_posts: topPosts,
-			top_commenters: topCommenters,
-			oldest_pending: oldestPending,
-			spam_rate: spamRate,
-			by_host: byHost,
-			open_reported_comments: queueCounts.reported,
-		}),
-	);
-	// A failed read must not stay memoized, nor evict a newer entry.
-	data.catch(() => {
-		if (dashboardMemo.get(db)?.data === data) dashboardMemo.delete(db);
-	});
-	dashboardMemo.set(db, { at: now, data });
+	]);
+	const data: DashboardBaseData = {
+		stats,
+		oldest_pending: oldestPending,
+		by_host: byHost,
+		open_reported_comments: queueCounts.reported,
+	};
+	dashboardBaseMemo.set(db, { at: Date.now(), data });
 	return data;
+};
+
+const loadDashboardRange = async (
+	db: D1Database,
+	range: DashboardRange,
+): Promise<DashboardRangeData> => {
+	const now = Date.now();
+	const ttl = range === 90 ? DASHBOARD_MEMO_LONG_MS : DASHBOARD_MEMO_SHORT_MS;
+	let byRange = dashboardRangeMemo.get(db);
+	const hit = byRange?.get(range);
+	if (hit && now - hit.at < ttl) return hit.data;
+	const [timeline, topPosts, topCommenters, spamRate] = await Promise.all([
+		adminTimeline(db, range),
+		adminTopPosts(db, range, 5),
+		adminTopCommenters(db, range, 5),
+		adminSpamRate(db, range),
+	]);
+	const data: DashboardRangeData = {
+		timeline,
+		top_posts: topPosts,
+		top_commenters: topCommenters,
+		spam_rate: spamRate,
+	};
+	if (!byRange) {
+		byRange = new Map();
+		dashboardRangeMemo.set(db, byRange);
+	}
+	byRange.set(range, { at: Date.now(), data });
+	return data;
+};
+
+const loadDashboardData = async (
+	db: D1Database,
+	range: DashboardRange,
+): Promise<DashboardData> => {
+	const [base, scoped] = await Promise.all([
+		loadDashboardBase(db),
+		loadDashboardRange(db, range),
+	]);
+	return { ...base, ...scoped, range_days: range };
 };
 
 moderationRoutes.get("/", async (c) => {
 	const user = await requireMod(c);
 	if (user instanceof Response) return user;
+	const range = parseDashboardRange(c.req.query("range"));
 	const [data, updateInfo, { flags, numbers, strings, texts }, queueCounts] = await Promise.all([
-		loadDashboardData(c.env.DB),
+		loadDashboardData(c.env.DB, range),
 		peekCachedLatestVersion(c.env),
 		// The anti-spam summary line reports the resolved heuristic dials, so it
 		// has to read them the same way evaluateSpam does.
@@ -468,6 +506,107 @@ moderationRoutes.get("/audit", async (c) => {
 			{ queuePending: queueCounts.pending },
 		),
 	);
+});
+
+export const AUDIT_EXPORT_PAGE_SIZE = 500;
+export const AUDIT_EXPORT_MAX_PAGES = 5;
+
+moderationRoutes.post("/api/audit/export", async (c) => {
+	const user = await requireAdmin(c);
+	if (user instanceof Response) return user;
+	const rl = await checkRateLimit(c.req.url, `user:${user.id}`, {
+		scope: "audit_export",
+		env: c.env,
+		config: {
+			short: { max: 10, windowSec: 60 },
+			long: { max: 60, windowSec: 3600 },
+		},
+	});
+	if (!rl.ok) return c.json({ error: "rate_limited" }, 429);
+
+	const rawBody: unknown = await c.req.json().catch(() => null);
+	if (!rawBody || typeof rawBody !== "object" || Array.isArray(rawBody)) {
+		return c.json({ error: "invalid_body" }, 400);
+	}
+	const body = rawBody as {
+		admin_id?: unknown;
+		action?: unknown;
+		target_kind?: unknown;
+		target_id?: unknown;
+		from?: unknown;
+		to?: unknown;
+		host?: unknown;
+		cursor?: unknown;
+		format?: unknown;
+	};
+
+	const adminId = typeof body.admin_id === "string" ? body.admin_id.trim() : "";
+	const actionRaw = typeof body.action === "string" ? body.action.trim() : "";
+	const targetKindRaw =
+		typeof body.target_kind === "string" ? body.target_kind.trim() : "";
+	const targetId = typeof body.target_id === "string" ? body.target_id.trim() : "";
+	const fromRaw = typeof body.from === "string" ? body.from : undefined;
+	const toRaw = typeof body.to === "string" ? body.to : undefined;
+	const fromMs = parseDateMs(fromRaw);
+	const toMs = parseDateMs(toRaw);
+	const toExclusive = toMs != null ? toMs + 86_400_000 : null;
+	const hostRaw = typeof body.host === "string" ? body.host.trim() : "";
+	const host = hostRaw.length > 0 && hostRaw.length <= 253 ? hostRaw : "";
+	const cursorRaw = typeof body.cursor === "string" ? body.cursor : undefined;
+	const cursor = parseCursor(cursorRaw);
+	const cursorTs = cursor?.ts ?? null;
+	const cursorId = cursor?.id ?? null;
+
+	const kindFilter: AuditTargetKind | undefined = (
+		AUDIT_TARGET_KINDS as ReadonlyArray<string>
+	).includes(targetKindRaw)
+		? (targetKindRaw as AuditTargetKind)
+		: undefined;
+	const actionFilter: AdminAction | undefined = (
+		ADMIN_ACTIONS as ReadonlyArray<string>
+	).includes(actionRaw)
+		? (actionRaw as AdminAction)
+		: undefined;
+
+	const filter: AdminAuditFilter = {};
+	if (adminId) filter.admin_id = adminId;
+	if (actionFilter) filter.action = actionFilter;
+	if (kindFilter) filter.target_kind = kindFilter;
+	if (targetId) filter.target_id = targetId;
+	if (fromMs != null) filter.from = fromMs;
+	if (toExclusive != null) filter.to = toExclusive;
+	if (host) filter.host = host;
+
+	const rows = await adminListAudit(
+		c.env.DB,
+		filter,
+		AUDIT_EXPORT_PAGE_SIZE + 1,
+		cursorTs,
+		cursorId,
+	);
+	const trimmed = rows.slice(0, AUDIT_EXPORT_PAGE_SIZE);
+	const last = trimmed[trimmed.length - 1];
+	const next_cursor =
+		rows.length > AUDIT_EXPORT_PAGE_SIZE && last
+			? `${last.created_at}|${last.id}`
+			: null;
+
+	// Audit every exported page (marking follow-up pages `continued: true`) so
+	// a crafted cursor cannot bypass the audit trail.
+	await adminInsertAudit(c.env.DB, {
+		admin_id: user.id,
+		action: "audit.export",
+		target_kind: "system",
+		target_id: "audit_log",
+		reason: null,
+		meta: {
+			format: body.format === "json" ? "json" : "csv",
+			filters: Object.keys(filter),
+			continued: cursorTs != null || cursorId != null,
+		},
+	});
+
+	return c.json({ ok: true, rows: trimmed, next_cursor });
 });
 
 // --------------------------- Moderator notes -------------------------------

@@ -27,7 +27,10 @@ const axisValue = (v: number): string =>
  * the stretched SVG, so text never distorts — the y labels are positioned at
  * the same pixel offsets as the baseline, midline and peak they annotate.
  */
-export const barChartSvg = (points: TimelinePoint[]): string => {
+export const barChartSvg = (
+	points: TimelinePoint[],
+	barHref?: (day: string) => string,
+): string => {
 	if (points.length === 0)
 		return '<div class="muted">No activity in this range.</div>';
 	const h = 120;
@@ -44,7 +47,14 @@ export const barChartSvg = (points: TimelinePoint[]): string => {
 			const x = i * (barW + gap);
 			// Keep a 1px stub for zero days so the baseline reads as data, not a gap.
 			const drawn = p.count > 0 ? Math.max(2, bh) : 1;
-			return `<rect x="${x.toFixed(1)}" y="${(h - pad - drawn).toFixed(1)}" width="${barW}" height="${drawn.toFixed(1)}" rx="1.5" fill="var(--accent)"${p.count === 0 ? ' opacity="0.25"' : ""}><title>${escapeHtml(p.day)} · ${p.count}</title></rect>`;
+			const rect = `<rect x="${x.toFixed(1)}" y="${(h - pad - drawn).toFixed(1)}" width="${barW}" height="${drawn.toFixed(1)}" rx="1.5" fill="var(--accent)"${p.count === 0 ? ' opacity="0.25"' : ""}><title>${escapeHtml(p.day)} · ${p.count}</title></rect>`;
+			if (barHref && /^\d{4}-\d{2}-\d{2}$/.test(p.day)) {
+				const href = escapeHtml(barHref(p.day));
+				const label = `${escapeHtml(p.day)}: ${p.count} comment${p.count === 1 ? "" : "s"}`;
+				const hit = `<rect x="${x.toFixed(1)}" y="${pad}" width="${barW}" height="${innerH}" fill="transparent"/>`;
+				return `<a href="${href}" aria-label="${label}">${hit}${rect}</a>`;
+			}
+			return rect;
 		})
 		.join("");
 	const midY = pad + innerH / 2;
@@ -63,7 +73,7 @@ export const barChartSvg = (points: TimelinePoint[]): string => {
     <span class="chart-y-zero">0</span>
   </div>
   <div class="chart-plot">
-    <svg class="chart" viewBox="0 0 ${w} ${h}" width="100%" height="${h}" preserveAspectRatio="none" role="img" aria-label="Comments per day, ${escapeHtml(first?.day ?? "")} to ${escapeHtml(last?.day ?? "")}, peak ${max} per day">
+    <svg class="chart" viewBox="0 0 ${w} ${h}" width="100%" height="${h}" preserveAspectRatio="none"${barHref ? "" : ' role="img"'} aria-label="Comments per day, ${escapeHtml(first?.day ?? "")} to ${escapeHtml(last?.day ?? "")}, peak ${max} per day">
       <line x1="0" y1="${midY}" x2="${w}" y2="${midY}" stroke="var(--border)" stroke-width="1" stroke-dasharray="3 3"/>
       <line x1="0" y1="${h - pad}" x2="${w}" y2="${h - pad}" stroke="var(--border)" stroke-width="1"/>
       ${bars}
