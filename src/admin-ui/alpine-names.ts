@@ -28,6 +28,7 @@ export const REGISTERED_ALPINE_NAMES = [
 	"subscriptionRow",
 	"savedReplyForm",
 	"webhookRow",
+	"webhookDeliveryRow",
 	"webhookForm",
 	"telegramLinked",
 	"telegramLink",

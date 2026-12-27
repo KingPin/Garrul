@@ -25,6 +25,7 @@ import {
 	telegramLink,
 	telegramLinked,
 	userRow,
+	webhookDeliveryRow,
 	webhookForm,
 	webhookRow,
 } from "./pages";
@@ -74,6 +75,7 @@ export const REGISTERED_ALPINE_COMPONENTS: Record<
 	subscriptionRow,
 	savedReplyForm,
 	webhookRow,
+	webhookDeliveryRow,
 	webhookForm,
 	telegramLinked,
 	telegramLink,

@@ -13,8 +13,13 @@ import {
 	isWebhookAdapter,
 	listRecentWebhookDeliveries,
 	listWebhookEndpoints,
+	MAX_WEBHOOK_ENDPOINTS,
+	peekCachedQueueCounts,
+	retryWebhookDelivery,
 	updateWebhookEndpoint,
 	type WebhookAdapter,
+	type WebhookDeliveryFilter,
+	type WebhookDeliveryStatus,
 	type WebhookEndpoint,
 } from "../../db/queries";
 import { SNOWFLAKE_RE, discordEnabled, validateDiscordChannel } from "../../lib/discord";
@@ -43,10 +48,20 @@ const isEnvShimActive = (env: Bindings, endpoints: WebhookEndpoint[]): boolean =
 webhooksRoutes.get("/webhooks", async (c) => {
 	const user = await requireAdmin(c);
 	if (user instanceof Response) return user;
-	const [updateInfo, endpoints, deliveries] = await Promise.all([
+	const endpointId = (c.req.query("endpoint_id") ?? "").trim();
+	const statusRaw = (c.req.query("status") ?? "").trim();
+	const status: WebhookDeliveryStatus | undefined =
+		statusRaw === "pending" || statusRaw === "delivered" || statusRaw === "giveup"
+			? statusRaw
+			: undefined;
+	const filter: WebhookDeliveryFilter = {};
+	if (endpointId) filter.endpoint_id = endpointId;
+	if (status) filter.status = status;
+	const [updateInfo, endpoints, deliveries, queueCounts] = await Promise.all([
 		peekCachedLatestVersion(c.env),
 		listWebhookEndpoints(c.env.DB),
-		listRecentWebhookDeliveries(c.env.DB, 50),
+		listRecentWebhookDeliveries(c.env.DB, 50, filter),
+		peekCachedQueueCounts(c.env.DB),
 	]);
 	return c.html(
 		renderPage(
@@ -59,9 +74,11 @@ webhooksRoutes.get("/webhooks", async (c) => {
 					url: c.env.WEBHOOK_URL ?? "",
 				},
 				deliveries,
+				{ endpoint_id: endpointId, status: status ?? "" },
 			),
 			user,
 			updateInfo,
+			{ queuePending: queueCounts.pending },
 		),
 	);
 });
@@ -70,10 +87,15 @@ webhooksRoutes.get("/webhooks", async (c) => {
 webhooksRoutes.get("/webhooks/new", async (c) => {
 	const user = await requireAdmin(c);
 	if (user instanceof Response) return user;
-	const updateInfo = await peekCachedLatestVersion(c.env);
+	const [updateInfo, queueCounts] = await Promise.all([
+		peekCachedLatestVersion(c.env),
+		peekCachedQueueCounts(c.env.DB),
+	]);
 	const data: WebhookFormData = { endpoint: null, error: null };
 	return c.html(
-		renderPage(c, "Add webhook", renderWebhookForm(data), user, updateInfo),
+		renderPage(c, "Add webhook", renderWebhookForm(data), user, updateInfo, {
+			queuePending: queueCounts.pending,
+		}),
 	);
 });
 
@@ -88,10 +110,15 @@ webhooksRoutes.get("/webhooks/:id", async (c) => {
 			404,
 		);
 	}
-	const updateInfo = await peekCachedLatestVersion(c.env);
+	const [updateInfo, queueCounts] = await Promise.all([
+		peekCachedLatestVersion(c.env),
+		peekCachedQueueCounts(c.env.DB),
+	]);
 	const data: WebhookFormData = { endpoint, error: null };
 	return c.html(
-		renderPage(c, "Edit webhook", renderWebhookForm(data), user, updateInfo),
+		renderPage(c, "Edit webhook", renderWebhookForm(data), user, updateInfo, {
+			queuePending: queueCounts.pending,
+		}),
 	);
 });
 
@@ -238,6 +265,12 @@ webhooksRoutes.post("/api/webhooks", async (c) => {
 		...parsed.fields,
 		secret: parsed.fields.secret ?? null,
 	});
+	if (!created) {
+		return c.json(
+			{ error: "webhook_limit_reached", max: MAX_WEBHOOK_ENDPOINTS },
+			409,
+		);
+	}
 	await adminInsertAudit(c.env.DB, {
 		admin_id: user.id,
 		action: "webhook.create",
@@ -305,6 +338,28 @@ webhooksRoutes.patch("/api/webhooks/:id", async (c) => {
 		},
 	});
 	return c.json({ ok: true, id });
+});
+
+webhooksRoutes.post("/api/webhooks/deliveries/:id/retry", async (c) => {
+	const user = await requireAdmin(c);
+	if (user instanceof Response) return user;
+	const rl = await checkRateLimit(c.req.url, `user:${user.id}`, {
+		scope: "webhook_retry",
+		env: c.env,
+		config: {
+			short: { max: 5, windowSec: 10 },
+			long: { max: 30, windowSec: 600 },
+		},
+	});
+	if (!rl.ok) return c.json({ error: "rate_limited" }, 429);
+	const id = c.req.param("id");
+	const res = await retryWebhookDelivery(c.env.DB, id, Date.now(), {
+		adminId: user.id,
+	});
+	if (!res.ok) {
+		return c.json({ error: res.error }, res.error === "not_found" ? 404 : 409);
+	}
+	return c.json({ ok: true, id, status: "pending" });
 });
 
 webhooksRoutes.post("/api/webhooks/:id/test", async (c) => {

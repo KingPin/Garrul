@@ -5,7 +5,7 @@
 import {
 	apiFetch,
 	apiFetchBlob,
-	confirmAction,
+	confirmDialog,
 	copyText,
 	dispatchToast,
 	downloadBlob,
@@ -36,7 +36,9 @@ export const userRow = () => ({
 		return !this.banned;
 	},
 	async ban() {
-		if (this.busy || !this.id || !confirmAction(this.warning)) return;
+		if (this.busy || !this.id) return;
+		if (!(await confirmDialog(this.warning))) return;
+		if (this.busy) return;
 		this.busy = true;
 		try {
 			await apiFetch(this, `/admin/api/users/${encodeURIComponent(this.id)}`, {
@@ -316,7 +318,9 @@ export const savedReplyForm = () => ({
 		}
 	},
 	async del() {
-		if (!this.replyId || !confirmAction("Delete this saved reply?")) return;
+		if (this.busy || !this.replyId) return;
+		if (!(await confirmDialog("Delete this saved reply?"))) return;
+		if (this.busy) return;
 		this.busy = true;
 		try {
 			await apiFetch(
@@ -416,12 +420,13 @@ export const webhookRow = () => ({
 		if (
 			this.busy ||
 			!this.id ||
-			!confirmAction(
+			!(await confirmDialog(
 				"Delete this webhook endpoint? Pending retries will be cancelled.",
-			)
+			))
 		) {
 			return;
 		}
+		if (this.busy) return;
 		this.busy = true;
 		try {
 			await apiFetch(
@@ -439,11 +444,50 @@ export const webhookRow = () => ({
 	},
 });
 
+export const webhookDeliveryRow = () => ({
+	$root: null as unknown as HTMLElement,
+	$dispatch: (_e: string, _d?: unknown) => {},
+	id: "",
+	status: "giveup",
+	busy: false,
+	init() {
+		const cfg = parseConfig<{ id?: string; status?: string }>(this.$root);
+		this.id = cfg.id ?? "";
+		this.status = cfg.status ?? "giveup";
+	},
+	get isGiveup() {
+		return this.status === "giveup";
+	},
+	get statusClass() {
+		if (this.status === "delivered") return "approved";
+		if (this.status === "giveup") return "spam";
+		return "pending";
+	},
+	async retry() {
+		if (this.busy || !this.id || this.status !== "giveup") return;
+		this.busy = true;
+		try {
+			await apiFetch(
+				this,
+				`/admin/api/webhooks/deliveries/${encodeURIComponent(this.id)}/retry`,
+				{ method: "POST", body: "{}" },
+			);
+			this.status = "pending";
+			dispatchToast(this, "Queued for next cron run");
+		} catch (e) {
+			dispatchToast(this, errMessage(e, "Retry failed"), "bad");
+		} finally {
+			this.busy = false;
+		}
+	},
+});
+
 export const webhookForm = () => ({
 	$root: null as unknown as HTMLElement,
 	$dispatch: (_e: string, _d?: unknown) => {},
 	action: "/admin/api/webhooks",
 	method: "POST",
+	adapter: "generic",
 	busy: false,
 	rotate: false,
 	clearSecret: false,
@@ -454,11 +498,25 @@ export const webhookForm = () => ({
 		const cfg = parseConfig<{
 			action?: string;
 			method?: string;
+			adapter?: string;
 			error?: string | null;
 		}>(this.$root);
 		this.action = cfg.action ?? "/admin/api/webhooks";
 		this.method = cfg.method ?? "POST";
+		this.adapter = cfg.adapter ?? "generic";
 		this.error = cfg.error ?? "";
+	},
+	get urlLabel() {
+		if (this.adapter === "telegram") return "Telegram chat ID";
+		if (this.adapter === "discord_bot") return "Discord channel ID";
+		return "Endpoint URL";
+	},
+	get urlPlaceholder() {
+		if (this.adapter === "telegram") return "-1001234567890 or @yourchannel";
+		if (this.adapter === "discord_bot") return "123456789012345678";
+		if (this.adapter === "slack") return "https://hooks.slack.com/services/...";
+		if (this.adapter === "discord") return "https://discord.com/api/webhooks/...";
+		return "https://example.com/webhooks/garrul";
 	},
 	get notBusy() {
 		return !this.busy;
@@ -580,12 +638,13 @@ export const telegramLinked = () => ({
 	async unlink() {
 		if (this.busy) return;
 		if (
-			!confirmAction(
+			!(await confirmDialog(
 				"Unlink this Telegram account? You will stop receiving operator messages and can no longer moderate from Telegram.",
-			)
+			))
 		) {
 			return;
 		}
+		if (this.busy) return;
 		this.busy = true;
 		try {
 			await apiFetch(this, "/admin/api/telegram/link", {
@@ -713,12 +772,13 @@ export const discordLinked = () => ({
 	async unlink() {
 		if (this.busy) return;
 		if (
-			!confirmAction(
+			!(await confirmDialog(
 				"Unlink this Discord account? You can no longer moderate from Discord.",
-			)
+			))
 		) {
 			return;
 		}
+		if (this.busy) return;
 		this.busy = true;
 		try {
 			await apiFetch(this, "/admin/api/discord/link", {
@@ -845,12 +905,13 @@ export const operatorIpRetention = () => ({
 		if (this.busy) return;
 		if (
 			first &&
-			!confirmAction(
+			!(await confirmDialog(
 				`Clear stored IP hashes older than ${this.retentionDays} days? This cannot be undone.`,
-			)
+			))
 		) {
 			return;
 		}
+		if (this.busy) return;
 		this.busy = true;
 		this.error = "";
 		try {
@@ -905,12 +966,13 @@ export const operatorAuditRetention = () => ({
 		if (this.busy) return;
 		if (
 			first &&
-			!confirmAction(
+			!(await confirmDialog(
 				`Delete audit-log rows older than ${this.retentionDays} days? This cannot be undone.`,
-			)
+			))
 		) {
 			return;
 		}
+		if (this.busy) return;
 		this.busy = true;
 		this.error = "";
 		try {
@@ -1169,12 +1231,13 @@ export const operatorImport = () => ({
 		}
 		if (
 			!this.dryRun &&
-			!confirmAction(
+			!(await confirmDialog(
 				`Run a LIVE ${this.source} import from "${file.name}"? This writes directly to the database.`,
-			)
+			))
 		) {
 			return;
 		}
+		if (this.busy) return;
 		this.busy = true;
 		this.error = "";
 		this.resultJson = "";

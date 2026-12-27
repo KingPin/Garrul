@@ -4,8 +4,13 @@
  * matching HTML-embedded script strings.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { userDetail } from "../src/admin-ui/client/details";
-import { operatorImport, webhookForm } from "../src/admin-ui/client/pages";
+import { commentDetail, userDetail } from "../src/admin-ui/client/details";
+import { confirmDialog } from "../src/admin-ui/client/http";
+import {
+	operatorImport,
+	webhookDeliveryRow,
+	webhookForm,
+} from "../src/admin-ui/client/pages";
 import {
 	queueModal,
 	queuePage,
@@ -62,6 +67,7 @@ beforeEach(() => {
 	globalThis.document = {
 		activeElement: null,
 		documentElement: { setAttribute: vi.fn() },
+		getElementById: () => null,
 		querySelector: () => null,
 		querySelectorAll: () => [],
 	} as unknown as Document;
@@ -242,6 +248,164 @@ describe("queuePage", () => {
 		} as CustomEvent);
 		expect(bodies).toEqual([{ action: "requeue", expected_status: "approved" }]);
 		expect(q.done.c1).toBeUndefined();
+	});
+
+	it("supports Shift+click range select across live rows", () => {
+		const { q } = makeQueue({
+			allIds: ["c1", "c2", "c3", "c4"],
+			rowCtx: {},
+			rowActions: {},
+		});
+		q.done.c2 = true;
+		q.onRowCheckClick({
+			shiftKey: false,
+			currentTarget: { value: "c1", checked: true },
+		} as unknown as MouseEvent);
+		q.onRowCheckClick({
+			shiftKey: true,
+			currentTarget: { value: "c4", checked: true },
+		} as unknown as MouseEvent);
+		expect(q.selected).toEqual(["c1", "c3", "c4"]);
+	});
+
+	it("decrements live tab counts below 100 and never decrements capped 99+ counts", () => {
+		const { q } = makeQueue({
+			allIds: ["c1", "c2"],
+			rowCtx: {
+				c1: { name: "A", post: "P", status: "pending", reported: true },
+				c2: { name: "B", post: "P", status: "pending", reported: false },
+			},
+			rowActions: {},
+			pendingCount: 5,
+			reportedCount: 100,
+		});
+		q.onBulkDone({ detail: { ids: ["c1"] } } as CustomEvent);
+		expect(q.pendingCount).toBe(4);
+		expect(q.pendingCountLabel).toBe("4");
+		expect(q.reportedCount).toBe(100);
+		expect(q.reportedCountLabel).toBe("99+");
+	});
+
+	it("sends bulk reason and offers conditional bulk undo toast", async () => {
+		const bodies: unknown[] = [];
+		globalThis.fetch = vi.fn(async (_u: string | URL | Request, init?: RequestInit) => {
+			bodies.push(JSON.parse(String(init?.body ?? "{}")));
+			return okJson({
+				ok: true,
+				status: "approved",
+				touched: ["c1"],
+				unchanged: [],
+				undo_prev_status: "pending",
+			});
+		}) as typeof fetch;
+		const { q, dispatched } = makeQueue({
+			allIds: ["c1"],
+			rowCtx: { c1: { name: "A", post: "P", status: "pending" } },
+			rowActions: {},
+		});
+		q.selected = ["c1"];
+		q.bulkReason = "Verified";
+		await q.bulk("approve");
+		expect(bodies).toEqual([{ ids: ["c1"], action: "approve", reason: "Verified" }]);
+		expect(q.bulkReason).toBe("");
+		const toast = dispatched.find((d) => d.event === "toast");
+		expect(toast).toBeDefined();
+		expect((toast!.detail as { undo?: { event: string } }).undo?.event).toBe("undo-bulk");
+	});
+
+	it("tracks keyboard action + undo counts accurately without corrupting totals", async () => {
+		globalThis.fetch = vi.fn(async () =>
+			okJson({ prev_status: "pending", status: "approved" }),
+		) as typeof fetch;
+		const { q, dispatched } = makeQueue({
+			allIds: ["c1"],
+			rowCtx: { c1: { name: "A", post: "P", status: "pending", reported: true } },
+			rowActions: { pending: { approve: "Approved" } },
+			pendingCount: 5,
+			reportedCount: 3,
+		});
+		q.cursor = 0;
+		await q.keyAct("approve");
+		// Simulate Alpine receiving the dispatched bulk-done event.
+		const doneEv = dispatched.find((d) => d.event === "bulk-done");
+		expect(doneEv).toBeDefined();
+		q.onBulkDone({ detail: doneEv!.detail } as CustomEvent);
+		expect(q.pendingCount).toBe(4);
+		// Plain approve does NOT resolve reports.
+		expect(q.reportedCount).toBe(3);
+
+		await q.undoRow({
+			detail: { id: "c1", prevStatus: "pending", expectedStatus: "approved" },
+		} as CustomEvent);
+		expect(q.pendingCount).toBe(5);
+		expect(q.reportedCount).toBe(3);
+	});
+
+	it("decrements reportedCount only on approve_and_dismiss and clears bulkReason on clearSelection", () => {
+		const { q } = makeQueue({
+			allIds: ["c1", "c2"],
+			rowCtx: {
+				c1: { name: "A", post: "P", status: "approved", reported: true },
+				c2: { name: "B", post: "P", status: "pending", reported: true },
+			},
+			rowActions: {},
+			pendingCount: 4,
+			reportedCount: 6,
+		});
+		q.selected = ["c1"];
+		q.bulkReason = "old note";
+		q.clearSelection();
+		expect(q.selected).toEqual([]);
+		expect(q.bulkReason).toBe("");
+
+		q.onBulkDone({ detail: { ids: ["c1"], action: "spam" } } as CustomEvent);
+		expect(q.reportedCount).toBe(6);
+
+		q.onBulkDone({
+			detail: { ids: ["c2"], action: "approve_and_dismiss" },
+		} as CustomEvent);
+		expect(q.reportedCount).toBe(5);
+		expect(q.pendingCount).toBe(3);
+	});
+
+	it("guards undoBulk against concurrent double-submit", async () => {
+		let resolveFetch!: () => void;
+		const fetchSpy = vi.fn(
+			() =>
+				new Promise<Response>((r) => {
+					resolveFetch = () => r(okJson({ touched: ["c1"], unchanged: [] }));
+				}),
+		);
+		globalThis.fetch = fetchSpy as typeof fetch;
+		const { q } = makeQueue({
+			allIds: ["c1"],
+			rowCtx: { c1: { name: "A", post: "P", status: "pending" } },
+			rowActions: {},
+		});
+		const ev = {
+			detail: { ids: ["c1"], prevStatus: "pending", expectedStatus: "approved" },
+		} as CustomEvent;
+		const p1 = q.undoBulk(ev);
+		const p2 = q.undoBulk(ev);
+		resolveFetch();
+		await Promise.all([p1, p2]);
+		expect(fetchSpy).toHaveBeenCalledTimes(1);
+		expect(q.bulkBusy).toBe(false);
+	});
+});
+
+describe("commentDetail.unbanAuthor", () => {
+	it("POSTs banned: false after confirmation", async () => {
+		const bodies: Array<{ url: string; body: unknown }> = [];
+		globalThis.fetch = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+			bodies.push({ url: String(url), body: JSON.parse(String(init?.body ?? "{}")) });
+			return okJson({ ok: true, banned: false });
+		}) as typeof fetch;
+		const cd = commentDetail();
+		cd.$root = makeRoot({ id: "c1", authorId: "u42" });
+		cd.init();
+		await cd.unbanAuthor();
+		expect(bodies).toEqual([{ url: "/admin/api/users/u42", body: { banned: false } }]);
 	});
 });
 
@@ -444,6 +608,36 @@ describe("webhookForm", () => {
 		expect(bodies).toHaveLength(1);
 		expect("secret" in bodies[0]!).toBe(false);
 	});
+
+	it("updates URL label and placeholder per selected adapter", () => {
+		const w = webhookForm();
+		w.$root = makeRoot({ adapter: "generic" });
+		w.init();
+		expect(w.urlLabel).toBe("Endpoint URL");
+		w.adapter = "telegram";
+		expect(w.urlLabel).toBe("Telegram chat ID");
+		expect(w.urlPlaceholder).toContain("-100");
+		w.adapter = "discord_bot";
+		expect(w.urlLabel).toBe("Discord channel ID");
+		w.adapter = "slack";
+		expect(w.urlPlaceholder).toContain("hooks.slack.com");
+	});
+});
+
+describe("webhookDeliveryRow", () => {
+	it("retries giveup rows and flips status reactively to pending", async () => {
+		const dispatched: Array<{ event: string; detail: unknown }> = [];
+		globalThis.fetch = vi.fn(async () => okJson({ ok: true, id: "d1", status: "pending" })) as typeof fetch;
+		const row = webhookDeliveryRow();
+		row.$root = makeRoot({ id: "d1", status: "giveup" });
+		row.$dispatch = (event, detail) => dispatched.push({ event, detail });
+		row.init();
+		expect(row.isGiveup).toBe(true);
+		await row.retry();
+		expect(row.status).toBe("pending");
+		expect(row.isGiveup).toBe(false);
+		expect((dispatched[0]?.detail as { text?: string })?.text).toBe("Queued for next cron run");
+	});
 });
 
 describe("adminShell", () => {
@@ -542,5 +736,72 @@ describe("replyComposer", () => {
 			toString: () => "[object PointerEvent]",
 		});
 		expect(calls).toEqual(["/admin/api/comments/01HCOMMENT123/reply"]);
+	});
+});
+
+describe("confirmDialog", () => {
+	const makeMockDialog = (nextReturn: string, initiallyOpen = false) => {
+		let closeHandler: (() => void) | null = null;
+		const msgEl = { textContent: "" };
+		const dlg = {
+			open: initiallyOpen,
+			returnValue: "ok", // stale value from a previous confirm
+			querySelector: (sel: string) => (sel === "#confirm-dialog-msg" ? msgEl : null),
+			addEventListener: (ev: string, fn: () => void) => {
+				if (ev === "close") closeHandler = fn;
+			},
+			showModal: () => {
+				dlg.open = true;
+				dlg.returnValue = nextReturn;
+				dlg.open = false;
+				closeHandler?.();
+			},
+		};
+		return { dlg, msgEl };
+	};
+
+	it("resolves true on ok, false on cancel, false on Escape, and false when already open", async () => {
+		const okMock = makeMockDialog("ok");
+		globalThis.document = {
+			...globalThis.document,
+			getElementById: (id: string) => (id === "confirm-dialog" ? okMock.dlg : null),
+		} as unknown as Document;
+		expect(await confirmDialog("Delete?")).toBe(true);
+		expect(okMock.msgEl.textContent).toBe("Delete?");
+
+		const cancelMock = makeMockDialog("cancel");
+		globalThis.document = {
+			...globalThis.document,
+			getElementById: () => cancelMock.dlg,
+		} as unknown as Document;
+		expect(await confirmDialog("Cancel me?")).toBe(false);
+
+		// Simulate Escape closing dialog without touching returnValue after reset.
+		let escClose: (() => void) | null = null;
+		const escDlg = {
+			open: false,
+			returnValue: "ok",
+			querySelector: () => ({ textContent: "" }),
+			addEventListener: (ev: string, fn: () => void) => {
+				if (ev === "close") escClose = fn;
+			},
+			showModal: () => {
+				// returnValue was already cleared to "" by confirmDialog before showModal
+				escClose?.();
+			},
+		};
+		globalThis.document = {
+			...globalThis.document,
+			getElementById: () => escDlg,
+		} as unknown as Document;
+		expect(await confirmDialog("Press Esc")).toBe(false);
+		expect(escDlg.returnValue).toBe("");
+
+		const openMock = makeMockDialog("ok", true);
+		globalThis.document = {
+			...globalThis.document,
+			getElementById: () => openMock.dlg,
+		} as unknown as Document;
+		expect(await confirmDialog("Already open")).toBe(false);
 	});
 });

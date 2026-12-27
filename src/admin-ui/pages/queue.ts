@@ -1,7 +1,9 @@
 import type {
 	AdminComment,
+	AdminCommentSort,
 	AuditRowWithAdmin,
 	CommentStatus,
+	LatestSpamVerdict,
 } from "../../db/queries";
 import { identiconSvg } from "../../lib/identicon";
 import { sanitizeForEmail as resanitizeBodyHtml } from "../../lib/markdown";
@@ -44,6 +46,23 @@ const noteBadge = (n: number, about: string): string =>
 		? ` <span class="pill note-badge" title="${n} moderator note${n === 1 ? "" : "s"} on ${about}">✎ ${n}</span>`
 		: "";
 
+const verdictBadge = (v: LatestSpamVerdict | undefined): string => {
+	if (!v) return "";
+	const klass =
+		v.verdict === "spam"
+			? "spam"
+			: v.verdict === "ham"
+				? "approved"
+				: "pending";
+	const score = v.score != null ? ` ${v.score.toFixed(2)}` : "";
+	return ` <span class="pill ${klass} verdict-pill" title="Latest spam verdict (${escapeHtml(v.source)})">${escapeHtml(v.source)}: ${escapeHtml(v.verdict)}${score}</span>`;
+};
+
+const parentBadge = (parentId: string | null, backQs: string): string =>
+	parentId
+		? ` <a class="pill" href="/admin/comments/${encodeURIComponent(parentId)}${backQs}" title="View parent comment">↩ parent</a>`
+		: "";
+
 export type QueueNoteCounts = {
 	comment: Record<string, number>;
 	user: Record<string, number>;
@@ -78,6 +97,7 @@ export type QueueFilters = {
 	to: string;
 	host: string;
 	reported: boolean;
+	sort?: AdminCommentSort;
 };
 
 const queryString = (f: QueueFilters): string => {
@@ -90,6 +110,11 @@ const queryString = (f: QueueFilters): string => {
 	if (f.from) params.set("from", f.from);
 	if (f.to) params.set("to", f.to);
 	if (f.host) params.set("host", f.host);
+	if (f.sort && f.sort !== "new") {
+		if (f.sort === "old" || (f.sort === "reported" && f.reported)) {
+			params.set("sort", f.sort);
+		}
+	}
 	const s = params.toString();
 	return s ? `?${s}` : "";
 };
@@ -120,7 +145,11 @@ const scoreFacts = (c: AdminComment): string => {
 const isHttpUrl = (u: string | null | undefined): u is string =>
 	typeof u === "string" && /^https?:\/\//i.test(u);
 
-const rowFoot = (c: AdminComment, audit: AuditRowWithAdmin | undefined): string => {
+const rowFoot = (
+	c: AdminComment,
+	audit: AuditRowWithAdmin | undefined,
+	backQs = "",
+): string => {
 	const label = escapeHtml(c.post_title || c.post_slug);
 	const where = escapeHtml(`${c.host} · ${c.post_slug}`);
 	const post = isHttpUrl(c.post_url)
@@ -128,7 +157,7 @@ const rowFoot = (c: AdminComment, audit: AuditRowWithAdmin | undefined): string 
 		: `<span title="${where}">${label}</span>`;
 	return `<span class="queue-post">on ${post}</span>
       <span class="queue-facts">${scoreFacts(c)}
-        <a href="/admin/comments/${encodeURIComponent(c.id)}">Details</a>
+        <a href="/admin/comments/${encodeURIComponent(c.id)}${backQs}">Details</a>
         <button type="button" class="copy-id" title="Copy comment ID" x-data="copyIdBtn" data-copy="${escapeHtml(c.id)}" @click="copy">Copy ID</button>
         ${auditStrip(audit)}</span>`;
 };
@@ -202,9 +231,19 @@ const actionButtons = (
 
 export type PostLifecycle = { slug: string; closed: boolean };
 
-const tabCountBadge = (n: number | undefined): string => {
+const tabCountBadge = (
+	n: number | undefined,
+	kind?: "pending" | "reported",
+): string => {
 	if (!n || n <= 0) return "";
-	return ` <span class="tab-count">${n >= 100 ? "99+" : n}</span>`;
+	const label = n >= 100 ? "99+" : String(n);
+	if (kind === "pending") {
+		return ` <span class="tab-count" x-show="hasPendingCount" x-text="pendingCountLabel">${label}</span>`;
+	}
+	if (kind === "reported") {
+		return ` <span class="tab-count" x-show="hasReportedCount" x-text="reportedCountLabel">${label}</span>`;
+	}
+	return ` <span class="tab-count">${label}</span>`;
 };
 
 const tabLink = (
@@ -212,8 +251,9 @@ const tabLink = (
 	status: string,
 	active: boolean,
 	count?: number,
+	kind?: "pending" | "reported",
 ): string =>
-	`<a class="tab${active ? " active" : ""}" href="${href}"${active ? ' aria-current="page"' : ""}>${status}${tabCountBadge(count)}</a>`;
+	`<a class="tab${active ? " active" : ""}" href="${href}"${active ? ' aria-current="page"' : ""}>${status}${tabCountBadge(count, kind)}</a>`;
 
 export const renderQueue = (
 	rows: AdminComment[],
@@ -227,32 +267,76 @@ export const renderQueue = (
 	noteCounts: QueueNoteCounts = { comment: {}, user: {} },
 	imageOrigin?: string,
 	isAdmin = true,
-	hasCursor = false,
+	currentCursor: string | boolean | null = false,
 	tabCounts?: { pending: number; reported: number },
+	latestVerdicts: Map<string, LatestSpamVerdict> = new Map(),
 ): string => {
+	const hasCursor = Boolean(currentCursor);
+	const cursorParam =
+		typeof currentCursor === "string" && currentCursor ? currentCursor : null;
+	const currentSort: AdminCommentSort =
+		filters.sort === "old"
+			? "old"
+			: filters.sort === "reported" && filters.reported
+				? "reported"
+				: "new";
+	const qs = queryString(filters);
+	const backParams = new URLSearchParams(qs ? qs.slice(1) : "");
+	if (cursorParam) backParams.set("before", cursorParam);
+	const backQuery = backParams.toString();
+	const backQs = backQuery
+		? `?back=${encodeURIComponent(`/admin/queue?${backQuery}`)}`
+		: "";
 	const statusTabs = ["all", "approved", "pending", "spam", "deleted"]
 		.map((s) => {
-			const tabFilters = {
+			const tabFilters: QueueFilters = {
 				...filters,
 				reported: false,
 				status: s as QueueFilters["status"],
+				...(currentSort === "reported" ? { sort: "new" } : {}),
 			};
 			const href = `/admin/queue${queryString(tabFilters)}`;
 			const active = !filters.reported && s === filters.status;
-			return tabLink(href, s, active, s === "pending" ? tabCounts?.pending : undefined);
+			return tabLink(
+				href,
+				s,
+				active,
+				s === "pending" ? tabCounts?.pending : undefined,
+				s === "pending" ? "pending" : undefined,
+			);
 		})
 		.join("");
 	const reportedHref = `/admin/queue${queryString({ ...filters, reported: true })}`;
 	const tabs =
-		statusTabs + tabLink(reportedHref, "reported", filters.reported, tabCounts?.reported);
+		statusTabs +
+		tabLink(
+			reportedHref,
+			"reported",
+			filters.reported,
+			tabCounts?.reported,
+			"reported",
+		);
 
 	const hasMoreFilters = Boolean(
 		filters.post_slug ||
 			filters.user_id ||
 			filters.from ||
 			filters.to ||
-			filters.host,
+			filters.host ||
+			currentSort !== "new",
 	);
+	const sortOptions = [
+		{ value: "new", label: "Newest first" },
+		{ value: "old", label: "Oldest first" },
+		...(filters.reported
+			? [{ value: "reported", label: "Most reported (top 50)" }]
+			: []),
+	]
+		.map(
+			(o) =>
+				`<option value="${o.value}"${o.value === currentSort ? " selected" : ""}>${o.label}</option>`,
+		)
+		.join("");
 	const hasFilters = Boolean(filters.q || hasMoreFilters);
 	const tabHidden = filters.reported
 		? `<input type="hidden" name="reported" value="1">`
@@ -272,6 +356,8 @@ export const renderQueue = (
       <input type="text" name="post_slug" placeholder="post slug" value="${escapeHtml(filters.post_slug)}"></label>
     <label>Domain
       ${renderHostFilter({ hosts, selected: filters.host })}</label>
+    <label>Sort
+      <select name="sort" aria-label="Sort comments">${sortOptions}</select></label>
     <label>From (UTC)
       <input type="date" name="from" value="${escapeHtml(filters.from)}"></label>
     <label>To (UTC, inclusive)
@@ -303,14 +389,14 @@ export const renderQueue = (
     :class="isCursor(id) ? 'row-cursor' : ''"
     @bulk-done.window="onBulkDone"
     @restore-row.window="onRestoreRow">
-  <label class="queue-check"><input type="checkbox" aria-label="Select comment by ${escapeHtml(c.author_name ?? "(deleted user)")}" :value="id" x-model="selected" :disabled="busy"></label>
+  <label class="queue-check"><input type="checkbox" aria-label="Select comment by ${escapeHtml(c.author_name ?? "(deleted user)")}" :value="id" x-model="selected" @click="onRowCheckClick" :disabled="busy"></label>
   <div>
     <div class="queue-head">
       ${authorLine(c, noteCounts.user[c.user_id] ?? 0, isAdmin)}
-      <span><span class="pill ${c.status}">${c.status}</span>${reportBadge(reportCounts[c.id] ?? 0)}${replyHint(c)}${noteBadge(noteCounts.comment[c.id] ?? 0, "this comment")}</span>
+      <span><span class="pill ${c.status}">${c.status}</span>${verdictBadge(latestVerdicts.get(c.id))}${reportBadge(reportCounts[c.id] ?? 0)}${parentBadge(c.parent_id, backQs)}${replyHint(c)}${noteBadge(noteCounts.comment[c.id] ?? 0, "this comment")}</span>
     </div>
     <div class="md queue-body" x-ignore>${resanitizeBodyHtml(c.body_html, imageOrigin)}</div>
-    <div class="muted queue-foot">${rowFoot(c, latestAudit.get(c.id))}</div>
+    <div class="muted queue-foot">${rowFoot(c, latestAudit.get(c.id), backQs)}</div>
   </div>
   <div class="queue-actions">${actionButtons(c, { reportedView: filters.reported, openReports: reportCounts[c.id] ?? 0 })}</div>
 </li>`,
@@ -335,16 +421,20 @@ export const renderQueue = (
 		rowCtx,
 		rowActions: rowActionToasts(),
 		reportedView: filters.reported,
+		backQs,
+		pendingCount: tabCounts?.pending ?? 0,
+		reportedCount: tabCounts?.reported ?? 0,
 	});
-
-	const qs = queryString(filters);
 	const firstLink = hasCursor ? `<a href="/admin/queue${qs}">← First</a> ` : "";
 	const nextHref = nextCursor
 		? `/admin/queue${qs}${qs ? "&" : "?"}before=${encodeURIComponent(nextCursor)}`
 		: null;
-	const next = nextHref
-		? `${firstLink}<a href="${nextHref}">Next →</a>`
-		: `${firstLink}<span class="muted">end</span>`;
+	const next =
+		currentSort === "reported"
+			? `<span class="muted">Top 50 most reported</span>`
+			: nextHref
+				? `${firstLink}<a href="${nextHref}">Next →</a>`
+				: `${firstLink}<span class="muted">end</span>`;
 
 	const bulkButtons = (() => {
 		if (filters.reported) {
@@ -387,27 +477,31 @@ export const renderQueue = (
 		: "";
 
 	return `
-<nav class="tabs" aria-label="Comment status">${tabs}</nav>
-${filterBar}
-${lifecycleBar}
 <div x-data="queueModal"
      @open-reply.window="showReply"
      @reply-posted="closeReply">
-<div class="card queue-card" x-data="queuePage" data-config="${pageCfg}"
+<div x-data="queuePage" data-config="${pageCfg}"
      @keydown.window="onKey"
      @undo-row.window="undoRow"
+     @undo-bulk.window="undoBulk"
      @bulk-done.window="onBulkDone">
+<nav class="tabs" aria-label="Comment status">${tabs}</nav>
+${filterBar}
+${lifecycleBar}
+<div class="card queue-card">
   <div class="queue-bar">
     <label><input type="checkbox" @change="toggleAll" :checked="allSelected">
       <span x-text="selectLabel">Select all</span></label>
     ${shortcutStrip()}
     <div class="bulk-actions" x-show="hasSelection" x-cloak>
+      <input type="text" x-model="bulkReason" maxlength="300" placeholder="Reason (optional)" aria-label="Bulk action reason" class="bulk-reason">
       ${bulkButtons}
       <button type="button" :disabled="bulkBusy" class="bulk-clear" @click="clearSelection">Clear</button>
     </div>
   </div>
   <ul class="queue-list" role="list">${rowsHtml}${pageClearedRow}</ul>
   <div class="pager">${next}</div>
+</div>
 </div>
 <dialog class="reply-modal" x-ref="replyDialog" aria-label="Reply to this comment"
         @cancel.prevent="closeReply"

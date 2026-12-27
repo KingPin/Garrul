@@ -3,7 +3,7 @@
  */
 import {
 	apiFetch,
-	confirmAction,
+	confirmDialog,
 	dispatchToast,
 	errMessage,
 	parseConfig,
@@ -276,12 +276,14 @@ export const settingsPage = () => ({
 	},
 	async reset() {
 		if (
-			!confirmAction(
+			this.busy ||
+			!(await confirmDialog(
 				"Clear all runtime overrides and fall back to env vars / defaults?",
-			)
+			))
 		) {
 			return;
 		}
+		if (this.busy) return;
 		this.busy = true;
 		try {
 			await apiFetch(this, "/admin/settings", {

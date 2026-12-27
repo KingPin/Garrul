@@ -1261,9 +1261,32 @@ describe("saved-reply variables in the queue reply modal", () => {
 
 	it("renders bounded 99+ badges on pending and reported tabs only", () => {
 		const html = renderQueue([], emptyQueueFilters, null, new Map(), [], null, {}, "", { comment: {}, user: {} }, undefined, true, false, { pending: 5, reported: 100 });
-		expect(html).toContain('pending <span class="tab-count">5</span>');
-		expect(html).toContain('reported <span class="tab-count">99+</span>');
-		expect(html).not.toContain('approved <span class="tab-count">');
+		expect(html).toContain('pending <span class="tab-count" x-show="hasPendingCount" x-text="pendingCountLabel">5</span>');
+		expect(html).toContain('reported <span class="tab-count" x-show="hasReportedCount" x-text="reportedCountLabel">99+</span>');
+		expect(html).not.toContain('approved <span class="tab-count"');
+	});
+
+	it("renders verdict badge, parent link, sort select, and preserves filters in Details back link", () => {
+		const html = renderQueue(
+			[makeComment({ parent_id: "01HPARENT" })],
+			{ ...emptyQueueFilters, reported: true, sort: "reported" },
+			null,
+			new Map(),
+			[],
+			null,
+			{ "01HXX000000000000000000001": 2 },
+			"",
+			{ comment: {}, user: {} },
+			undefined,
+			true,
+			false,
+			{ pending: 1, reported: 1 },
+			new Map([["01HXX000000000000000000001", { source: "ai", verdict: "spam", score: 0.91 }]]),
+		);
+		expect(html).toContain("ai: spam 0.91");
+		expect(html).toContain("↩ parent");
+		expect(html).toContain('value="reported" selected');
+		expect(html).toContain("?back=%2Fadmin%2Fqueue%3Freported%3D1%26sort%3Dreported");
 	});
 });
 
@@ -1347,7 +1370,7 @@ describe("queue keyboard shortcuts", () => {
 	it("confirms before delete but not before approve or spam", () => {
 		const clientSrc = readFileSync(join(__dirname, "../src/admin-ui/client/queue.ts"), "utf8");
 		expect(clientSrc).toContain(
-			'if (action === "delete" && !confirmAction("Delete this comment?"))',
+			'if (action === "delete" && !(await confirmDialog("Delete this comment?")))',
 		);
 	});
 

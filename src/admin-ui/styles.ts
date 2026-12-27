@@ -315,6 +315,14 @@ td.actions > button, td.actions > .btn { margin: 0 0.25rem 0.3rem 0; }
 .reply-modal-inner { background: var(--surface); border: 1px solid var(--border);
                      border-radius: var(--radius); padding: 1.25rem; width: 100%;
                      max-height: 85vh; overflow: auto; box-shadow: var(--shadow-lg); }
+.confirm-modal { border: 0; padding: 0; background: transparent;
+                 max-width: min(440px, 92vw); width: min(440px, 92vw);
+                 margin: 18vh auto auto; overflow: visible; }
+.confirm-modal::backdrop { background: rgba(0,0,0,0.55); }
+.confirm-modal-inner { background: var(--surface); border: 1px solid var(--border);
+                       border-radius: var(--radius); padding: 1.25rem; width: 100%;
+                       box-shadow: var(--shadow-lg); }
+.confirm-actions { display: flex; justify-content: flex-end; gap: 0.5rem; margin-top: 1rem; }
 .reply-list { list-style: none; padding: 0; margin: 0 0 0.75rem; max-height: 30vh;
               overflow: auto; border: 1px solid var(--border); border-radius: 6px; }
 .reply-list li { border-bottom: 1px solid var(--border); }
@@ -358,6 +366,11 @@ code { background: var(--surface-2); padding: 0.1rem 0.3rem; border-radius: 3px;
              border-radius: 999px; font-size: 0.68rem; font-weight: 600;
              font-variant-numeric: tabular-nums; background: var(--warn-weak); color: var(--warn);
              vertical-align: 1px; }
+.nav-badge { margin-left: auto; padding: 0 0.4rem; border-radius: 999px;
+             font-size: 0.7rem; font-weight: 600; font-variant-numeric: tabular-nums;
+             background: var(--warn-weak); color: var(--warn); }
+.bulk-reason { padding: 0.25rem 0.5rem; font-size: 0.8rem; max-width: 190px; }
+.verdict-pill { margin-left: 0.25rem; }
 .toast.bad { border-left-color: var(--bad); }
 .help-popover { position: fixed; bottom: 1rem; left: 1rem;
                 background: var(--surface); border: 1px solid var(--border);
@@ -575,6 +588,8 @@ a.tab:focus-visible { outline-offset: -2px; }
                    background: var(--surface); border: 1px solid var(--border);
                    border-radius: var(--radius); padding: 0.7rem 1rem;
                    box-shadow: var(--shadow-lg); }
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+           overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
 
 @media (max-width: 720px) {
   .topbar { padding: 0 0.75rem; }

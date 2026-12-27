@@ -4,7 +4,7 @@ import { ADMIN_CSS_PATH, ADMIN_JS_PATH } from "./alpine.bundled";
 import { dataConfig, escapeHtml } from "./escape";
 import { icon } from "./icons";
 
-type NavLink = { href: string; label: string; icon: string };
+type NavLink = { href: string; label: string; icon: string; badge?: string };
 type NavSection = { heading: string; links: NavLink[] };
 
 const renderNavSection = (
@@ -19,9 +19,12 @@ const renderNavSection = (
 				(l.href === "/admin"
 					? activePath === "/admin"
 					: activePath === l.href || activePath.startsWith(`${l.href}/`));
+			const badge = l.badge
+				? ` <span class="nav-badge">${escapeHtml(l.badge)}<span class="sr-only"> pending</span></span>`
+				: "";
 			return `<a href="${l.href}" class="nav-link${isActive ? " active" : ""}"
        ${isActive ? 'aria-current="page"' : ""}
-       @click="closeNav">${icon(l.icon)}<span>${escapeHtml(l.label)}</span></a>`;
+       @click="closeNav">${icon(l.icon)}<span>${escapeHtml(l.label)}</span>${badge}</a>`;
 		})
 		.join("");
 	return `<div class="nav-section">
@@ -79,6 +82,8 @@ export const renderUpdateBanner = (info: UpdateInfo | null): string => {
 export type LayoutOpts = {
 	usage_link?: boolean;
 	telegram_link?: boolean;
+	/** Bounded pending-comment count for the sidebar Queue badge (0/absent hides it). */
+	queuePending?: number;
 	/** Request path of the current page, used to highlight the active nav link. */
 	activePath?: string;
 	/**
@@ -131,12 +136,21 @@ export const layout = (
 				{ href: "/admin/settings", label: "Settings", icon: "settings" },
 			]
 		: [];
+	const queueBadge =
+		opts.queuePending && opts.queuePending > 0
+			? opts.queuePending >= 100
+				? "99+"
+				: String(opts.queuePending)
+			: undefined;
+	const queueLink: NavLink = queueBadge
+		? { href: "/admin/queue", label: "Queue", icon: "queue", badge: queueBadge }
+		: { href: "/admin/queue", label: "Queue", icon: "queue" };
 	const navSections: NavSection[] = [
 		{
 			heading: "Moderation",
 			links: [
 				{ href: "/admin", label: "Dashboard", icon: "dashboard" },
-				{ href: "/admin/queue", label: "Queue", icon: "queue" },
+				queueLink,
 				{ href: "/admin/posts", label: "Posts", icon: "posts" },
 				{ href: "/admin/saved-replies", label: "Replies", icon: "reply" },
 				...(!isAdmin && opts.telegram_link
@@ -233,6 +247,15 @@ ${body}
   </dl>
   ${pageShortcuts}
 </div>
+<dialog id="confirm-dialog" class="confirm-modal" aria-labelledby="confirm-dialog-msg">
+  <form method="dialog" class="confirm-modal-inner">
+    <p id="confirm-dialog-msg" class="mt-0"></p>
+    <div class="confirm-actions">
+      <button type="submit" value="cancel" class="btn" autofocus>Cancel</button>
+      <button type="submit" value="ok" class="bad">Confirm</button>
+    </div>
+  </form>
+</dialog>
 <script src="${ADMIN_JS_PATH}" defer></script>
 </body>
 </html>`;

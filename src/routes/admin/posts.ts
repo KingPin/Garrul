@@ -4,6 +4,7 @@ import {
 	adminListPosts,
 	adminUpdatePost,
 	getPost,
+	peekCachedQueueCounts,
 	type AdminPostsFilter,
 } from "../../db/queries";
 import { allowedPostUrl } from "../../lib/cors";
@@ -72,9 +73,10 @@ postsRoutes.get("/posts", async (c) => {
 	if (q) filter.q = q;
 	if (closed) filter.closed = closed;
 
-	const [rows, updateInfo] = await Promise.all([
+	const [rows, updateInfo, queueCounts] = await Promise.all([
 		adminListPosts(c.env.DB, filter, 51, cursorTs, cursorSlug),
 		peekCachedLatestVersion(c.env),
+		peekCachedQueueCounts(c.env.DB),
 	]);
 	const trimmed = rows.slice(0, 50);
 	const last = trimmed[trimmed.length - 1];
@@ -94,6 +96,7 @@ postsRoutes.get("/posts", async (c) => {
 			),
 			user,
 			updateInfo,
+			{ queuePending: queueCounts.pending },
 		),
 	);
 });

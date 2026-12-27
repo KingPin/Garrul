@@ -17,6 +17,7 @@ import {
 	adminGetCommentDetail,
 	adminInsertAudit,
 	adminLatestAuditByTarget,
+	adminLatestVerdictByComment,
 	adminListAudit,
 	adminListComments,
 	adminListHosts,
@@ -34,13 +35,16 @@ import {
 	getPost,
 	getUser,
 	insertModeratorNote,
+	invalidateQueueCountsCache,
 	isModeratorNoteTarget,
 	listModeratorNotes,
+	peekCachedQueueCounts,
 	setPostClosed,
 	upsertPost,
 	type AdminAction,
 	type AdminAuditFilter,
 	type AdminCommentFilter,
+	type AdminCommentSort,
 	type AuditTargetKind,
 	type CommentStatus,
 	type ModeratorNoteTarget,
@@ -129,12 +133,13 @@ const loadDashboardData = (db: D1Database): Promise<DashboardData> => {
 moderationRoutes.get("/", async (c) => {
 	const user = await requireMod(c);
 	if (user instanceof Response) return user;
-	const [data, updateInfo, { flags, numbers, strings, texts }] = await Promise.all([
+	const [data, updateInfo, { flags, numbers, strings, texts }, queueCounts] = await Promise.all([
 		loadDashboardData(c.env.DB),
 		peekCachedLatestVersion(c.env),
 		// The anti-spam summary line reports the resolved heuristic dials, so it
 		// has to read them the same way evaluateSpam does.
 		loadSettings(c.env),
+		peekCachedQueueCounts(c.env.DB),
 	]);
 	const body = renderDashboard(
 		data,
@@ -145,8 +150,60 @@ moderationRoutes.get("/", async (c) => {
 		texts,
 		user.role === "admin",
 	);
-	return c.html(renderPage(c, "Dashboard", body, user, updateInfo));
+	return c.html(
+		renderPage(c, "Dashboard", body, user, updateInfo, {
+			queuePending: queueCounts.pending,
+		}),
+	);
 });
+
+const ALLOWED_BACK_KEYS = new Set([
+	"status",
+	"reported",
+	"q",
+	"post_slug",
+	"user_id",
+	"from",
+	"to",
+	"host",
+	"sort",
+	"before",
+]);
+
+/**
+ * Rebuild a relative `/admin/queue?...` back URL strictly from allowlisted
+ * query keys so untrusted `?back=` params can never redirect off-page.
+ */
+export const sanitizeQueueBackUrl = (raw: string | undefined): string => {
+	if (!raw) return "/admin/queue";
+	try {
+		const u = new URL(raw, "https://garrul.local");
+		if (u.origin !== "https://garrul.local" || u.pathname !== "/admin/queue") {
+			return "/admin/queue";
+		}
+		const clean = new URLSearchParams();
+		for (const [k, v] of u.searchParams.entries()) {
+			if (ALLOWED_BACK_KEYS.has(k) && v.length > 0 && v.length <= 253) {
+				clean.set(k, v);
+			}
+		}
+		const qs = clean.toString();
+		return qs ? `/admin/queue?${qs}` : "/admin/queue";
+	} catch {
+		return "/admin/queue";
+	}
+};
+
+const parseQueueCursor = (
+	raw: string | undefined,
+	sort: AdminCommentSort,
+): { ts: number; id: string } | null => {
+	if (!raw || sort === "reported") return null;
+	if (sort === "old") {
+		return raw.startsWith("old:") ? parseCursor(raw.slice(4)) : null;
+	}
+	return raw.startsWith("old:") ? null : parseCursor(raw);
+};
 
 moderationRoutes.get("/queue", async (c) => {
 	const user = await requireMod(c);
@@ -180,7 +237,15 @@ moderationRoutes.get("/queue", async (c) => {
 	const reportedRaw = (c.req.query("reported") ?? "").trim();
 	const reported = reportedRaw === "1" || reportedRaw === "true";
 
-	const cursor = parseCursor(c.req.query("before"));
+	const sortRaw = (c.req.query("sort") ?? "").trim();
+	const sort: AdminCommentSort =
+		sortRaw === "old"
+			? "old"
+			: sortRaw === "reported" && reported
+				? "reported"
+				: "new";
+
+	const cursor = parseQueueCursor(c.req.query("before"), sort);
 	const cursorTs = cursor?.ts ?? null;
 	const cursorId = cursor?.id ?? null;
 
@@ -188,6 +253,7 @@ moderationRoutes.get("/queue", async (c) => {
 	// comments of any status show up together.
 	const filter: AdminCommentFilter = {
 		status: reported ? "all" : status,
+		sort,
 	};
 	if (q) filter.q = q;
 	if (postSlug) filter.post_slug = postSlug;
@@ -201,13 +267,16 @@ moderationRoutes.get("/queue", async (c) => {
 	const trimmed = rows.slice(0, 50);
 	const last = trimmed[trimmed.length - 1];
 	const nextCursor =
-		rows.length > 50 && last ? `${last.created_at}|${last.id}` : null;
+		sort !== "reported" && rows.length > 50 && last
+			? `${sort === "old" ? "old:" : ""}${last.created_at}|${last.id}`
+			: null;
 
 	// Everything below is independent of everything else, so it runs as one
-	// round of concurrent reads rather than seven sequential ones.
+	// round of concurrent reads rather than sequential ones.
 	const ids = trimmed.map((r) => r.id);
 	const [
 		latestAudit,
+		latestVerdicts,
 		// Open-report counts for the visible rows → queue badges. Operator-only;
 		// never surfaced in the public payload (avoids a brigading signal).
 		reportCounts,
@@ -225,6 +294,7 @@ moderationRoutes.get("/queue", async (c) => {
 		postState,
 	] = await Promise.all([
 		adminLatestAuditByTarget(c.env.DB, "comment", ids),
+		adminLatestVerdictByComment(c.env.DB, ids),
 		countOpenReportsByComment(c.env.DB, ids),
 		countModeratorNotesByTarget(c.env.DB, "comment", ids),
 		// User-target notes are admin-only to match /admin/users access. Mods
@@ -253,7 +323,11 @@ moderationRoutes.get("/queue", async (c) => {
 		to: toRaw ?? "",
 		host,
 		reported,
+		sort,
 	};
+	const currentCursor = cursor
+		? `${sort === "old" ? "old:" : ""}${cursor.ts}|${cursor.id}`
+		: null;
 	return c.html(
 		renderPage(
 			c,
@@ -270,12 +344,13 @@ moderationRoutes.get("/queue", async (c) => {
 				{ comment: commentNoteCounts, user: userNoteCounts },
 				imageOriginFor(c.env),
 				user.role === "admin",
-				cursorTs != null && cursorId != null,
+				currentCursor,
 				tabCounts,
+				latestVerdicts,
 			),
 			user,
 			updateInfo,
-			{ shortcuts: QUEUE_SHORTCUTS },
+			{ shortcuts: QUEUE_SHORTCUTS, queuePending: tabCounts.pending },
 		),
 	);
 });
@@ -288,10 +363,12 @@ moderationRoutes.get("/comments/:id", async (c) => {
 	if (!detail) {
 		return c.html(accessDeniedHtml(404, "That comment does not exist."), 404);
 	}
-	const [updateInfo, notes] = await Promise.all([
+	const [updateInfo, notes, queueCounts] = await Promise.all([
 		peekCachedLatestVersion(c.env),
 		listModeratorNotes(c.env.DB, "comment", id),
+		peekCachedQueueCounts(c.env.DB),
 	]);
+	const backUrl = sanitizeQueueBackUrl(c.req.query("back"));
 	return c.html(
 		renderPage(
 			c,
@@ -303,9 +380,11 @@ moderationRoutes.get("/comments/:id", async (c) => {
 				notes,
 				user.id,
 				imageOriginFor(c.env),
+				backUrl,
 			),
 			user,
 			updateInfo,
+			{ queuePending: queueCounts.pending },
 		),
 	);
 });
@@ -368,7 +447,10 @@ moderationRoutes.get("/audit", async (c) => {
 		to: toRaw ?? "",
 		host,
 	};
-	const updateInfo = await peekCachedLatestVersion(c.env);
+	const [updateInfo, queueCounts] = await Promise.all([
+		peekCachedLatestVersion(c.env),
+		peekCachedQueueCounts(c.env.DB),
+	]);
 	return c.html(
 		renderPage(
 			c,
@@ -383,6 +465,7 @@ moderationRoutes.get("/audit", async (c) => {
 			),
 			user,
 			updateInfo,
+			{ queuePending: queueCounts.pending },
 		),
 	);
 });
@@ -504,7 +587,12 @@ moderationRoutes.post("/api/comments/bulk", async (c) => {
 	const user = await requireMod(c);
 	if (user instanceof Response) return user;
 	const body = await c.req
-		.json<{ ids?: unknown; action?: string }>()
+		.json<{
+			ids?: unknown;
+			action?: string;
+			reason?: unknown;
+			expected_status?: unknown;
+		}>()
 		.catch(() => null);
 	if (!body) return c.json({ error: "invalid_body" }, 400);
 	const action = body.action as CommentAction | "approve_and_dismiss" | undefined;
@@ -518,11 +606,34 @@ moderationRoutes.post("/api/comments/bulk", async (c) => {
 	if (ids.length > BULK_ACTION_LIMIT) {
 		return c.json({ error: "too_many" }, 400);
 	}
+	const reason =
+		typeof body.reason === "string"
+			? body.reason.trim().slice(0, 300) || null
+			: null;
+	let expectedStatus: CommentStatus | undefined;
+	if (body.expected_status !== undefined) {
+		if (
+			body.expected_status !== "pending" &&
+			body.expected_status !== "approved" &&
+			body.expected_status !== "spam" &&
+			body.expected_status !== "deleted"
+		) {
+			return c.json({ error: "invalid_expected_status" }, 400);
+		}
+		expectedStatus = body.expected_status;
+	}
 	const execCtx = tryExecutionCtx(c);
 	if (action === "approve_and_dismiss") {
+		if (expectedStatus !== undefined) {
+			return c.json({ error: "expected_status_not_supported" }, 400);
+		}
 		const res = await adminBulkApproveAndDismiss(c.env.DB, ids, {
 			adminId: user.id,
+			reason,
 		});
+		if (res.changed.length || res.resolvedReports.length) {
+			invalidateQueueCountsCache(c.env.DB);
+		}
 		for (const slug of new Set(res.changed.map((r) => r.post_slug))) {
 			await bustTreeCache(c.env, c.req.url, slug, undefined, { siteFeeds: false });
 		}
@@ -563,6 +674,9 @@ moderationRoutes.post("/api/comments/bulk", async (c) => {
 		case "delete":
 			newStatus = "deleted";
 			break;
+		case "requeue":
+			newStatus = "pending";
+			break;
 		default:
 			return c.json({ error: "invalid_action" }, 400);
 	}
@@ -573,7 +687,9 @@ moderationRoutes.post("/api/comments/bulk", async (c) => {
 				? "bulk.delete"
 				: action === "restore"
 					? "bulk.restore"
-					: "bulk.approve";
+					: action === "requeue"
+						? "bulk.requeue"
+						: "bulk.approve";
 	// A fixed number of D1 queries at any size (D1 allows 50 per invocation on
 	// the Free plan): status + audit in one batch, cache busts on the Cache
 	// API, and one webhook endpoint load for every event.
@@ -584,10 +700,13 @@ moderationRoutes.post("/api/comments/bulk", async (c) => {
 		{
 			adminId: user.id,
 			action: bulkAction,
+			reason,
+			...(expectedStatus !== undefined ? { expectedStatus } : {}),
 			// Never revive author-deleted rows in a mixed bulk selection.
 			allowReviveAuthorDeleted: false,
 		},
 	);
+	if (changed.length) invalidateQueueCountsCache(c.env.DB);
 	const touched = changed.map((r) => r.id);
 	for (const slug of new Set(changed.map((r) => r.post_slug))) {
 		await bustTreeCache(c.env, c.req.url, slug, undefined, { siteFeeds: false });
@@ -619,12 +738,25 @@ moderationRoutes.post("/api/comments/bulk", async (c) => {
 			})),
 		);
 	}
+	// Offer bulk Undo only when non-destructive and every changed row shared a
+	// single restorable prev_status (never reviving deleted rows).
+	let undoPrevStatus: CommentStatus | null = null;
+	if (action !== "delete" && action !== "requeue" && changed.length > 0) {
+		const prevs = new Set(changed.map((r) => r.prev_status));
+		if (prevs.size === 1) {
+			const only = changed[0]!.prev_status;
+			if (only === "pending" || only === "approved" || only === "spam") {
+				undoPrevStatus = only;
+			}
+		}
+	}
 	return c.json({
 		ok: true,
 		status: newStatus,
 		touched,
 		unchanged,
 		resolved_reports: [],
+		...(undoPrevStatus ? { undo_prev_status: undoPrevStatus } : {}),
 	});
 });
 
@@ -762,6 +894,7 @@ moderationRoutes.post("/api/comments/:id", async (c) => {
 		if (!result.ok) {
 			return c.json({ error: result.error }, result.error === "not_found" ? 404 : 400);
 		}
+		invalidateQueueCountsCache(c.env.DB);
 		return c.json({ ok: true, id: result.id, touched: result.touched });
 	}
 	if (body?.action === "approve_and_dismiss") {
@@ -777,6 +910,7 @@ moderationRoutes.post("/api/comments/:id", async (c) => {
 			if (result.error === "not_found") return c.json({ error: result.error }, 404);
 			return c.json({ error: result.error, status: result.currentStatus }, 409);
 		}
+		invalidateQueueCountsCache(c.env.DB);
 		return c.json({
 			ok: true,
 			id: result.id,
@@ -822,6 +956,7 @@ moderationRoutes.post("/api/comments/:id", async (c) => {
 		}
 		return c.json({ error: result.error }, 404);
 	}
+	invalidateQueueCountsCache(c.env.DB);
 	return c.json({
 		ok: true,
 		id: result.id,
@@ -888,5 +1023,6 @@ moderationRoutes.post("/api/comments/:id/reports/resolve", async (c) => {
 		reason,
 	});
 	if (!result.ok) return c.json({ error: result.error }, 404);
+	invalidateQueueCountsCache(c.env.DB);
 	return c.json({ ok: true, id: result.id, resolved: result.resolved });
 });

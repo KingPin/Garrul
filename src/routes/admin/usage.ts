@@ -3,7 +3,7 @@ import {
 	renderUsageSetup,
 	renderUsageTokenError,
 } from "../../admin-ui/pages/usage";
-import { adminCommentsByHost } from "../../db/queries";
+import { adminCommentsByHost, peekCachedQueueCounts } from "../../db/queries";
 import {
 	CACHE_WRITE_FAILED,
 	fetchUsageSnapshot,
@@ -27,20 +27,22 @@ export const usageRoutes = adminRouter();
 usageRoutes.get("/usage", async (c) => {
 	const user = await requireAdmin(c);
 	if (user instanceof Response) return user;
-	const [updateInfo, byHost] = await Promise.all([
+	const [updateInfo, byHost, queueCounts] = await Promise.all([
 		peekCachedLatestVersion(c.env),
 		adminCommentsByHost(c.env.DB),
+		peekCachedQueueCounts(c.env.DB),
 	]);
+	const navOpts = { queuePending: queueCounts.pending };
 	if (!isUsageConfigured(c.env)) {
 		return c.html(
-			renderPage(c, "Usage", renderUsageSetup(byHost), user, updateInfo),
+			renderPage(c, "Usage", renderUsageSetup(byHost), user, updateInfo, navOpts),
 		);
 	}
 	try {
 		const cached = await peekUsageSnapshot(c.env);
 		if (cached) {
 			return c.html(
-				renderPage(c, "Usage", renderUsageDashboard(cached, byHost), user, updateInfo),
+				renderPage(c, "Usage", renderUsageDashboard(cached, byHost), user, updateInfo, navOpts),
 			);
 		}
 		// Cache miss: verify the token before hitting GraphQL — surfaces
@@ -52,12 +54,12 @@ usageRoutes.get("/usage", async (c) => {
 		if (!tokenOk.ok || tokenOk.status !== "active") {
 			const errMsg = tokenOk.ok ? `status:${tokenOk.status}` : tokenOk.error;
 			return c.html(
-				renderPage(c, "Usage", renderUsageTokenError(errMsg, byHost), user, updateInfo),
+				renderPage(c, "Usage", renderUsageTokenError(errMsg, byHost), user, updateInfo, navOpts),
 			);
 		}
 		const snapshot = await fetchUsageSnapshot(c.env, { skipCache: true });
 		return c.html(
-			renderPage(c, "Usage", renderUsageDashboard(snapshot, byHost), user, updateInfo),
+			renderPage(c, "Usage", renderUsageDashboard(snapshot, byHost), user, updateInfo, navOpts),
 		);
 	} catch (err) {
 		const ref = Math.random().toString(36).slice(2, 10);
@@ -69,6 +71,7 @@ usageRoutes.get("/usage", async (c) => {
 				renderUsageTokenError(`Cloudflare API request failed (ref: ${ref})`, byHost),
 				user,
 				updateInfo,
+				navOpts,
 			),
 		);
 	}

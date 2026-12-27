@@ -150,10 +150,27 @@ export const copyText = async (
 	}
 };
 
-export const confirmAction = (message: string): boolean => {
+export const confirmDialog = (message: string): Promise<boolean> => {
+	const dlg =
+		typeof document !== "undefined"
+			? (document.getElementById("confirm-dialog") as HTMLDialogElement | null)
+			: null;
+	if (dlg && typeof dlg.showModal === "function") {
+		if (dlg.open) return Promise.resolve(false);
+		const msgEl = dlg.querySelector("#confirm-dialog-msg");
+		if (msgEl) msgEl.textContent = message;
+		// Clear returnValue before opening so Esc never reuses a prior "ok".
+		dlg.returnValue = "";
+		return new Promise((resolve) => {
+			dlg.addEventListener("close", () => resolve(dlg.returnValue === "ok"), {
+				once: true,
+			});
+			dlg.showModal();
+		});
+	}
 	return typeof window !== "undefined" && typeof window.confirm === "function"
-		? window.confirm(message)
-		: false;
+		? Promise.resolve(window.confirm(message))
+		: Promise.resolve(false);
 };
 
 export const errMessage = (err: unknown, fallback = "Action failed"): string => {

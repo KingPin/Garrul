@@ -11,6 +11,7 @@ import {
 	insertSavedReply,
 	isSavedReplyScope,
 	listSavedRepliesForUser,
+	peekCachedQueueCounts,
 	updateSavedReply,
 	type SavedReplyScope,
 } from "../../db/queries";
@@ -89,8 +90,11 @@ export const parseSavedReplyBody = (
 savedRepliesRoutes.get("/saved-replies", async (c) => {
 	const user = await requireMod(c);
 	if (user instanceof Response) return user;
-	const updateInfo = await peekCachedLatestVersion(c.env);
-	const replies = await listSavedRepliesForUser(c.env.DB, user.id);
+	const [updateInfo, replies, queueCounts] = await Promise.all([
+		peekCachedLatestVersion(c.env),
+		listSavedRepliesForUser(c.env.DB, user.id),
+		peekCachedQueueCounts(c.env.DB),
+	]);
 	const ownerIds = Array.from(new Set(replies.map((r) => r.owner_id)));
 	const owners = await getUsersByIds(c.env.DB, ownerIds);
 	const ownersById = new Map<string, string>();
@@ -102,6 +106,7 @@ savedRepliesRoutes.get("/saved-replies", async (c) => {
 			renderSavedRepliesList(replies, user, ownersById),
 			user,
 			updateInfo,
+			{ queuePending: queueCounts.pending },
 		),
 	);
 });
@@ -110,7 +115,10 @@ savedRepliesRoutes.get("/saved-replies", async (c) => {
 savedRepliesRoutes.get("/saved-replies/new", async (c) => {
 	const user = await requireMod(c);
 	if (user instanceof Response) return user;
-	const updateInfo = await peekCachedLatestVersion(c.env);
+	const [updateInfo, queueCounts] = await Promise.all([
+		peekCachedLatestVersion(c.env),
+		peekCachedQueueCounts(c.env.DB),
+	]);
 	return c.html(
 		renderPage(
 			c,
@@ -118,6 +126,7 @@ savedRepliesRoutes.get("/saved-replies/new", async (c) => {
 			renderSavedReplyForm({ existing: null, error: null }),
 			user,
 			updateInfo,
+			{ queuePending: queueCounts.pending },
 		),
 	);
 });
@@ -152,7 +161,10 @@ savedRepliesRoutes.get("/saved-replies/:id", async (c) => {
 			403,
 		);
 	}
-	const updateInfo = await peekCachedLatestVersion(c.env);
+	const [updateInfo, queueCounts] = await Promise.all([
+		peekCachedLatestVersion(c.env),
+		peekCachedQueueCounts(c.env.DB),
+	]);
 	return c.html(
 		renderPage(
 			c,
@@ -164,6 +176,7 @@ savedRepliesRoutes.get("/saved-replies/:id", async (c) => {
 			}),
 			user,
 			updateInfo,
+			{ queuePending: queueCounts.pending },
 		),
 	);
 });

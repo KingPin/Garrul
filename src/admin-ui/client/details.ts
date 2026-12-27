@@ -7,7 +7,7 @@
 import {
 	apiFetch,
 	apiFetchBlob,
-	confirmAction,
+	confirmDialog,
 	dispatchToast,
 	downloadBlob,
 	errMessage,
@@ -48,13 +48,14 @@ export const commentDetail = () => ({
 		if (this.busy || !this.id || !action) return;
 		if (
 			action === "spam_thread" &&
-			!confirmAction("Mark this comment and every reply below it as spam?")
+			!(await confirmDialog("Mark this comment and every reply below it as spam?"))
 		) {
 			return;
 		}
-		if (action === "delete" && !confirmAction("Delete this comment?")) {
+		if (action === "delete" && !(await confirmDialog("Delete this comment?"))) {
 			return;
 		}
+		if (this.busy) return;
 		this.busy = true;
 		const trimmed = this.reason.trim();
 		const payload = trimmed ? { action, reason: trimmed } : { action };
@@ -101,18 +102,21 @@ export const commentDetail = () => ({
 	},
 	async banAuthor() {
 		if (this.banBusy || !this.authorId) return;
-		if (!confirmAction(this.banWarning)) return;
-		this.banBusy = true;
 		const trimmed = this.reason.trim();
+		const authorId = this.authorId;
+		const commentId = this.id;
+		if (!(await confirmDialog(this.banWarning))) return;
+		if (this.banBusy) return;
+		this.banBusy = true;
 		try {
 			await apiFetch(
 				this,
-				`/admin/api/users/${encodeURIComponent(this.authorId)}`,
+				`/admin/api/users/${encodeURIComponent(authorId)}`,
 				{
 					method: "POST",
 					body: JSON.stringify({
 						banned: true,
-						from_comment: this.id,
+						from_comment: commentId,
 						...(trimmed ? { reason: trimmed } : {}),
 					}),
 				},
@@ -121,6 +125,28 @@ export const commentDetail = () => ({
 			setTimeout(() => location.reload(), 600);
 		} catch (e) {
 			dispatchToast(this, errMessage(e, "Ban failed"), "bad");
+		} finally {
+			this.banBusy = false;
+		}
+	},
+	async unbanAuthor() {
+		if (this.banBusy || !this.authorId) return;
+		const authorId = this.authorId;
+		if (!(await confirmDialog("Unban this author? They will be able to comment again."))) {
+			return;
+		}
+		if (this.banBusy) return;
+		this.banBusy = true;
+		try {
+			await apiFetch(
+				this,
+				`/admin/api/users/${encodeURIComponent(authorId)}`,
+				{ method: "POST", body: JSON.stringify({ banned: false }) },
+			);
+			dispatchToast(this, "Author unbanned");
+			setTimeout(() => location.reload(), 600);
+		} catch (e) {
+			dispatchToast(this, errMessage(e, "Unban failed"), "bad");
 		} finally {
 			this.banBusy = false;
 		}
@@ -220,9 +246,11 @@ export const userDetail = () => ({
 			this.banBusy = false;
 		}
 	},
-	ban() {
-		if (!confirmAction(this.banWarning)) return;
-		return this.setBanned(true, this.banReason.trim());
+	async ban() {
+		const reason = this.banReason.trim();
+		if (this.banBusy || !(await confirmDialog(this.banWarning))) return;
+		if (this.banBusy) return;
+		return this.setBanned(true, reason);
 	},
 	unban() {
 		return this.setBanned(false, "");
@@ -273,14 +301,16 @@ export const userDetail = () => ({
 	makeMod() {
 		return this.setRole("mod");
 	},
-	makeAdmin() {
+	async makeAdmin() {
 		if (
-			!confirmAction(
+			this.roleBusy ||
+			!(await confirmDialog(
 				"Grant full admin role to this user? They will have access to settings, users, and erasure.",
-			)
+			))
 		) {
 			return;
 		}
+		if (this.roleBusy) return;
 		return this.setRole("admin");
 	},
 	async runErase() {
