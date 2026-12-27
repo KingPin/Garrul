@@ -12,7 +12,7 @@ the alerts somewhere other than an inbox.
 
 | Channel | Reaches | Fires when | To turn on |
 | --- | --- | --- | --- |
-| **Reply notifications** (email) | readers who opted in on your site | a new comment is approved on a thread they subscribed to | a Resend or Brevo API key, a verified sender address, and the cron that already ships in `wrangler.example.toml` |
+| **Reply notifications** (email) | readers who opted in on your site | a new comment is approved on a thread they subscribed to | a Resend, Brevo or Mailkube API key, a verified sender address, and the cron that already ships in `wrangler.example.toml` |
 | **Moderator email** | you, at `ADMIN_EMAILS` (or a shared alias) | a comment lands in the moderation queue, or a reader reports one | the same email setup, plus one switch in *Settings → Moderation* |
 | **Webhook out** | any HTTPS endpoint you control — including Slack, Discord and Telegram adapters | every comment event: `comment.posted`, `.edited`, `.deleted`, `.approved`, `.spam`, `.reported` | a URL and a shared secret in the admin UI — see [`webhooks.md`](webhooks.md) |
 | **Telegram operator bot** | you, on your phone, with approve/spam/delete buttons inline | a comment needs moderation; plus `/queue`, `/stats` on demand | a bot token and a webhook secret — see [`telegram.md`](telegram.md) |
@@ -105,12 +105,13 @@ D1 `notifications` queue and returns; the cron flushes them:
 
 ### Turning it on
 
-Three things, then deploy. Pick one provider: Resend (100 emails/day free) or
-Brevo (300 emails/day free).
+Three things, then deploy. Pick one provider: Resend (100 emails/day free),
+Brevo (300 emails/day free) or Mailkube (4,000 emails a month, 140 a day free).
 
-1. `EMAIL_PROVIDER = "resend"` or `"brevo"` in `wrangler.toml`.
+1. `EMAIL_PROVIDER = "resend"`, `"brevo"` or `"mailkube"` in `wrangler.toml`.
 2. `EMAIL_FROM` set to a sender on a domain verified in that provider.
-3. `wrangler secret put RESEND_API_KEY` or `wrangler secret put BREVO_API_KEY`.
+3. `wrangler secret put RESEND_API_KEY`, `wrangler secret put BREVO_API_KEY` or
+   `wrangler secret put MAILKUBE_API_KEY`.
 
 On **Brevo**, two account settings matter:
 
@@ -122,6 +123,30 @@ On **Brevo**, two account settings matter:
   click tracking to every message, and standard plans can't turn that off.
   Anonymous mode still counts opens and clicks, but stops tying them to the
   recipient. Resend doesn't track by default.
+
+On **Mailkube**, four details matter:
+
+- **Create the key for your sending domain.** A Mailkube key belongs to one
+  verified domain, and `EMAIL_FROM` must be an address on it. Any other domain
+  is refused with `422 from_domain_not_allowed`.
+- **Leave the key's source-IP allowlist empty.** Workers send from changing
+  addresses. A request from outside the list is refused with `403
+  invalid_api_key`, the code a wrong key gets too.
+- **Tracking is off until you turn it on.** Mailkube records opens and clicks
+  only when open or click tracking is enabled for the sending domain, and the
+  recipient's IP address and device only with two further settings. Leave them
+  off, or disclose what you enable.
+- **Mailkube checks the links in each message.** A message that links to more
+  than 20 domains, or to a blocklisted one, is refused with `422
+  body_content_rejected` or `422 link_reputation_blocked`, and each
+  `link_reputation_blocked` refusal counts against your sending domain's
+  reputation the way a hard bounce does. A reply digest carries the links of up
+  to 50 comments, and the moderator email those of up to 25 held or reported
+  comments. The cron retries a refused digest every 15 minutes until Mailkube
+  accepts it, so a comment that carries a refused link keeps the digest of every
+  confirmed subscriber of that post pending. Remove, unapprove or mark as spam
+  that comment, and the next tick sends the rest; for the moderator email, clear
+  the queue. Subscription confirmations and admin resends are not retried.
 
 `PUBLIC_BASE_URL` must also be correct — it builds the confirm, unsubscribe and
 permalink URLs in the mail.
@@ -149,8 +174,8 @@ you see in `wrangler tail` when a cap trips:
 [`../AGENTS-OPERATE.md`](../AGENTS-OPERATE.md) §9, threat model in
 [`ANTISPAM.md`](ANTISPAM.md).
 
-Resend's free tier is 100 emails/day and Brevo's 300, which most instances will
-hit before any Garrul limit.
+Resend's free tier is 100 emails/day, Mailkube's 140 and Brevo's 300, which most
+instances will hit before any Garrul limit.
 
 ## Moderator email
 
@@ -216,7 +241,8 @@ A tripped cap logs `moderator email budget exhausted` in `wrangler tail`.
 
 Start with [`troubleshooting.md`](troubleshooting.md). The usual causes, in
 order: the sender domain isn't verified in your provider (on Brevo, also
-Authorised IPs left on); `PUBLIC_BASE_URL` still
+Authorised IPs left on; on Mailkube, `EMAIL_FROM` outside the key's domain or a
+source-IP allowlist on the key); `PUBLIC_BASE_URL` still
 points at the example domain, so confirm links 404; or the `[triggers]` block
 was removed and nothing is flushing either queue.
 

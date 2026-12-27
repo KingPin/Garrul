@@ -64,6 +64,8 @@ DISCORD_CLIENT_SECRET=""
 RESEND_API_KEY=""
 # from app.brevo.com → SMTP & API → API keys
 BREVO_API_KEY=""
+# from app.mailkube.com → API keys
+MAILKUBE_API_KEY=""
 
 # --- Webhooks ---
 # legacy single-URL webhook; prefer /admin/webhooks endpoints

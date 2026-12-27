@@ -16,6 +16,13 @@ const MAIL_ENV = {
 	RESEND_API_KEY: "re_test",
 };
 
+const MAILKUBE_ENV = {
+	PUBLIC_BASE_URL: "https://comments.example.com",
+	EMAIL_FROM: "noreply@example.com",
+	EMAIL_PROVIDER: "mailkube",
+	MAILKUBE_API_KEY: "mk_test",
+};
+
 const setup = (env: Record<string, unknown> = MAIL_ENV, confirmedAt: number | null = null) => {
 	const h = adminHarness(env);
 	h.sqlite
@@ -68,6 +75,35 @@ describe("POST /admin/api/subscriptions/:id", () => {
 		const sent = JSON.parse(String(init.body));
 		expect(sent.to).toEqual(["reader@example.com"]);
 		expect(sent.html).toContain(`https://comments.example.com/api/v1/subscribe/confirm/${token}`);
+	});
+
+	it("resends through Mailkube and rotates the token", async () => {
+		const fetchMock = vi.fn(async () => new Response("{}", { status: 200 }));
+		vi.stubGlobal("fetch", fetchMock);
+		const { act, row } = setup(MAILKUBE_ENV);
+		const res = await act("resend");
+		expect(await res.json()).toEqual({ ok: true, id: SUB, status: "resent" });
+		const token = row().confirm_token;
+		expect(token).toMatch(/^[0-9a-f]{64}$/);
+		const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+		expect(url).toBe("https://api.mailkube.com/mta/v1/emails");
+		const sent = JSON.parse(String(init.body));
+		expect(sent.to).toEqual(["reader@example.com"]);
+		expect(sent.html).toContain(`https://comments.example.com/api/v1/subscribe/confirm/${token}`);
+	});
+
+	it("keeps the old token when Mailkube refuses the send", async () => {
+		vi.stubGlobal(
+			"fetch",
+			vi.fn(
+				async () =>
+					new Response(JSON.stringify({ name: "invalid_api_key", statusCode: 403 }), { status: 403 }),
+			),
+		);
+		const { act, row } = setup(MAILKUBE_ENV);
+		const res = await act("resend");
+		expect(res.status).toBe(502);
+		expect(row().confirm_token).toBe("old-token");
 	});
 
 	it("keeps the old token when the provider rejects the send", async () => {

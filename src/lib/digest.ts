@@ -36,6 +36,7 @@ type DigestEnv = {
 	EMAIL_PROVIDER?: string;
 	RESEND_API_KEY?: string;
 	BREVO_API_KEY?: string;
+	MAILKUBE_API_KEY?: string;
 	EMAIL_FROM?: string;
 	PUBLIC_BASE_URL?: string;
 };

@@ -90,13 +90,14 @@ describe("external call timeouts", () => {
 		).resolves.toBeNull();
 	});
 
-	it("sendEmail carries a 10s timeout signal for Resend and Brevo and returns false on timeout", async () => {
+	it("sendEmail carries a 10s timeout signal for every provider and returns false on timeout", async () => {
 		const timeout = vi.spyOn(AbortSignal, "timeout");
 		const warn = vi.spyOn(console, "log").mockImplementation(() => {});
 		try {
 			for (const env of [
 				{ EMAIL_PROVIDER: "resend", RESEND_API_KEY: "re_test" },
 				{ EMAIL_PROVIDER: "brevo", BREVO_API_KEY: "xkeysib_test" },
+				{ EMAIL_PROVIDER: "mailkube", MAILKUBE_API_KEY: "mk_test" },
 			]) {
 				const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) => {
 					throw new DOMException("timed out", "TimeoutError");
