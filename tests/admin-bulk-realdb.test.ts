@@ -603,4 +603,24 @@ describe("PR 2a queue triage helpers & conditional bulk undo", () => {
 		expect(details).toContain("reports");
 		expect(details).not.toMatch(/SCAN (c|comments)\b/);
 	});
+
+	it("preserves the current queue cursor in comment detail back links without leaking it to tabs", async () => {
+		const { h } = seeded(0);
+		h.sqlite.exec(
+			`INSERT INTO comments (id, post_slug, parent_id, user_id, body_md, body_html, status, created_at, depth)
+			 VALUES ('co', 'p', NULL, 'u1', 'hi', '<p>hi</p>', 'approved', 5, 1)`,
+		);
+		const res = await h.request("/admin/queue?status=all&sort=old&before=old%3A1%7Cid");
+		expect(res.status).toBe(200);
+		const html = await res.text();
+		const detailMatch = html.match(/href="(\/admin\/comments\/co[^"]*)"/);
+		expect(detailMatch).not.toBeNull();
+		const back = new URL(detailMatch![1]!, "https://example.test").searchParams.get("back");
+		expect(back).toBe("/admin/queue?status=all&sort=old&before=old%3A1%7Cid");
+		// Status tab links must not carry the page cursor.
+		const tabHrefs = [...html.matchAll(/class="tab[^"]*"[^>]*href="([^"]*)"/g)].map(
+			(m) => m[1] ?? "",
+		);
+		for (const href of tabHrefs) expect(href).not.toContain("before=");
+	});
 });

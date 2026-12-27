@@ -325,6 +325,9 @@ moderationRoutes.get("/queue", async (c) => {
 		reported,
 		sort,
 	};
+	const currentCursor = cursor
+		? `${sort === "old" ? "old:" : ""}${cursor.ts}|${cursor.id}`
+		: null;
 	return c.html(
 		renderPage(
 			c,
@@ -341,7 +344,7 @@ moderationRoutes.get("/queue", async (c) => {
 				{ comment: commentNoteCounts, user: userNoteCounts },
 				imageOriginFor(c.env),
 				user.role === "admin",
-				cursorTs != null && cursorId != null,
+				currentCursor,
 				tabCounts,
 				latestVerdicts,
 			),

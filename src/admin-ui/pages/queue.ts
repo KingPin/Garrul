@@ -267,10 +267,13 @@ export const renderQueue = (
 	noteCounts: QueueNoteCounts = { comment: {}, user: {} },
 	imageOrigin?: string,
 	isAdmin = true,
-	hasCursor = false,
+	currentCursor: string | boolean | null = false,
 	tabCounts?: { pending: number; reported: number },
 	latestVerdicts: Map<string, LatestSpamVerdict> = new Map(),
 ): string => {
+	const hasCursor = Boolean(currentCursor);
+	const cursorParam =
+		typeof currentCursor === "string" && currentCursor ? currentCursor : null;
 	const currentSort: AdminCommentSort =
 		filters.sort === "old"
 			? "old"
@@ -278,8 +281,11 @@ export const renderQueue = (
 				? "reported"
 				: "new";
 	const qs = queryString(filters);
-	const backQs = qs
-		? `?back=${encodeURIComponent(`/admin/queue${qs}`)}`
+	const backParams = new URLSearchParams(qs ? qs.slice(1) : "");
+	if (cursorParam) backParams.set("before", cursorParam);
+	const backQuery = backParams.toString();
+	const backQs = backQuery
+		? `?back=${encodeURIComponent(`/admin/queue?${backQuery}`)}`
 		: "";
 	const statusTabs = ["all", "approved", "pending", "spam", "deleted"]
 		.map((s) => {
