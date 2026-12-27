@@ -78,6 +78,7 @@ const makeComment = (over: Partial<AdminComment> = {}): AdminComment => ({
 	renderer_version: 1,
 	status: "pending",
 	edited_at: null,
+	edited_by: null,
 	deleted_at: null,
 	ip_hash: null,
 	user_agent: null,

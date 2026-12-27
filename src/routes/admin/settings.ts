@@ -7,6 +7,8 @@ import {
 	getAllSettings,
 	peekCachedQueueCounts,
 } from "../../db/queries";
+import { validateBody } from "../../lib/markdown";
+import { checkRateLimit } from "../../lib/ratelimit";
 import {
 	bustSettingsCache,
 	canonicalReactionKinds,
@@ -21,6 +23,10 @@ import {
 	textMax,
 	TEXT_KEYS,
 } from "../../lib/settings";
+import { checkSpam } from "../../lib/spam";
+import { parseBlocklist } from "../../lib/spam/blocklist";
+import { evaluateLocalHeuristics } from "../../lib/spam/heuristics";
+import { CLEF_MODELS, type ClefModel } from "../../lib/spam/workers-ai";
 import {
 	peekCachedLatestVersion,
 	peekCachedRecentReleases,
@@ -299,6 +305,293 @@ settingsRoutes.post("/settings", async (c) => {
 		strings: writtenStrings,
 		texts: writtenTexts,
 		...(resolvedReset ? { reset_keys: resetKeys, resolved: resolvedReset } : {}),
+	});
+});
+
+settingsRoutes.post("/api/ops/spam-test", async (c) => {
+	const user = await requireAdmin(c);
+	if (user instanceof Response) return user;
+	const rl = await checkRateLimit(c.req.url, `user:${user.id}`, {
+		scope: "ops_spam_test",
+		env: c.env,
+		config: {
+			short: { max: 20, windowSec: 60 },
+			long: { max: 200, windowSec: 3600 },
+		},
+	});
+	if (!rl.ok) return c.json({ error: "rate_limited" }, 429);
+
+	const raw = await c.req.json<unknown>().catch(() => null);
+	if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+		return c.json({ error: "invalid_body" }, 400);
+	}
+	const body = raw as Record<string, unknown>;
+	if (typeof body.body_md !== "string") {
+		return c.json({ error: "invalid_body_md" }, 400);
+	}
+	const bodyCheck = validateBody(body.body_md);
+	if (!bodyCheck.ok) {
+		return c.json({ error: "invalid_body_md" }, 400);
+	}
+	let authorName = "Test Author";
+	if (body.author_name !== undefined && body.author_name !== null) {
+		if (typeof body.author_name !== "string") {
+			return c.json({ error: "invalid_author_name" }, 400);
+		}
+		const trimmed = body.author_name.trim();
+		if (trimmed.length > 100) {
+			return c.json({ error: "invalid_author_name" }, 400);
+		}
+		if (trimmed) authorName = trimmed;
+	}
+	let postUrl: string | null = null;
+	if (body.post_url !== undefined && body.post_url !== null) {
+		if (typeof body.post_url !== "string") {
+			return c.json({ error: "invalid_post_url" }, 400);
+		}
+		const trimmed = body.post_url.trim();
+		if (trimmed) {
+			if (trimmed.length > 2048) {
+				return c.json({ error: "invalid_post_url" }, 400);
+			}
+			try {
+				const parsed = new URL(trimmed);
+				if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+					return c.json({ error: "invalid_post_url" }, 400);
+				}
+				postUrl = trimmed;
+			} catch {
+				return c.json({ error: "invalid_post_url" }, 400);
+			}
+		}
+	}
+	const isFirst =
+		body.is_first_comment === undefined ? false : body.is_first_comment;
+	if (typeof isFirst !== "boolean") {
+		return c.json({ error: "invalid_body" }, 400);
+	}
+	const runClassifier =
+		body.run_classifier === undefined ? false : body.run_classifier;
+	if (typeof runClassifier !== "boolean") {
+		return c.json({ error: "invalid_body" }, 400);
+	}
+
+	const { flags, numbers, strings, texts } = await loadSettings(c.env);
+	let usingDraft = false;
+
+	let effectiveBlocklist = texts.spam_blocklist;
+	if (body.blocklist !== undefined) {
+		if (
+			typeof body.blocklist !== "string" ||
+			body.blocklist.length > textMax("spam_blocklist")
+		) {
+			return c.json({ error: "invalid_blocklist" }, 400);
+		}
+		if (body.blocklist !== texts.spam_blocklist) usingDraft = true;
+		effectiveBlocklist = body.blocklist;
+	}
+
+	let effectiveLinkThreshold = numbers.spam_link_threshold;
+	if (body.link_threshold !== undefined) {
+		const b = numberBounds("spam_link_threshold");
+		if (
+			typeof body.link_threshold !== "number" ||
+			!Number.isInteger(body.link_threshold) ||
+			body.link_threshold < b.min ||
+			body.link_threshold > b.max
+		) {
+			return c.json({ error: "invalid_link_threshold" }, 400);
+		}
+		if (body.link_threshold !== numbers.spam_link_threshold) usingDraft = true;
+		effectiveLinkThreshold = body.link_threshold;
+	}
+
+	let effectiveFirstModerate = flags.spam_first_comment_moderate;
+	if (body.first_comment_moderate !== undefined) {
+		if (typeof body.first_comment_moderate !== "boolean") {
+			return c.json({ error: "invalid_body" }, 400);
+		}
+		if (body.first_comment_moderate !== flags.spam_first_comment_moderate) {
+			usingDraft = true;
+		}
+		effectiveFirstModerate = body.first_comment_moderate;
+	}
+
+	let effectiveProviderEnabled = flags.spam_provider_enabled;
+	if (body.provider_enabled !== undefined) {
+		if (typeof body.provider_enabled !== "boolean") {
+			return c.json({ error: "invalid_body" }, 400);
+		}
+		if (body.provider_enabled !== flags.spam_provider_enabled) {
+			usingDraft = true;
+		}
+		effectiveProviderEnabled = body.provider_enabled;
+	}
+
+	let effectiveAiThreshold = numbers.spam_ai_threshold;
+	if (body.ai_threshold !== undefined) {
+		const b = numberBounds("spam_ai_threshold");
+		if (
+			typeof body.ai_threshold !== "number" ||
+			!Number.isInteger(body.ai_threshold) ||
+			body.ai_threshold < b.min ||
+			body.ai_threshold > b.max
+		) {
+			return c.json({ error: "invalid_ai_threshold" }, 400);
+		}
+		if (body.ai_threshold !== numbers.spam_ai_threshold) usingDraft = true;
+		effectiveAiThreshold = body.ai_threshold;
+	}
+
+	let effectiveAiModel = strings.spam_ai_model as ClefModel;
+	if (body.ai_model !== undefined) {
+		if (
+			typeof body.ai_model !== "string" ||
+			!(CLEF_MODELS as readonly string[]).includes(body.ai_model)
+		) {
+			return c.json({ error: "invalid_ai_model" }, 400);
+		}
+		if (body.ai_model !== strings.spam_ai_model) usingDraft = true;
+		effectiveAiModel = body.ai_model as ClefModel;
+	}
+
+	let effectiveHoneypotMinMs = numbers.spam_honeypot_min_ms;
+	if (body.honeypot_min_ms !== undefined) {
+		const b = numberBounds("spam_honeypot_min_ms");
+		if (
+			typeof body.honeypot_min_ms !== "number" ||
+			!Number.isInteger(body.honeypot_min_ms) ||
+			body.honeypot_min_ms < b.min ||
+			body.honeypot_min_ms > b.max
+		) {
+			return c.json({ error: "invalid_honeypot_min_ms" }, 400);
+		}
+		if (body.honeypot_min_ms !== numbers.spam_honeypot_min_ms) usingDraft = true;
+		effectiveHoneypotMinMs = body.honeypot_min_ms;
+	}
+
+	let effectiveDecisionsModel = texts.spam_decisions_model;
+	if (body.decisions_model !== undefined) {
+		if (
+			typeof body.decisions_model !== "string" ||
+			body.decisions_model.length > textMax("spam_decisions_model")
+		) {
+			return c.json({ error: "invalid_decisions_model" }, 400);
+		}
+		if (body.decisions_model !== texts.spam_decisions_model) usingDraft = true;
+		effectiveDecisionsModel = body.decisions_model;
+	}
+
+	// Never call compileBlocklist here: it caches in module scope, and draft
+	// rules must never pollute the live comment-POST blocklist memo.
+	const terms = parseBlocklist(effectiveBlocklist);
+	const local = evaluateLocalHeuristics({
+		bodyMd: bodyCheck.body,
+		authorName,
+		postUrl,
+		isFirstComment: isFirst,
+		linkThreshold: effectiveLinkThreshold,
+		blocklistTerms: terms,
+		firstCommentModerate: effectiveFirstModerate,
+	});
+	const reasons = [...local.reasons];
+	const effectiveProvider = effectiveProviderEnabled
+		? (c.env.SPAM_PROVIDER ?? null)
+		: null;
+
+	let classifier: {
+		ran: boolean;
+		provider: string | null;
+		skipped_reason?: string;
+		verdict?: "spam" | "ham" | "no_opinion";
+		score?: number | null;
+		reason?: string | null;
+		would_be_skipped_in_prod?: boolean;
+	};
+	if (!runClassifier) {
+		classifier = {
+			ran: false,
+			provider: effectiveProvider,
+			skipped_reason: effectiveProvider ? "not_requested" : "no_provider",
+		};
+	} else if (!effectiveProvider) {
+		classifier = {
+			ran: false,
+			provider: null,
+			skipped_reason: "no_provider",
+		};
+	} else {
+		const liveRl = await checkRateLimit(c.req.url, "ops:spam_test_live", {
+			scope: "ops_spam_test_live",
+			env: c.env,
+			config: {
+				short: { max: 5, windowSec: 60 },
+				long: { max: 50, windowSec: 86_400 },
+			},
+		});
+		if (!liveRl.ok) {
+			return c.json(
+				{ error: "classifier_rate_limited", reason: liveRl.reason ?? "limit" },
+				429,
+			);
+		}
+		const cv = await checkSpam(
+			c.env,
+			{
+				body_md: bodyCheck.body,
+				author_name: authorName,
+				author_email: null,
+				user_agent: c.req.header("user-agent") ?? null,
+				post_url: postUrl,
+				is_first_comment: isFirst,
+				is_test: true,
+			},
+			effectiveAiThreshold,
+			effectiveAiModel,
+			effectiveDecisionsModel,
+		);
+		const verdict: "spam" | "ham" | "no_opinion" = cv
+			? cv.spam
+				? "spam"
+				: "ham"
+			: "no_opinion";
+		await adminInsertAudit(c.env.DB, {
+			admin_id: user.id,
+			action: "ops.spam_test_live",
+			target_kind: "system",
+			target_id: "spam",
+			reason: null,
+			// Never log sample comment body, author name, or URL.
+			meta: { provider: effectiveProvider, verdict },
+		});
+		if (cv?.spam) reasons.push(cv.reason ?? "classifier");
+		classifier = {
+			ran: true,
+			provider: effectiveProvider,
+			verdict,
+			score: cv?.score ?? null,
+			reason: cv?.reason ?? null,
+			would_be_skipped_in_prod: local.reasons.length > 0,
+		};
+	}
+
+	return c.json({
+		ok: true,
+		verdict: reasons.length > 0 ? "pending" : "approved",
+		reasons,
+		using_draft: usingDraft,
+		checks: {
+			form_ts: {
+				status: "skipped",
+				reason: "submission_only",
+				active: Boolean(effectiveHoneypotMinMs > 0 && c.env.SPAM_FORM_TS_SECRET),
+				min_ms: effectiveHoneypotMinMs,
+			},
+			link_count: local.linkCount,
+			blocklist: local.blocklist,
+			first_comment: local.firstComment,
+		},
+		classifier,
 	});
 });
 

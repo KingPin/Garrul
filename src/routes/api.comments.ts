@@ -85,7 +85,7 @@ import {
 	type ResolvedStrings,
 	type ResolvedTexts,
 } from "../lib/settings";
-import { checkBlocklist, compileBlocklist } from "../lib/spam/blocklist";
+import { compileBlocklist } from "../lib/spam/blocklist";
 import { parsePublishedAt, resolveThreadOpen } from "../lib/thread";
 import { bustTreeCache, TREE_CACHE_TTL, treeCacheKey } from "../lib/tree-cache";
 import {
@@ -97,7 +97,7 @@ import {
 import { releaseDeletedImages } from "../lib/image-sweep";
 import { log } from "../lib/log";
 import {
-	countLinks,
+	evaluateLocalHeuristics,
 	isFirstComment,
 	signFormTimestamp,
 	verifyFormTimestamp,
@@ -214,6 +214,7 @@ const serializeComment = (c: Comment, author: User) => {
 		body_html: isDeleted ? "" : c.body_html,
 		status: c.status,
 		edited_at: c.edited_at,
+		...(c.edited_by && !isDeleted ? { edited_by: c.edited_by } : {}),
 		deleted_at: c.deleted_at,
 		deleted_by: isDeleted ? c.deleted_by : null,
 		created_at: c.created_at,
@@ -319,50 +320,24 @@ const evaluateSpam = async (
 
 	// -1 = disabled; 0 flags any comment carrying a link.
 	const linkThreshold = numbers.spam_link_threshold;
-	if (linkThreshold >= 0) {
-		const n = countLinks(bodyMd);
-		heuristicsRaw.link_count = { count: n, threshold: linkThreshold };
-		if (n > linkThreshold) reasons.push(`link_count:${n}`);
-	}
-
-	// Operator-maintained muted words. Passed in alongside flags and numbers
-	// rather than loaded here: the three groups share one KV entry, but each
-	// `load*` helper is its own `TREE_CACHE.get`, so resolving one of them inside
-	// this function would add a third round trip to the hot comment-POST path for
-	// a blob the caller has already read.
-	//
-	// Placed after the numeric heuristics and before the first-comment lookup
-	// because it is pure CPU on strings already in hand, so a hit spares both
-	// that DB round trip and the paid classifier call below.
 	const terms = compileBlocklist(texts.spam_blocklist);
-	if (terms.length > 0) {
-		const blocked = checkBlocklist(terms, {
-			body_md: bodyMd,
-			author_name: author.name,
-			post_url: postUrl,
-		});
-		heuristicsRaw.blocklist = {
-			term: blocked?.term ?? null,
-			field: blocked?.field ?? null,
-		};
-		// The matched term is safe to name here: `reasons` reaches the operator's
-		// logs and the stored verdict, never the API response, so a spammer
-		// cannot bisect the list by watching which posts get held.
-		if (blocked) reasons.push(`blocklist:${blocked.field}:${blocked.term}`);
-	}
-
 	// Compute is_first_comment if either the moderate-on-first heuristic
 	// or the classifier is enabled — classifiers use it as a feature even
 	// when the operator hasn't asked us to auto-moderate on it.
 	const moderateFirst = flags.spam_first_comment_moderate;
-	let isFirst = false;
-	if (moderateFirst || provider) {
-		isFirst = await isFirstComment(env.DB, author.id);
-		if (moderateFirst) {
-			heuristicsRaw.first_comment = { is_first: isFirst };
-			if (isFirst) reasons.push("first_comment");
-		}
-	}
+	const isFirst =
+		moderateFirst || provider ? await isFirstComment(env.DB, author.id) : false;
+	const local = evaluateLocalHeuristics({
+		bodyMd,
+		authorName: author.name,
+		postUrl,
+		isFirstComment: isFirst,
+		linkThreshold,
+		blocklistTerms: terms,
+		firstCommentModerate: moderateFirst,
+	});
+	Object.assign(heuristicsRaw, local.heuristicsRaw);
+	reasons.push(...local.reasons);
 
 	if (Object.keys(heuristicsRaw).length > 0) {
 		verdicts.push({
@@ -1450,6 +1425,15 @@ comments.get("/:id/source", async (c) => {
 	if (existing.status !== "approved" && existing.status !== "pending") {
 		return c.json({ error: t("err.not_found") }, 404);
 	}
+	if (existing.edited_by === "moderator") {
+		return c.json(
+			{
+				error: "This comment was edited by a moderator and cannot be modified.",
+				code: "redacted_by_moderator",
+			},
+			403,
+		);
+	}
 
 	const numbers = await loadNumbers(c.env);
 	if (Date.now() - existing.created_at > editWindowMs(numbers)) {
@@ -1498,6 +1482,15 @@ comments.patch("/:id", async (c) => {
 	// missing row rather than confirming what a moderator did with it.
 	if (existing.status !== "approved" && existing.status !== "pending") {
 		return c.json({ error: t("err.not_found") }, 404);
+	}
+	if (existing.edited_by === "moderator") {
+		return c.json(
+			{
+				error: "This comment was edited by a moderator and cannot be modified.",
+				code: "redacted_by_moderator",
+			},
+			403,
+		);
 	}
 
 	// Same single read as the POST path: the edit window needs `numbers`, and the
@@ -1592,6 +1585,20 @@ comments.patch("/:id", async (c) => {
 		// in the same transaction releases it.
 		const res = await update.run();
 		if (!res.meta?.changes) {
+			const after = await getComment(c.env.DB, id);
+			if (
+				after &&
+				(after.status === "approved" || after.status === "pending") &&
+				after.edited_by === "moderator"
+			) {
+				return c.json(
+					{
+						error: "This comment was edited by a moderator and cannot be modified.",
+						code: "redacted_by_moderator",
+					},
+					403,
+				);
+			}
 			return c.json({ error: t("err.not_found") }, 404);
 		}
 	} else {
@@ -1611,6 +1618,15 @@ comments.patch("/:id", async (c) => {
 			const after = await getComment(c.env.DB, id);
 			if (!after || (after.status !== "approved" && after.status !== "pending")) {
 				return c.json({ error: t("err.not_found") }, 404);
+			}
+			if (after.edited_by === "moderator") {
+				return c.json(
+					{
+						error: "This comment was edited by a moderator and cannot be modified.",
+						code: "redacted_by_moderator",
+					},
+					403,
+				);
 			}
 			if (!isGuardError(err)) throw err;
 			log.info("comment.images.conflict", { comment_id: id, images: keys.length });

@@ -1167,6 +1167,7 @@ responding):
 - `POST /admin/api/comments/bulk` — `{ids: string[], action}` (cap 100; includes `approve_and_dismiss`, which approves only `pending` comments and resolves open reports on `pending`/`approved` rows without republishing spam or deleted comments)
 - `POST /admin/api/comments/:id/reports/resolve` — clears open reader reports on a comment (audited `report.resolve`)
 - `POST /admin/api/comments/:id/reply` — `{body_md, saved_reply_id?, notify?, as_staff?}` posts a moderator reply nested under `:id` (audited `comment.reply`; `notify` must be a real boolean when present, defaults to true, and fans out to the post's confirmed subscribers; `saved_reply_id` is audit provenance only and must be a preset this mod can see; `as_staff` must be a real boolean when present and defaults to true (the reply shows the staff badge))
+- `PATCH /admin/api/comments/:id/body` — `{body_md, reason?, expected_edited_at?, detach_removed_images?}` edits or redacts a comment body (mod or admin; audited `comment.redact` storing only `prev_len`/`next_len`/`detached_images`, never body text; sets `edited_by = 'moderator'` via migration `0039_comment_edited_by.sql`, blocking further author edits with `403 redacted_by_moderator`).
 - `POST /admin/api/notes` — `{target_kind: comment|user, target_id, body}` writes an internal moderator note (mod or admin; audited `note.create` against the **target**, with only the note id in `meta`). Body caps at 4 000 characters; a target that does not exist is `404 target_not_found`.
 - `DELETE /admin/api/notes/:id` — removes one note (audited `note.delete`, again against the target, with `meta.own` recording whether the caller wrote it). Author **or** admin, deliberately looser than saved replies' owner-only rule; another mod gets `403 not_author`.
 - `POST /admin/api/posts/close` — `{slug, closed: boolean}` (per-post close/open; audited `post.close` / `post.open`; busts the cached first page)
@@ -1186,6 +1187,10 @@ One POST is unaudited, because it neither changes nor stores anything:
   markdown preview. Renders through the same allowlist sanitizer as a real
   comment and persists nothing. Separate from the widget's
   `/api/v1/preview`, which is anonymous and IP-rate-limited.
+- `POST /admin/api/ops/spam-test` — admin-only dry-run spam rule tester. Evaluates
+  local heuristics unaudited without persisting anything; optional live
+  classifier probe is rate-limited and audited `ops.spam_test_live` without
+  logging comment body, author name, or URL.
 
 Two admin export endpoints are listed here too, because of what they return
 (both are `POST`, Origin-checked against CSRF and audit-logged):

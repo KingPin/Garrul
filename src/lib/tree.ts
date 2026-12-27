@@ -54,6 +54,9 @@ export type TreeNode = {
 	body_html: string;
 	status: Comment["status"];
 	edited_at: number | null;
+	/** Who last edited this comment ('author' | 'moderator'). Omitted when null
+	 *  or on removed/tombstoned nodes. */
+	edited_by?: "author" | "moderator";
 	deleted_at: number | null;
 	/** Who removed a deleted comment ('author' | 'moderator'), for the
 	 *  placeholder wording. NULL when not deleted. */
@@ -322,6 +325,9 @@ const toNode = (
 		body_html: row.status === "deleted" ? "" : row.body_html,
 		status: row.status,
 		edited_at: row.edited_at,
+		...(row.edited_by != null && row.status !== "deleted"
+			? { edited_by: row.edited_by }
+			: {}),
 		deleted_at: row.deleted_at,
 		deleted_by: row.status === "deleted" ? row.deleted_by : null,
 		created_at: row.created_at,

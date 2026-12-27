@@ -12,7 +12,7 @@
 import { nameKey } from "../lib/display-name";
 import { ulid } from "../lib/ulid";
 import { hostExpr } from "./host-expr";
-import type { UploadRow } from "./uploads";
+import { detachStmt, listCommentUploads, type UploadRow } from "./uploads";
 
 /**
  * Max ids per `IN (...)` list. D1 caps bound parameters at 100; 90 leaves room
@@ -103,6 +103,9 @@ export type Comment = {
 	renderer_version: number;
 	status: CommentStatus;
 	edited_at: number | null;
+	/** Who last edited this comment ('author' | 'moderator'); NULL for unedited
+	 *  or pre-migration edits. Once set to 'moderator', author edits are blocked. */
+	edited_by: "author" | "moderator" | null;
 	deleted_at: number | null;
 	/** Who removed a deleted comment: 'author' (self/own-thread delete) or
 	 *  'moderator' (moderation queue). NULL when not deleted. */
@@ -137,7 +140,7 @@ export type TreeComment = Omit<Comment, "body_md" | "ip_hash" | "user_agent">;
 
 /** Column list backing `TreeComment`. Keep the two in sync. */
 const TREE_COLUMNS = `id, post_slug, parent_id, user_id, body_html,
-	        renderer_version, status, edited_at, deleted_at, deleted_by,
+	        renderer_version, status, edited_at, edited_by, deleted_at, deleted_by,
 	        created_at, depth, score_up, score_down, pinned_at, as_staff`;
 
 // Every users SELECT that feeds `toUser` goes through this list. It used to be
@@ -968,6 +971,7 @@ export const insertCommentStmt = (
 		renderer_version: input.renderer_version,
 		status,
 		edited_at: null,
+		edited_by: null,
 		deleted_at: null,
 		deleted_by: null,
 		ip_hash: input.ip_hash,
@@ -1007,7 +1011,7 @@ export const getComment = async (
 	return await db
 		.prepare(
 			`SELECT id, post_slug, parent_id, user_id, body_md, body_html,
-			        renderer_version, status, edited_at, deleted_at, deleted_by,
+			        renderer_version, status, edited_at, edited_by, deleted_at, deleted_by,
 			        ip_hash, user_agent, created_at, depth, score_up, score_down, pinned_at, as_staff
 			 FROM comments WHERE id = ?`,
 		)
@@ -1030,7 +1034,7 @@ export const getCommentsByIds = async (
 		const result = await db
 			.prepare(
 				`SELECT id, post_slug, parent_id, user_id, body_md, body_html,
-				        renderer_version, status, edited_at, deleted_at, deleted_by,
+				        renderer_version, status, edited_at, edited_by, deleted_at, deleted_by,
 				        ip_hash, user_agent, created_at, depth, score_up, score_down, pinned_at, as_staff
 				   FROM comments WHERE id IN (${placeholders})`,
 			)
@@ -1474,7 +1478,7 @@ export const listLatestApprovedComments = async (
 	const result = await db
 		.prepare(
 			`SELECT c.id, c.post_slug, c.parent_id, c.user_id, c.body_md, c.body_html,
-			        c.renderer_version, c.status, c.edited_at, c.deleted_at, c.deleted_by,
+			        c.renderer_version, c.status, c.edited_at, c.edited_by, c.deleted_at, c.deleted_by,
 			        c.ip_hash, c.user_agent, c.created_at, c.depth, c.score_up, c.score_down, c.pinned_at, c.as_staff,
 			        u.name AS author_name
 			   FROM comments c
@@ -1720,16 +1724,18 @@ export const updateCommentBodyStmt = (
 				.prepare(
 					`UPDATE comments
 					    SET body_md = ?, body_html = ?, renderer_version = ?,
-					        edited_at = ?
-					  WHERE id = ? AND status IN ('approved', 'pending')`,
+					        edited_at = ?, edited_by = 'author'
+					  WHERE id = ? AND status IN ('approved', 'pending')
+					    AND (edited_by IS NULL OR edited_by != 'moderator')`,
 				)
 				.bind(body_md, body_html, renderer_version, now, id)
 		: db
 				.prepare(
 					`UPDATE comments
 					    SET body_md = ?, body_html = ?, renderer_version = ?,
-					        edited_at = ?, status = ?
-					  WHERE id = ? AND status IN ('approved', 'pending')`,
+					        edited_at = ?, edited_by = 'author', status = ?
+					  WHERE id = ? AND status IN ('approved', 'pending')
+					    AND (edited_by IS NULL OR edited_by != 'moderator')`,
 				)
 				.bind(body_md, body_html, renderer_version, now, status, id);
 };
@@ -1754,9 +1760,153 @@ export const updateCommentBody = async (
 export const editGuardStmt = (db: D1Database, id: string): D1PreparedStatement =>
 	db
 		.prepare(
-			"SELECT CASE WHEN IFNULL((SELECT status FROM comments WHERE id = ?), '') NOT IN ('approved', 'pending') THEN json('') END",
+			`SELECT CASE WHEN NOT EXISTS (
+			   SELECT 1 FROM comments
+			    WHERE id = ?
+			      AND status IN ('approved', 'pending')
+			      AND (edited_by IS NULL OR edited_by != 'moderator')
+			 ) THEN json('') END`,
 		)
 		.bind(id);
+
+export type AdminEditCommentBodyResult =
+	| {
+			ok: true;
+			id: string;
+			postSlug: string;
+			editedAt: number;
+			editedBy: "moderator";
+			detachedImages: number;
+	  }
+	| { ok: false; error: "not_found" | "comment_deleted" }
+	| { ok: false; error: "edit_conflict"; editedAt: number | null };
+
+const isBatchGuardError = (err: unknown): boolean =>
+	String(err).includes("malformed JSON");
+
+/**
+ * Admin/moderator edit or redaction of a live, pending, or spam comment.
+ * Atomically checks status and optional optimistic `expectedEditedAt`,
+ * updates body/html/edited_at/edited_by='moderator', optionally detaches
+ * removed uploads with `created_at = 0` (blocking author re-claim and making
+ * them immediately eligible for R2 deletion), and records a `comment.redact`
+ * audit row containing lengths and image count ONLY (never body text).
+ */
+export const adminEditCommentBody = async (args: {
+	db: D1Database;
+	id: string;
+	adminId: string;
+	bodyMd: string;
+	bodyHtml: string;
+	rendererVersion: number;
+	reason: string | null;
+	expectedEditedAt?: number | null;
+	detachKeepKeys: string[] | null;
+	now?: number;
+}): Promise<AdminEditCommentBodyResult> => {
+	const existing = await getComment(args.db, args.id);
+	if (!existing) return { ok: false, error: "not_found" };
+	if (existing.status === "deleted") return { ok: false, error: "comment_deleted" };
+	if (
+		args.expectedEditedAt !== undefined &&
+		existing.edited_at !== args.expectedEditedAt
+	) {
+		return { ok: false, error: "edit_conflict", editedAt: existing.edited_at };
+	}
+
+	const now = args.now ?? Date.now();
+	let expectedDetached = 0;
+	if (args.detachKeepKeys !== null) {
+		const keepSet = new Set(args.detachKeepKeys);
+		const existingUploads = await listCommentUploads(args.db, args.id);
+		expectedDetached = existingUploads.filter((u) => !keepSet.has(u.key)).length;
+	}
+
+	const hasExpected = args.expectedEditedAt !== undefined;
+	const expectedClause = !hasExpected
+		? ""
+		: args.expectedEditedAt === null
+			? " AND edited_at IS NULL"
+			: " AND edited_at = ?";
+	const expectedBinds: (number | string)[] =
+		typeof args.expectedEditedAt === "number" ? [args.expectedEditedAt] : [];
+
+	const guardStmt = args.db
+		.prepare(
+			`SELECT CASE WHEN NOT EXISTS (
+			   SELECT 1 FROM comments
+			    WHERE id = ?
+			      AND status IN ('approved', 'pending', 'spam')${expectedClause}
+			 ) THEN json('') END`,
+		)
+		.bind(args.id, ...expectedBinds);
+
+	const updateStmt = args.db
+		.prepare(
+			`UPDATE comments
+			    SET body_md = ?, body_html = ?, renderer_version = ?,
+			        edited_at = ?, edited_by = 'moderator'
+			  WHERE id = ? AND status IN ('approved', 'pending', 'spam')${expectedClause}`,
+		)
+		.bind(
+			args.bodyMd,
+			args.bodyHtml,
+			args.rendererVersion,
+			now,
+			args.id,
+			...expectedBinds,
+		);
+
+	const stmts: D1PreparedStatement[] = [guardStmt, updateStmt];
+	let detachIdx = -1;
+	if (args.detachKeepKeys !== null) {
+		detachIdx = stmts.length;
+		// created_at = 0 prevents author re-claim inside the 23h attach window
+		// and puts detached rows at the front of releaseDeletedImages().
+		stmts.push(detachStmt(args.db, args.id, args.detachKeepKeys, 0));
+	}
+	// Never store old or new comment text in audit_log.
+	stmts.push(
+		args.db
+			.prepare(
+				`INSERT INTO audit_log
+				   (id, admin_id, action, target_kind, target_id, reason, meta, created_at)
+				 VALUES (?, ?, 'comment.redact', 'comment', ?, ?, ?, ?)`,
+			)
+			.bind(
+				ulid(),
+				args.adminId,
+				args.id,
+				args.reason,
+				JSON.stringify({
+					prev_len: existing.body_md.length,
+					next_len: args.bodyMd.length,
+					detached_images: expectedDetached,
+				}),
+				now,
+			),
+	);
+
+	try {
+		const results = await args.db.batch(stmts);
+		const actualDetached =
+			detachIdx !== -1 ? (results[detachIdx]?.meta?.changes ?? 0) : 0;
+		return {
+			ok: true,
+			id: args.id,
+			postSlug: existing.post_slug,
+			editedAt: now,
+			editedBy: "moderator",
+			detachedImages: actualDetached,
+		};
+	} catch (err) {
+		if (!isBatchGuardError(err)) throw err;
+		const after = await getComment(args.db, args.id);
+		if (!after) return { ok: false, error: "not_found" };
+		if (after.status === "deleted") return { ok: false, error: "comment_deleted" };
+		return { ok: false, error: "edit_conflict", editedAt: after.edited_at };
+	}
+};
 
 /**
  * Run first in a reply insert's batch. Raises "malformed JSON" (the same
@@ -2261,7 +2411,7 @@ export const adminListComments = async (
 				: "c.created_at DESC, c.id DESC";
 	const sql = `
 		SELECT c.id, c.post_slug, c.parent_id, c.user_id, c.body_md, c.body_html,
-		       c.renderer_version, c.status, c.edited_at, c.deleted_at, c.deleted_by,
+		       c.renderer_version, c.status, c.edited_at, c.edited_by, c.deleted_at, c.deleted_by,
 		       c.ip_hash, c.user_agent, c.created_at, c.depth, c.score_up, c.score_down, c.pinned_at, c.as_staff,
 		       u.name       AS author_name,
 		       u.email      AS author_email,
@@ -3815,6 +3965,7 @@ export const ADMIN_ACTIONS = [
 	// Pinning a top-level comment above the sort. meta carries the slug only.
 	"comment.pin",
 	"comment.unpin",
+	"comment.redact",
 	"import.disqus",
 	// Landed alongside `import.disqus` in routes/admin.ts, but never added
 	// here — so rows for these three sources were audited but unfilterable
@@ -3831,6 +3982,7 @@ export const ADMIN_ACTIONS = [
 	"note.delete",
 	"settings.update",
 	"ops.test_email",
+	"ops.spam_test_live",
 	"audit.export",
 	"post.close",
 	"post.open",
@@ -4234,7 +4386,7 @@ export const nextPendingAfter = async (
 		.prepare(
 			`WITH cur AS (SELECT created_at, id FROM comments WHERE id = ?1)
 			 SELECT id, post_slug, parent_id, user_id, body_md, body_html,
-			        renderer_version, status, edited_at, deleted_at, deleted_by,
+			        renderer_version, status, edited_at, edited_by, deleted_at, deleted_by,
 			        ip_hash, user_agent, created_at, depth, score_up, score_down, pinned_at, as_staff
 			   FROM comments
 			  WHERE status = 'pending'
@@ -4341,7 +4493,7 @@ export const adminGetCommentDetail = async (
 	const commentRow = await db
 		.prepare(
 			`SELECT c.id, c.post_slug, c.parent_id, c.user_id, c.body_md, c.body_html,
-			        c.renderer_version, c.status, c.edited_at, c.deleted_at, c.deleted_by,
+			        c.renderer_version, c.status, c.edited_at, c.edited_by, c.deleted_at, c.deleted_by,
 			        c.ip_hash, c.user_agent, c.created_at, c.depth, c.pinned_at, c.as_staff,
 			        u.name       AS author_name,
 			        u.email      AS author_email,
@@ -4367,7 +4519,7 @@ export const adminGetCommentDetail = async (
 		? await db
 				.prepare(
 					`SELECT c.id, c.post_slug, c.parent_id, c.user_id, c.body_md, c.body_html,
-					        c.renderer_version, c.status, c.edited_at, c.deleted_at, c.deleted_by,
+					        c.renderer_version, c.status, c.edited_at, c.edited_by, c.deleted_at, c.deleted_by,
 					        c.ip_hash, c.user_agent, c.created_at, c.depth,
 					        u.name       AS author_name,
 					        u.email      AS author_email,
@@ -4387,7 +4539,7 @@ export const adminGetCommentDetail = async (
 	const repliesResult = await db
 		.prepare(
 			`SELECT c.id, c.post_slug, c.parent_id, c.user_id, c.body_md, c.body_html,
-			        c.renderer_version, c.status, c.edited_at, c.deleted_at, c.deleted_by,
+			        c.renderer_version, c.status, c.edited_at, c.edited_by, c.deleted_at, c.deleted_by,
 			        c.ip_hash, c.user_agent, c.created_at, c.depth,
 			        u.name       AS author_name,
 			        u.email      AS author_email,
@@ -4411,7 +4563,7 @@ export const adminGetCommentDetail = async (
 		? await db
 				.prepare(
 					`SELECT c.id, c.post_slug, c.parent_id, c.user_id, c.body_md, c.body_html,
-					        c.renderer_version, c.status, c.edited_at, c.deleted_at, c.deleted_by,
+					        c.renderer_version, c.status, c.edited_at, c.edited_by, c.deleted_at, c.deleted_by,
 					        c.ip_hash, c.user_agent, c.created_at, c.depth,
 					        u.name       AS author_name,
 					        u.email      AS author_email,
@@ -4433,7 +4585,7 @@ export const adminGetCommentDetail = async (
 	const userRecent = await db
 		.prepare(
 			`SELECT c.id, c.post_slug, c.parent_id, c.user_id, c.body_md, c.body_html,
-			        c.renderer_version, c.status, c.edited_at, c.deleted_at, c.deleted_by,
+			        c.renderer_version, c.status, c.edited_at, c.edited_by, c.deleted_at, c.deleted_by,
 			        c.ip_hash, c.user_agent, c.created_at, c.depth,
 			        u.name       AS author_name,
 			        u.email      AS author_email,

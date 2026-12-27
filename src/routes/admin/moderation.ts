@@ -14,6 +14,7 @@ import {
 	adminBulkApproveAndDismiss,
 	adminBulkUpdateCommentStatus,
 	adminCommentsByHost,
+	adminEditCommentBody,
 	adminGetCommentDetail,
 	adminInsertAudit,
 	adminLatestAuditByTarget,
@@ -49,8 +50,15 @@ import {
 	type CommentStatus,
 	type ModeratorNoteTarget,
 } from "../../db/queries";
+import { listCommentUploads } from "../../db/uploads";
 import { releaseDeletedImages } from "../../lib/image-sweep";
-import { renderMarkdown, validateBody } from "../../lib/markdown";
+import { log } from "../../lib/log";
+import {
+	CURRENT_RENDERER_VERSION,
+	renderMarkdown,
+	renderMarkdownWithImages,
+	validateBody,
+} from "../../lib/markdown";
 import {
 	keepAndResolveReports,
 	moderateComment,
@@ -63,7 +71,7 @@ import { postModeratorReply } from "../../lib/opbot/reply";
 import { checkRateLimit } from "../../lib/ratelimit";
 import { loadSettings } from "../../lib/settings";
 import { bustSiteFeeds, bustTreeCache } from "../../lib/tree-cache";
-import { imageOriginFor } from "../../lib/uploads";
+import { imageOriginFor, MAX_IMAGES_PER_COMMENT } from "../../lib/uploads";
 import { peekCachedLatestVersion } from "../../lib/version-check";
 import { fireWebhooks, type WebhookEvent } from "../../lib/webhook";
 import {
@@ -1101,6 +1109,145 @@ moderationRoutes.post("/api/comments/:id", async (c) => {
 		id: result.id,
 		status: result.status,
 		prev_status: result.prevStatus,
+	});
+});
+
+// Admin/moderator edit or redaction of a live, pending, or spam comment.
+// Refuses deleted comments and enforces optimistic concurrency via optional
+// `expected_edited_at`. Audit row records lengths and image count only.
+moderationRoutes.patch("/api/comments/:id/body", async (c) => {
+	const user = await requireMod(c);
+	if (user instanceof Response) return user;
+	const id = c.req.param("id");
+	const raw = await c.req.json<unknown>().catch(() => null);
+	if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+		return c.json({ error: "invalid_body" }, 400);
+	}
+	const body = raw as Record<string, unknown>;
+	if (typeof body.body_md !== "string") {
+		return c.json({ error: "body_required" }, 400);
+	}
+	const valid = validateBody(body.body_md);
+	if (!valid.ok) {
+		return c.json(
+			{
+				error:
+					valid.key === "err.body.too_long"
+						? "body_too_long"
+						: "body_required",
+				...(valid.max != null ? { max: valid.max } : {}),
+			},
+			400,
+		);
+	}
+	let reason: string | null = null;
+	if (body.reason !== undefined && body.reason !== null) {
+		if (typeof body.reason !== "string") {
+			return c.json({ error: "invalid_body" }, 400);
+		}
+		reason = body.reason.trim().slice(0, 300) || null;
+	}
+	let expectedEditedAt: number | null | undefined;
+	if (body.expected_edited_at !== undefined) {
+		if (
+			body.expected_edited_at === null ||
+			(typeof body.expected_edited_at === "number" &&
+				Number.isInteger(body.expected_edited_at) &&
+				body.expected_edited_at >= 0)
+		) {
+			expectedEditedAt = body.expected_edited_at;
+		} else {
+			return c.json({ error: "invalid_expected_edited_at" }, 400);
+		}
+	}
+	let detachRemovedImages = true;
+	if (body.detach_removed_images !== undefined) {
+		if (typeof body.detach_removed_images !== "boolean") {
+			return c.json({ error: "invalid_body" }, 400);
+		}
+		detachRemovedImages = body.detach_removed_images;
+	}
+
+	const existing = await getComment(c.env.DB, id);
+	if (!existing) {
+		return c.json({ error: "not_found" }, 404);
+	}
+	if (existing.status === "deleted") {
+		return c.json({ error: "comment_deleted" }, 409);
+	}
+	if (user.role !== "admin") {
+		const author = await getUser(c.env.DB, existing.user_id);
+		if (existing.as_staff === 1 || author?.role === "admin") {
+			return c.json({ error: "cannot_edit_admin_comment" }, 403);
+		}
+	}
+
+	const imageOrigin = imageOriginFor(c.env);
+	const rendered = renderMarkdownWithImages(valid.body, { imageOrigin });
+	if (imageOrigin && rendered.keys.length > 0) {
+		if (rendered.keys.length > MAX_IMAGES_PER_COMMENT) {
+			return c.json(
+				{ error: "too_many_images", max: MAX_IMAGES_PER_COMMENT },
+				400,
+			);
+		}
+		const attached = new Set(
+			(await listCommentUploads(c.env.DB, id)).map((u) => u.key),
+		);
+		if (rendered.keys.some((k) => !attached.has(k))) {
+			return c.json({ error: "foreign_image_key" }, 400);
+		}
+	}
+	const result = await adminEditCommentBody({
+		db: c.env.DB,
+		id,
+		adminId: user.id,
+		bodyMd: valid.body,
+		bodyHtml: rendered.html,
+		rendererVersion: CURRENT_RENDERER_VERSION,
+		reason,
+		...(expectedEditedAt !== undefined ? { expectedEditedAt } : {}),
+		detachKeepKeys: detachRemovedImages && imageOrigin ? rendered.keys : null,
+	});
+	if (!result.ok) {
+		if (result.error === "not_found") {
+			return c.json({ error: result.error }, 404);
+		}
+		if (result.error === "edit_conflict") {
+			return c.json(
+				{ error: result.error, edited_at: result.editedAt },
+				409,
+			);
+		}
+		return c.json({ error: result.error }, 409);
+	}
+
+	try {
+		await bustTreeCache(c.env, c.req.url, result.postSlug);
+	} catch (err) {
+		log.warn("comment.redact.cache_bust_failed", {
+			comment_id: result.id,
+			error: err instanceof Error ? err.message : String(err),
+		});
+	}
+	if (result.detachedImages > 0) {
+		const execCtx = tryExecutionCtx(c);
+		const release = releaseDeletedImages(c.env).catch((err) => {
+			log.warn("comment.redact.image_release_failed", {
+				comment_id: result.id,
+				error: err instanceof Error ? err.message : String(err),
+			});
+			return 0;
+		});
+		if (execCtx) execCtx.waitUntil(release);
+		else await release;
+	}
+	return c.json({
+		ok: true,
+		id: result.id,
+		edited_at: result.editedAt,
+		edited_by: result.editedBy,
+		detached_images: result.detachedImages,
 	});
 });
 

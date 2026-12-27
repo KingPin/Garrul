@@ -175,6 +175,7 @@ tbody tr:hover { background: var(--accent-weak); }
 .pill.spam, .pill.deleted, .pill.banned { color: var(--bad); background: var(--bad-weak); }
 .pill.admin { color: var(--accent); background: var(--accent-weak); }
 .pill.mod { color: var(--warn); background: var(--warn-weak); }
+.pill.mod-edited { color: var(--warn); background: var(--warn-weak); }
 button, .btn { display: inline-flex; align-items: center; gap: 0.4rem;
                background: var(--surface); color: var(--text); border: 1px solid var(--border);
                padding: 0.35rem 0.7rem; border-radius: var(--radius-sm); cursor: pointer;

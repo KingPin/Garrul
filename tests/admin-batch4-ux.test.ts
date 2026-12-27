@@ -55,6 +55,7 @@ const mkComment = (over: Partial<AdminComment> = {}): AdminComment => ({
 	user_agent: "ua",
 	created_at: 1_700_000_000_000,
 	edited_at: null,
+	edited_by: null,
 	deleted_at: null,
 	deleted_by: null,
 	as_staff: 0,

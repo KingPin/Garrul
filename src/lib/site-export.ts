@@ -36,7 +36,7 @@ const JSON_TABLES: ReadonlyArray<readonly [string, string]> = [
 		"comments",
 		// Every status: this is a backup, and a moderation decision is data.
 		`SELECT rowid AS _rk, id, post_slug, parent_id, user_id, body_md, status,
-		        created_at, edited_at, deleted_at, deleted_by, score_up, score_down,
+		        created_at, edited_at, edited_by, deleted_at, deleted_by, score_up, score_down,
 		        depth, pinned_at, as_staff, import_source, import_id
 		   FROM comments WHERE rowid > ? ORDER BY rowid LIMIT ?`,
 	],

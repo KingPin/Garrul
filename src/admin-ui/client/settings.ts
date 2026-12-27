@@ -19,6 +19,29 @@ type SettingsConfig = {
 	vocab?: Record<string, { emoji: string; label: string }>;
 	hasFormTsSecret?: boolean;
 	maxBlocklistTerms?: number;
+	spamProvider?: string;
+};
+
+type SpamTestResponse = {
+	ok: boolean;
+	verdict: "pending" | "approved";
+	reasons: string[];
+	using_draft: boolean;
+	checks: {
+		form_ts: { status: string; reason: string; active: boolean; min_ms: number };
+		link_count: { count: number; threshold: number; flagged: boolean } | null;
+		blocklist: { term: string | null; field: string | null; flagged: boolean } | null;
+		first_comment: { is_first: boolean; flagged: boolean } | null;
+	};
+	classifier: {
+		ran: boolean;
+		provider: string | null;
+		skipped_reason?: string;
+		verdict?: "spam" | "ham" | "no_opinion";
+		score?: number | null;
+		reason?: string | null;
+		would_be_skipped_in_prod?: boolean;
+	};
 };
 
 export const settingsPage = () => ({
@@ -40,6 +63,15 @@ export const settingsPage = () => ({
 	vocab: {} as Record<string, { emoji: string; label: string }>,
 	hasFormTsSecret: false,
 	maxBlocklistTerms: 200,
+	spamProvider: "",
+	spamTestBody: "",
+	spamTestAuthor: "Test Author",
+	spamTestUrl: "",
+	spamTestFirstComment: false,
+	spamTestRunClassifier: false,
+	spamTestBusy: false,
+	spamTestError: "",
+	spamTestResult: null as SpamTestResponse | null,
 	init() {
 		const cfg = parseConfig<SettingsConfig>(this.$root);
 		this.validTabs = Array.isArray(cfg.validTabs)
@@ -56,6 +88,7 @@ export const settingsPage = () => ({
 		this.overridden = { ...(cfg.overridden ?? {}) };
 		this.vocab = { ...(cfg.vocab ?? {}) };
 		this.hasFormTsSecret = Boolean(cfg.hasFormTsSecret);
+		this.spamProvider = typeof cfg.spamProvider === "string" ? cfg.spamProvider : "";
 		if (typeof cfg.maxBlocklistTerms === "number") {
 			this.maxBlocklistTerms = cfg.maxBlocklistTerms;
 		}
@@ -172,6 +205,141 @@ export const settingsPage = () => ({
 	},
 	get blocklistOverCap() {
 		return this.blocklistTermCount > this.maxBlocklistTerms;
+	},
+	get hasSpamProvider() {
+		return this.spamProvider !== "";
+	},
+	get spamProviderDisabled() {
+		return !this.hasSpamProvider || !this.flags.spam_provider_enabled;
+	},
+	get spamTestDisabled() {
+		return this.spamTestBusy || !this.spamTestBody.trim();
+	},
+	get hasSpamTestError() {
+		return this.spamTestError !== "";
+	},
+	get hasSpamTestResult() {
+		return this.spamTestResult !== null;
+	},
+	get spamTestUsedDraft() {
+		return Boolean(this.spamTestResult?.using_draft);
+	},
+	get spamTestVerdictClass() {
+		return this.spamTestResult?.verdict === "pending" ? "pending" : "approved";
+	},
+	get spamTestVerdictLabel() {
+		if (!this.spamTestResult) return "";
+		return this.spamTestResult.verdict === "pending"
+			? "Would queue (pending)"
+			: "Would approve";
+	},
+	get spamTestFormTsText() {
+		const f = this.spamTestResult?.checks?.form_ts;
+		if (!f) return "—";
+		return f.active
+			? `Skipped (submission-time only; active at ${f.min_ms} ms)`
+			: "Skipped (submission-time only; inactive)";
+	},
+	get spamTestLinkText() {
+		const l = this.spamTestResult?.checks?.link_count;
+		if (!l) return "Disabled";
+		return l.flagged
+			? `Flagged (${l.count} > threshold ${l.threshold})`
+			: `OK (${l.count} / threshold ${l.threshold})`;
+	},
+	get spamTestBlocklistText() {
+		const b = this.spamTestResult?.checks?.blocklist;
+		if (!b) return "No terms configured";
+		return b.flagged && b.term
+			? `Flagged ("${b.term}" in ${b.field ?? "body"})`
+			: "OK (no match)";
+	},
+	get spamTestFirstText() {
+		const f = this.spamTestResult?.checks?.first_comment;
+		if (!f) return "Disabled";
+		return f.flagged ? "Flagged (first comment)" : "OK (returning author)";
+	},
+	get spamTestClassifierText() {
+		const cl = this.spamTestResult?.classifier;
+		if (!cl) return "—";
+		if (!cl.ran) {
+			if (cl.skipped_reason === "no_provider") return "Disabled / not configured";
+			return `Skipped (${cl.provider ?? "provider"} not requested)`;
+		}
+		const score = cl.score != null ? ` score ${cl.score.toFixed(2)}` : "";
+		const skipNote = cl.would_be_skipped_in_prod
+			? " (would be skipped in prod — heuristic flagged)"
+			: "";
+		return `${cl.provider ?? "classifier"}: ${cl.verdict ?? "no_opinion"}${score}${skipNote}`;
+	},
+	clearSpamTestResult() {
+		this.spamTestResult = null;
+		this.spamTestError = "";
+	},
+	async runSpamTest() {
+		if (this.spamTestBusy) return;
+		if (!this.spamTestBody.trim()) {
+			this.spamTestError = "Enter sample comment text to test.";
+			return;
+		}
+		const parseOptionalInt = (raw: unknown): number | null | "invalid" => {
+			if (raw === undefined || raw === null) return null;
+			const s = String(raw).trim();
+			if (s === "") return null;
+			const n = Number(s);
+			return Number.isInteger(n) ? n : "invalid";
+		};
+		const linkThreshold = parseOptionalInt(this.nums.spam_link_threshold);
+		const aiThreshold = parseOptionalInt(this.nums.spam_ai_threshold);
+		const honeypotMinMs = parseOptionalInt(this.nums.spam_honeypot_min_ms);
+		if (
+			linkThreshold === "invalid" ||
+			aiThreshold === "invalid" ||
+			honeypotMinMs === "invalid"
+		) {
+			this.spamTestError =
+				"Enter valid whole numbers for spam thresholds before testing.";
+			return;
+		}
+		this.spamTestBusy = true;
+		this.spamTestError = "";
+		this.spamTestResult = null;
+		const payload: Record<string, unknown> = {
+			body_md: this.spamTestBody,
+			author_name: this.spamTestAuthor.trim() || "Test Author",
+			post_url: this.spamTestUrl.trim(),
+			is_first_comment: Boolean(this.spamTestFirstComment),
+			run_classifier: Boolean(
+				this.spamTestRunClassifier && !this.spamProviderDisabled,
+			),
+			blocklist: this.texts.spam_blocklist ?? "",
+			...(linkThreshold !== null ? { link_threshold: linkThreshold } : {}),
+			first_comment_moderate: Boolean(this.flags.spam_first_comment_moderate),
+			provider_enabled: Boolean(this.flags.spam_provider_enabled),
+			...(aiThreshold !== null ? { ai_threshold: aiThreshold } : {}),
+			...(honeypotMinMs !== null ? { honeypot_min_ms: honeypotMinMs } : {}),
+			ai_model: this.strs.spam_ai_model ?? "clef-flash",
+			decisions_model: this.texts.spam_decisions_model ?? "",
+		};
+		try {
+			this.spamTestResult = await apiFetch<SpamTestResponse>(
+				this,
+				"/admin/api/ops/spam-test",
+				{ method: "POST", body: JSON.stringify(payload) },
+			);
+		} catch (err) {
+			const code = err instanceof Error ? err.message : "";
+			if (code === "classifier_rate_limited") {
+				this.spamTestError =
+					"Live classifier test limit reached (5/min, 50/day). Uncheck live classifier to test local rules.";
+			} else if (code === "rate_limited") {
+				this.spamTestError = "Too many test requests. Please wait a moment.";
+			} else {
+				this.spamTestError = errMessage(err, "Spam test failed");
+			}
+		} finally {
+			this.spamTestBusy = false;
+		}
 	},
 	get autoCloseDate() {
 		const v = this.nums.auto_close_at;
