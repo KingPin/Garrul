@@ -92,7 +92,7 @@ export const renderAudit = (
   <td>${escapeHtml(r.target_kind)}</td>
   <td>${targetLink(r.target_kind, r.target_id)}</td>
   <td class="muted">${escapeHtml(r.reason ?? "")}</td>
-  <td class="muted" style="font-size:0.75rem">${meta}</td>
+  <td class="muted fs-xs">${meta}</td>
 </tr>`;
 				})
 				.join("")
@@ -108,7 +108,7 @@ export const renderAudit = (
 		: `${firstLink}<span class="muted">end</span>`;
 
 	const hostHelper = filters.host
-		? `<span class="muted" style="font-size:0.85em">narrows to comment actions on this domain</span>`
+		? `<span class="muted fs-md">narrows to comment actions on this domain</span>`
 		: "";
 
 	const hasFilters = Boolean(

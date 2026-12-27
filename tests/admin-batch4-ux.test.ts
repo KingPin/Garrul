@@ -92,90 +92,38 @@ afterEach(() => {
 });
 
 describe("#14 Admin UX", () => {
-	it("renders Details -> link on every queue row and single Delete confirmation via data attributes", () => {
+	it("renders Details link on every queue row and delete button via data attributes", () => {
 		const html = renderQueue([mkComment({ id: "c/special" })], emptyQueueFilters, null);
 		expect(html).toContain('href="/admin/comments/c%2Fspecial">Details</a>');
 		expect(html).toContain(
-			'data-id="c/special" data-action="delete" data-toast="Deleted" @click="runRowAct($el.dataset, v => { busy = v; })"',
+			'data-id="c/special" data-action="delete" data-toast="Deleted" @click="runAction"',
 		);
-		expect(html).toContain("confirm('Delete this comment?')");
 	});
 
-	it("filters done rows out of queue select-all and prunes completed ids from selected before bulk submit", () => {
+	it("wires queuePage component with data-config containing allIds and reportedView", () => {
 		const html = renderQueue(
 			[mkComment({ id: "c1" }), mkComment({ id: "c2" })],
 			emptyQueueFilters,
 			null,
 		);
-		const m = html.match(/<div class="card queue-card" x-data="([^"]+)"/);
-		const rawAttr = m?.[1];
-		if (!rawAttr) throw new Error("missing x-data");
-		const decoded = rawAttr
-			.replace(/&quot;/g, '"')
-			.replace(/&#39;/g, "'")
-			.replace(/&lt;/g, "<")
-			.replace(/&gt;/g, ">")
-			.replace(/&amp;/g, "&");
-
-		let postedIds: string[] = [];
-		const fn = new Function(
-			"fetch",
-			"confirm",
-			`const self = Object.assign(${decoded}, {
-				$dispatch(ev, detail) {
-					if (ev === 'bulk-done') {
-						detail.ids.forEach(i => { this.done[i] = true; });
-						this.selected = this.selected.filter(i => !this.done[i]);
-					}
-				}
-			});
-			return self;`,
+		expect(html).toContain('<div class="card queue-card" x-data="queuePage"');
+		expect(html).toContain("&quot;allIds&quot;:[&quot;c1&quot;,&quot;c2&quot;]");
+		expect(html).toContain('@bulk-done.window="onBulkDone"');
+		expect(html).toContain('@keydown.window="onKey"');
+		const repHtml = renderQueue(
+			[mkComment({ id: "c1", status: "approved" })],
+			{ ...emptyQueueFilters, reported: true },
+			null,
 		);
-		const scope = fn(
-			(_url: string, init: { body: string }) => {
-				postedIds = (JSON.parse(init.body) as { ids: string[] }).ids;
-				return Promise.resolve({
-					ok: true,
-					json: async () => ({ touched: postedIds }),
-				});
-			},
-			() => true,
-		) as {
-			selected: string[];
-			done: Record<string, boolean>;
-			liveIds(): string[];
-			toggleAll(e: { target: { checked: boolean } }): void;
-			$dispatch(ev: string, detail: { ids: string[] }): void;
-			bulk(action: string): Promise<void>;
-		};
-
-		// Select all visible (2 rows)
-		scope.toggleAll({ target: { checked: true } });
-		expect(scope.selected).toEqual(["c1", "c2"]);
-		expect(scope.liveIds()).toEqual(["c1", "c2"]);
-
-		// Moderate c1 individually -> bulk-done fires -> c1 pruned from selected
-		scope.$dispatch("bulk-done", { ids: ["c1"] });
-		expect(scope.liveIds()).toEqual(["c2"]);
-		expect(scope.selected).toEqual(["c2"]);
-
-		// Select-all toggle after c1 is gone selects only remaining visible ID
-		scope.toggleAll({ target: { checked: true } });
-		expect(scope.selected).toEqual(["c2"]);
-
-		return scope.bulk("approve").then(() => {
-			expect(postedIds).toEqual(["c2"]);
-		});
+		expect(repHtml).toContain('@click="bulkApproveAndDismiss"');
 	});
 
-	it("adds confirmations, error toasts, j.error surfacing, and hides self-Ban on users, user-detail, and comment-detail", () => {
+	it("hides self-Ban and wires userDetail/commentDetail components cleanly", () => {
 		const viewer = mkUser({ id: ADMIN_ID, role: "admin", is_admin: true });
 		const oauthTarget = mkUser({ id: "u-oauth", provider: "github", name: "OAuthUser" });
 		const anonTarget = mkUser({ id: "u-anon", provider: "anon", name: "AnonUser" });
 
 		const usersHtml = renderUsers([viewer, oauthTarget, anonTarget], "", null, viewer.id);
-		expect(usersHtml).toContain("throw new Error(j.error || ('action failed: ' + r.status))");
-		expect(usersHtml).toContain("$dispatch('toast',{text:e.message||'Action failed',kind:'bad'})");
 		expect(usersHtml).toContain("CGNAT");
 		// Self row must not emit a Ban button
 		const selfRow = usersHtml.match(/<tr[\s\S]*?<\/tr>/g)?.[0] ?? "";
@@ -192,8 +140,8 @@ describe("#14 Admin UX", () => {
 			viewer,
 		);
 		expect(detailOtherHtml).toContain("CGNAT");
-		expect(detailOtherHtml).toContain("Grant full admin role to this user?");
-		expect(detailOtherHtml).toContain("throw new Error(j.error || ('action failed: ' + r.status))");
+		expect(detailOtherHtml).toContain('x-data="userDetail"');
+		expect(detailOtherHtml).toContain('x-show="canErase"');
 
 		const selfCommentDetail = renderCommentDetail(
 			{
@@ -230,11 +178,10 @@ describe("#14 Admin UX", () => {
 			ADMIN_ID,
 		);
 		expect(otherCommentDetail).toContain("Ban author");
-		expect(otherCommentDetail).toContain("if (confirm('Delete this comment?'))");
-		expect(otherCommentDetail).toContain("j.error || ('ban failed: ' + r.status)");
-		// #15 fixes: reply composer hidden on spam + no "spamd" typo
+		expect(otherCommentDetail).toContain('x-data="commentDetail"');
+		expect(otherCommentDetail).toContain('data-action="delete"');
+		// #15 fixes: reply composer hidden on spam
 		expect(otherCommentDetail).not.toContain("<h3>Reply</h3>");
-		expect(otherCommentDetail).toContain("Marked as spam");
 		expect(otherCommentDetail).not.toContain("spamd");
 	});
 });
@@ -373,7 +320,8 @@ describe("#15 Operator workflows", () => {
 		const cache = installMockCaches();
 		const h = adminHarness({ IP_HASH_SECRET: "test-import-secret" });
 		const opHtml = await (await h.request("/admin/operator")).text();
-		expect(opHtml).toContain("$event.target.value = ''");
+		expect(opHtml).toContain('x-data="operatorImport"');
+		expect(opHtml).toContain('@change="onFileChange"');
 		expect(opHtml).toContain("Run import");
 		const xml = `<disqus>
   <thread dsq:id="t1"><link>https://example.com/imported-post</link><title>Imported</title></thread>
@@ -526,7 +474,7 @@ describe("#15 Operator workflows", () => {
 		const cachedRes = await h.request("/admin/usage");
 		expect(cachedRes.status).toBe(200);
 		const cachedHtml = await cachedRes.text();
-		expect(cachedHtml).toContain("/admin/api/usage/refresh");
+		expect(cachedHtml).toContain('x-data="usageRefresh"');
 		expect(cachedHtml).not.toContain('href="/admin/usage?refresh=1"');
 		expect(fetchSpy).not.toHaveBeenCalled();
 

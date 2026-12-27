@@ -247,17 +247,21 @@ describe("POST /discord/interactions", () => {
 		expect(q.json.data.allowed_mentions).toEqual({ parse: [] });
 		expect(JSON.stringify(q.json.data.components)).toContain("g:rv:-:q");
 		expect(JSON.stringify(q.json.data.components)).toContain("Review ▶");
-		for (const [name, val] of [["stats"], ["comment", cid], ["user", AUTHOR]] as const) {
+		for (const [name, val] of [["stats"], ["comment", cid]] as const) {
 			const r = await send(await command(asMod, name, val));
 			expect(r.json.type).toBe(4);
 			expect(r.json.data.flags).toBe(EPHEMERAL);
 		}
+		const modUser = await send(await command(asMod, "user", AUTHOR));
+		expect(modUser.json.type).toBe(4);
+		expect(modUser.json.data.flags).toBe(EPHEMERAL);
+		expect(modUser.json.data.content).toBe("Your account doesn't have moderation access.");
 		const gone = await send(await command(asMod, "comment", "01HNOPE"));
 		expect(gone.json.data.content).toBe("That comment no longer exists.");
-		const u = await send(await command(asMod, "user", AUTHOR));
+		const u = await send(await command(asAdmin, "user", AUTHOR));
 		expect(u.json.data.content).toContain("Not banned");
 		sqlite.prepare("UPDATE users SET is_banned = 1 WHERE id = ?").run(AUTHOR);
-		const purged = await send(await command(asMod, "user", AUTHOR));
+		const purged = await send(await command(asAdmin, "user", AUTHOR));
 		expect(purged.json.data.content).toContain("Banned — reason no longer available");
 	});
 

@@ -18,7 +18,8 @@
  */
 import { Hono } from "hono";
 import type { Bindings } from "../index";
-import { getUser } from "../db/queries";
+import { ADMIN_CSS_PATH } from "../admin-ui/alpine.bundled";
+import { adminInsertAudit, getUser } from "../db/queries";
 import { requireIpHash } from "../lib/ip-hash";
 import { log } from "../lib/log";
 import {
@@ -40,31 +41,11 @@ const PAGE = `<!doctype html>
 <meta name="referrer" content="no-referrer">
 <meta name="robots" content="noindex">
 <title>Owner sign-in — Garrul Admin</title>
-<style>
-  :root { --bg: #f6f8fa; --surface: #ffffff; --border: #e2e7ec; --fg: #1b2733;
-          --muted: #5c6b7a; --accent: #2563eb; --accent-fg: #ffffff; --radius: 10px; }
-  @media (prefers-color-scheme: dark) {
-    :root { --bg: #0b0d10; --surface: #131820; --border: #1e2530; --fg: #e7eaf0;
-            --muted: #8a93a6; --accent: #6aa9ff; --accent-fg: #0b0d10; }
-  }
-  * { box-sizing: border-box; }
-  body { font-family: system-ui, -apple-system, Segoe UI, sans-serif;
-         background: var(--bg); color: var(--fg); max-width: 440px;
-         margin: 4rem auto; padding: 0 1rem; line-height: 1.55; }
-  .card { background: var(--surface); border: 1px solid var(--border);
-          border-radius: var(--radius); padding: 1.5rem; }
-  h1 { margin-top: 0; font-size: 1.35rem; }
-  p { color: var(--muted); }
-  button { font: inherit; font-weight: 600; padding: 0.6rem 1.2rem; cursor: pointer;
-           background: var(--accent); color: var(--accent-fg); border: 0;
-           border-radius: 7px; }
-  button:hover { filter: brightness(1.06); }
-  button:disabled { opacity: 0.6; cursor: not-allowed; }
-</style>
-</head><body>
+<link rel="stylesheet" href="${ADMIN_CSS_PATH}">
+</head><body class="standalone-card">
 <div class="card">
   <h1>Owner sign-in</h1>
-  <p id="msg">Sign in to the Garrul admin area as the owner.</p>
+  <p id="msg" class="muted">Sign in to the Garrul admin area as the owner.</p>
   <button id="go" type="button" hidden>Sign in as owner</button>
 </div>
 <script src="/admin/owner/app.js"></script>
@@ -173,6 +154,12 @@ ownerLogin.post("/", async (c) => {
 		});
 		return c.json(FAILED, 400);
 	}
+	await adminInsertAudit(c.env.DB, {
+		admin_id: user.id,
+		action: "owner.login",
+		target_kind: "user",
+		target_id: user.id,
+	});
 	log.info("owner_login", { outcome: "ok" });
 	return c.json({ ok: true });
 });

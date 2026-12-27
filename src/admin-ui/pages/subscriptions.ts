@@ -1,6 +1,6 @@
 import type { Subscription } from "../../db/queries";
 import { renderHostFilter } from "../components/host-filter";
-import { escapeHtml, formatTime, jsLiteral } from "../escape";
+import { escapeHtml, formatTime } from "../escape";
 
 export type SubscriptionsFilters = {
 	q: string;
@@ -33,12 +33,12 @@ const actionButtons = (sub: Subscription): string => {
 	const parts: string[] = [];
 	if (sub.unsubscribed_at == null) {
 		parts.push(
-			`<button :disabled="busy" class="bad" @click="busy=true; act(${jsLiteral(sub.id)},'unsubscribe').finally(()=>busy=false)">Unsubscribe</button>`,
+			`<button type="button" :disabled="busy" class="bad" @click="unsubscribe">Unsubscribe</button>`,
 		);
 	}
 	if (sub.confirmed_at == null && sub.unsubscribed_at == null) {
 		parts.push(
-			`<button :disabled="busy" @click="busy=true; act(${jsLiteral(sub.id)},'resend').finally(()=>busy=false)">Resend confirm</button>`,
+			`<button type="button" :disabled="busy" @click="resend">Resend confirm</button>`,
 		);
 	}
 	return parts.join("");
@@ -72,7 +72,7 @@ export const renderSubscriptions = (
 		? rows
 				.map(
 					(s) => `
-<tr x-data="{ busy: false }">
+<tr x-data="subscriptionRow" data-id="${escapeHtml(s.id)}">
   <td>${statusPill(s)}</td>
   <td class="muted">${formatTime(s.created_at)}</td>
   <td><code>${escapeHtml(s.email)}</code></td>
@@ -117,23 +117,7 @@ export const renderSubscriptions = (
   ${hasFilters ? '<a href="/admin/subscriptions" class="muted">clear</a>' : ""}
 </form>
 
-<div class="card" x-data="{
-  act(id, action) {
-    return fetch('/admin/api/subscriptions/' + id, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ action }),
-    }).then(async r => {
-      this.checkAuth(r);
-      const j = await r.json().catch(() => ({}));
-      if (!r.ok) throw new Error(j.error || ('failed: ' + r.status));
-      this.$dispatch('toast', { text: action === 'unsubscribe' ? 'Unsubscribed' : 'Confirmation resent' });
-      setTimeout(() => location.reload(), 500);
-    }).catch(e => {
-      this.$dispatch('toast', { text: e.message, kind: 'bad' });
-    });
-  }
-}">
+<div class="card">
   <div class="table-wrap"><table>
     <thead><tr>
       <th>Status</th><th>Subscribed</th><th>Email</th><th>Post</th><th>Last notified</th><th>Actions</th>

@@ -29,10 +29,13 @@ import { FALLBACK_LOCALE, tFor } from "../../i18n";
 import { isActiveUser } from "../../lib/active-user";
 import { renderConfirmEmailHtml } from "../../lib/digest";
 import { sendEmail } from "../../lib/email";
+import { confirmSendBudgets, reserveSend } from "../../lib/email-budget";
 import { banUser, eraseUser } from "../../lib/moderation";
 import { fillSubject, subjectTitle } from "../../lib/post-title";
 import { publicBaseUrl } from "../../lib/public-base";
+import { checkRateLimit } from "../../lib/ratelimit";
 import { revokeOtherSessions, revokeUserSessions } from "../../lib/session";
+import { loadNumbers } from "../../lib/settings";
 import {
 	EXPORT_QUERY_BUDGET,
 	exportQueryCost,
@@ -54,7 +57,7 @@ import {
 
 export const usersRoutes = adminRouter();
 
-const USER_PROVIDERS = new Set(["github", "google", "facebook", "x", "discord", "anon"]);
+const USER_PROVIDERS = new Set(["github", "google", "facebook", "x", "discord", "anon", "owner"]);
 const USER_DETAIL_LIMIT = 50;
 
 usersRoutes.get("/users", async (c) => {
@@ -521,6 +524,23 @@ usersRoutes.post("/api/subscriptions/:id", async (c) => {
 		return c.json({ error: "unsubscribed" }, 409);
 	}
 
+	const rl = await checkRateLimit(c.req.url, user.id, {
+		scope: "admin-sub-resend",
+		config: {
+			short: { max: 5, windowSec: 10 },
+			long: { max: 30, windowSec: 600 },
+		},
+		env: c.env,
+	});
+	if (!rl.ok) {
+		return c.json({ error: "rate_limited" }, 429);
+	}
+	const numbers = await loadNumbers(c.env);
+	const budget = await reserveSend(c.env.DB, confirmSendBudgets(numbers));
+	if (!budget.ok) {
+		return c.json({ error: "email_budget_exceeded" }, 429);
+	}
+
 	// Send the confirmation email first; only persist the rotated token
 	// when delivery succeeds. If we rotated first and sendEmail returned
 	// false, the previous token would already be invalid and the user
@@ -542,13 +562,20 @@ usersRoutes.post("/api/subscriptions/:id", async (c) => {
 		confirmUrl,
 		t: subT,
 	});
-	const sent = await sendEmail(c.env, {
-		to: sub.email,
-		from,
-		subject: fillSubject(subT("email.confirm.subject"), title),
-		html,
-	});
+	let sent = false;
+	try {
+		sent = await sendEmail(c.env, {
+			to: sub.email,
+			from,
+			subject: fillSubject(subT("email.confirm.subject"), title),
+			html,
+		});
+	} catch (err) {
+		await budget.release();
+		throw err;
+	}
 	if (!sent) {
+		await budget.release();
 		return c.json({ error: "email_send_failed" }, 502);
 	}
 	await adminRotateSubscriptionConfirmToken(c.env.DB, id, newToken);

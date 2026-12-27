@@ -1157,12 +1157,14 @@ exactly as the dashboard does.
 
 Operator setup: `docs/discord.md` and `docs/telegram.md`.
 
+Admin UI uses strict CSP (`@alpinejs/csp`, no `'unsafe-eval'` or inline executable scripts) with self-hosted hashed assets at `/admin/assets/admin-<hash>.{js,css}` served from Workers Static Assets (with Worker fallback routes in `src/routes/embed.ts` for older `wrangler.toml` configs and unauthenticated pages).
+
 State-changing endpoints (all under `/admin/api/...`, all require admin
 session + Origin allowlist, all write an `audit_log` row before
 responding):
 
 - `POST /admin/api/comments/:id` — `{action: approve|spam|delete|restore, reason?}`, or `{action: pin|unpin}` (approved top-level only, else 400 `not_pinnable`; one pin per post, pinning moves it; audited `comment.pin` / `comment.unpin`; hiding a pinned comment (spam/delete) leaves the pin dormant, restoring/re-approving it brings the pin back, and pinning another comment clears it)
-- `POST /admin/api/comments/bulk` — `{ids: string[], action}` (cap 100)
+- `POST /admin/api/comments/bulk` — `{ids: string[], action}` (cap 100; includes `approve_and_dismiss`, which approves only `pending` comments and resolves open reports on `pending`/`approved` rows without republishing spam or deleted comments)
 - `POST /admin/api/comments/:id/reports/resolve` — clears open reader reports on a comment (audited `report.resolve`)
 - `POST /admin/api/comments/:id/reply` — `{body_md, saved_reply_id?, notify?, as_staff?}` posts a moderator reply nested under `:id` (audited `comment.reply`; `notify` must be a real boolean when present, defaults to true, and fans out to the post's confirmed subscribers; `saved_reply_id` is audit provenance only and must be a preset this mod can see; `as_staff` must be a real boolean when present and defaults to true (the reply shows the staff badge))
 - `POST /admin/api/notes` — `{target_kind: comment|user, target_id, body}` writes an internal moderator note (mod or admin; audited `note.create` against the **target**, with only the note id in `meta`). Body caps at 4 000 characters; a target that does not exist is `404 target_not_found`.

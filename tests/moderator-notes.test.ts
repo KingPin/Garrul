@@ -248,13 +248,25 @@ describe("POST /admin/api/notes", () => {
 		});
 	});
 
-	it("lets a mod write a note on a user", async () => {
-		const res = await post({
+	it("refuses a mod writing a note on a user, while allowing admins", async () => {
+		const modRes = await post({
 			target_kind: "user",
 			target_id: PLAIN_ID,
 			body: "watch this one",
 		});
-		expect(res.status).toBe(200);
+		expect(modRes.status).toBe(403);
+		expect(await modRes.json()).toEqual({ error: "not_authorized" });
+		expect(noteRows()).toHaveLength(0);
+
+		const adminRes = await post(
+			{
+				target_kind: "user",
+				target_id: PLAIN_ID,
+				body: "watch this one",
+			},
+			ADMIN_SID,
+		);
+		expect(adminRes.status).toBe(200);
 		expect(noteRows()[0]).toMatchObject({
 			target_kind: "user",
 			target_id: PLAIN_ID,
@@ -295,12 +307,15 @@ describe("POST /admin/api/notes", () => {
 		expect(auditRows()).toHaveLength(0);
 	});
 
-	it("404s on a user target that does not exist", async () => {
-		const res = await post({
-			target_kind: "user",
-			target_id: "01HNOSUCHUSER00000000000",
-			body: "x",
-		});
+	it("404s on a user target that does not exist (admin)", async () => {
+		const res = await post(
+			{
+				target_kind: "user",
+				target_id: "01HNOSUCHUSER00000000000",
+				body: "x",
+			},
+			ADMIN_SID,
+		);
 		expect(res.status).toBe(404);
 	});
 
@@ -408,6 +423,23 @@ describe("parseNoteBody", () => {
 // ------------------------------ delete -------------------------------------
 
 describe("DELETE /admin/api/notes/:id", () => {
+	it("refuses a mod deleting a user-target note, even their own", async () => {
+		sqlite
+			.prepare(
+				`INSERT INTO moderator_notes (id, target_kind, target_id, author_id, body, created_at)
+				 VALUES ('n-user', 'user', ?, ?, 'legacy mod note', 1)`,
+			)
+			.run(PLAIN_ID, MOD_ID);
+		const modRes = await del("n-user", MOD_SID);
+		expect(modRes.status).toBe(403);
+		expect(await modRes.json()).toEqual({ error: "not_authorized" });
+		expect(noteRows()).toHaveLength(1);
+
+		const adminRes = await del("n-user", ADMIN_SID);
+		expect(adminRes.status).toBe(200);
+		expect(noteRows()).toHaveLength(0);
+	});
+
 	it("lets the author delete their own note", async () => {
 		seedNote("n-mine", MOD_ID);
 		const res = await del("n-mine");
@@ -542,7 +574,7 @@ describe("the detail pages load their notes", () => {
 // --------------------------- queue badges ----------------------------------
 
 describe("queue note badges", () => {
-	it("badges the comment and the author separately", async () => {
+	it("badges the comment and the author separately for admins, hiding account notes from mods", async () => {
 		seedNote("n-c", MOD_ID, "on the comment");
 		sqlite
 			.prepare(
@@ -552,11 +584,13 @@ describe("queue note badges", () => {
 				        ('n-u2', 'user', ?, ?, 'b', ?)`,
 			)
 			.run(PLAIN_ID, MOD_ID, NOW, PLAIN_ID, MOD_ID, NOW);
-		const res = await page("/admin/queue?status=all", MOD_SID);
-		expect(res.status).toBe(200);
-		const html = await res.text();
-		expect(html).toContain("1 moderator note on this comment");
-		expect(html).toContain("2 moderator notes on this account");
+		const modHtml = await (await page("/admin/queue?status=all", MOD_SID)).text();
+		expect(modHtml).toContain("1 moderator note on this comment");
+		expect(modHtml).not.toContain("moderator notes on this account");
+
+		const adminHtml = await (await page("/admin/queue?status=all", ADMIN_SID)).text();
+		expect(adminHtml).toContain("1 moderator note on this comment");
+		expect(adminHtml).toContain("2 moderator notes on this account");
 	});
 
 	it("shows the count, never the note text", async () => {
@@ -620,7 +654,7 @@ describe("moderatorNotes card", () => {
 
 	// `remove(` also names the method in the card's own x-data, so matching on
 	// the bare call would pass on a card with no delete buttons at all.
-	const DELETE_BUTTON = '@click="remove(';
+	const DELETE_BUTTON = '@click="removeFromEl"';
 
 	it("offers Delete on the viewer's own note", () => {
 		expect(render()).toContain(DELETE_BUTTON);

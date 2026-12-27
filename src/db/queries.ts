@@ -3569,10 +3569,14 @@ export const ADMIN_ACTIONS = [
 	"post.open",
 	"post.update",
 	"report.resolve",
+	"owner.login",
 	"telegram.link_code",
+	"telegram.link",
+	"telegram.digest",
 	"telegram.unlink",
 	"discord.settings",
 	"discord.link_code",
+	"discord.link",
 	"discord.unlink",
 	"discord.commands",
 ] as const;
@@ -4350,44 +4354,242 @@ export const listSubtreeForCascade = async (
  * Ids travel as ONE JSON-array bind read through json_each, not one `?` per
  * id: D1 caps a query at 100 bound parameters.
  */
+export type BulkStatusResult = {
+	changed: { id: string; post_slug: string; user_id: string }[];
+	unchanged: string[];
+};
+
 export const adminBulkUpdateCommentStatus = async (
 	db: D1Database,
 	ids: string[],
 	status: CommentStatus,
-	audit: { adminId: string; action: AdminAction },
-): Promise<{ id: string; post_slug: string; user_id: string }[]> => {
-	if (ids.length === 0) return [];
+	audit: { adminId: string; action: AdminAction; allowReviveAuthorDeleted?: boolean },
+): Promise<BulkStatusResult> => {
+	if (ids.length === 0) return { changed: [], unchanged: [] };
 	const existing = await db
 		.prepare(
-			"SELECT id, post_slug, user_id FROM comments WHERE id IN (SELECT value FROM json_each(?))",
+			"SELECT id, post_slug, user_id, status, deleted_by FROM comments WHERE id IN (SELECT value FROM json_each(?))",
 		)
 		.bind(JSON.stringify(ids))
-		.all<{ id: string; post_slug: string; user_id: string }>();
+		.all<{
+			id: string;
+			post_slug: string;
+			user_id: string;
+			status: CommentStatus;
+			deleted_by: string | null;
+		}>();
 	const rows = existing.results ?? [];
-	if (rows.length === 0) return [];
+	if (rows.length === 0) return { changed: [], unchanged: [] };
+	const allowRevive = audit.allowReviveAuthorDeleted === true;
+	const eligible: typeof rows = [];
+	const unchanged: string[] = [];
+	for (const r of rows) {
+		const isAuthorDeleted = r.status === "deleted" && r.deleted_by === "author";
+		if (r.status === status || (isAuthorDeleted && !allowRevive)) {
+			unchanged.push(r.id);
+		} else {
+			eligible.push(r);
+		}
+	}
+	if (eligible.length === 0) return { changed: [], unchanged };
 	const now = Date.now();
-	const targets = JSON.stringify(rows.map((r) => ({ id: r.id, audit_id: ulid() })));
+	const targets = JSON.stringify(
+		eligible.map((r) => ({ id: r.id, audit_id: ulid() })),
+	);
 	// Same attribution as updateCommentStatus: a bulk delete is a moderator
 	// removal, which the tree renders with the author masked.
 	const deleted = status === "deleted";
+	const reviveFlag = allowRevive ? 1 : 0;
 	await db.batch([
 		db
 			.prepare(
 				`UPDATE comments SET status = ?1, deleted_at = ?2, deleted_by = ?3
-				  WHERE id IN (SELECT value ->> 'id' FROM json_each(?4))`,
+				  WHERE id IN (SELECT value ->> 'id' FROM json_each(?4))
+				    AND status != ?1
+				    AND (?5 = 1 OR NOT (status = 'deleted' AND deleted_by IS 'author'))`,
 			)
-			.bind(status, deleted ? now : null, deleted ? "moderator" : null, targets),
+			.bind(
+				status,
+				deleted ? now : null,
+				deleted ? "moderator" : null,
+				targets,
+				reviveFlag,
+			),
 		db
 			.prepare(
 				`INSERT INTO audit_log
 				   (id, admin_id, action, target_kind, target_id, reason, meta, created_at)
 				 SELECT t.value ->> 'audit_id', ?1, ?2, 'comment', c.id, NULL,
 				        json_object('batch_size', CAST(?3 AS INTEGER), 'new_status', ?4), ?5
-				   FROM json_each(?6) t JOIN comments c ON c.id = t.value ->> 'id'`,
+				   FROM json_each(?6) t JOIN comments c ON c.id = t.value ->> 'id'
+				  WHERE c.status = ?4`,
 			)
-			.bind(audit.adminId, audit.action, rows.length, status, now, targets),
+			.bind(audit.adminId, audit.action, eligible.length, status, now, targets),
 	]);
-	return rows;
+	return {
+		changed: eligible.map(({ id, post_slug, user_id }) => ({
+			id,
+			post_slug,
+			user_id,
+		})),
+		unchanged,
+	};
+};
+
+export type BulkApproveAndDismissResult = {
+	changed: { id: string; post_slug: string; user_id: string }[];
+	resolvedReports: string[];
+	unchanged: string[];
+};
+
+/**
+ * Bulk "Keep & dismiss" for the Reported tab: matches single-item
+ * `keepAndResolveReports` semantics — approves only `pending` comments (never
+ * republishing spam or deleted comments) AND resolves open reports on
+ * `pending`/`approved` comments whose final status inside the batch is
+ * `approved`. Fixed D1 query count at any batch size (1 read + 1 db.batch).
+ */
+export const adminBulkApproveAndDismiss = async (
+	db: D1Database,
+	ids: string[],
+	audit: { adminId: string },
+): Promise<BulkApproveAndDismissResult> => {
+	if (ids.length === 0) {
+		return { changed: [], resolvedReports: [], unchanged: [] };
+	}
+	const existing = await db
+		.prepare(
+			`SELECT c.id, c.post_slug, c.user_id, c.status, c.deleted_by,
+			        EXISTS (
+			          SELECT 1 FROM reports r
+			           WHERE r.comment_id = c.id AND r.status = 'open'
+			        ) AS has_open_reports
+			   FROM comments c
+			  WHERE c.id IN (SELECT value FROM json_each(?))`,
+		)
+		.bind(JSON.stringify(ids))
+		.all<{
+			id: string;
+			post_slug: string;
+			user_id: string;
+			status: CommentStatus;
+			deleted_by: string | null;
+			has_open_reports: number;
+		}>();
+	const rows = existing.results ?? [];
+	if (rows.length === 0) {
+		return { changed: [], resolvedReports: [], unchanged: [] };
+	}
+	const toApprove: typeof rows = [];
+	const toResolve: typeof rows = [];
+	for (const r of rows) {
+		const willApprove = r.status === "pending";
+		const willResolve =
+			r.has_open_reports === 1 &&
+			(r.status === "pending" || r.status === "approved");
+		if (willApprove) toApprove.push(r);
+		if (willResolve) toResolve.push(r);
+	}
+	if (toApprove.length === 0 && toResolve.length === 0) {
+		return {
+			changed: [],
+			resolvedReports: [],
+			unchanged: rows.map((r) => r.id),
+		};
+	}
+	const now = Date.now();
+	const stmts: D1PreparedStatement[] = [];
+	let approveUpdateIdx = -1;
+	let resolveUpdateIdx = -1;
+	if (toApprove.length > 0) {
+		const approveTargets = JSON.stringify(
+			toApprove.map((r) => ({ id: r.id, audit_id: ulid() })),
+		);
+		stmts.push(
+			// Audit FIRST while comments are still 'pending' so a concurrent
+			// delete/spam transition never leaves a phantom approve audit row.
+			db
+				.prepare(
+					`INSERT INTO audit_log
+					   (id, admin_id, action, target_kind, target_id, reason, meta, created_at)
+					 SELECT t.value ->> 'audit_id', ?1, 'bulk.approve', 'comment', c.id, NULL,
+					        json_object('batch_size', CAST(?2 AS INTEGER), 'new_status', 'approved'), ?3
+					   FROM json_each(?4) t JOIN comments c ON c.id = t.value ->> 'id'
+					  WHERE c.status = 'pending'`,
+				)
+				.bind(audit.adminId, toApprove.length, now, approveTargets),
+			db
+				.prepare(
+					`UPDATE comments SET status = 'approved', deleted_at = NULL, deleted_by = NULL
+					  WHERE id IN (SELECT value ->> 'id' FROM json_each(?1))
+					    AND status = 'pending'
+					RETURNING id`,
+				)
+				.bind(approveTargets),
+		);
+		approveUpdateIdx = stmts.length - 1;
+	}
+	if (toResolve.length > 0) {
+		const resolveTargets = JSON.stringify(
+			toResolve.map((r) => ({ id: r.id, audit_id: ulid() })),
+		);
+		stmts.push(
+			// Runs after the approval UPDATE, so newly approved rows now have
+			// status = 'approved' while concurrently deleted/spammed rows do not.
+			db
+				.prepare(
+					`INSERT INTO audit_log
+					   (id, admin_id, action, target_kind, target_id, reason, meta, created_at)
+					 SELECT t.value ->> 'audit_id', ?1, 'report.resolve', 'comment', c.id, NULL,
+					        json_object('batch', 1), ?2
+					   FROM json_each(?3) t JOIN comments c ON c.id = t.value ->> 'id'
+					  WHERE c.status = 'approved'
+					    AND EXISTS (
+					      SELECT 1 FROM reports r
+					       WHERE r.comment_id = c.id AND r.status = 'open'
+					    )`,
+				)
+				.bind(audit.adminId, now, resolveTargets),
+			db
+				.prepare(
+					`UPDATE reports SET status = 'resolved'
+					  WHERE comment_id IN (SELECT value ->> 'id' FROM json_each(?1))
+					    AND status = 'open'
+					    AND EXISTS (
+					      SELECT 1 FROM comments c
+					       WHERE c.id = reports.comment_id AND c.status = 'approved'
+					    )
+					RETURNING comment_id`,
+				)
+				.bind(resolveTargets),
+		);
+		resolveUpdateIdx = stmts.length - 1;
+	}
+	const results = await db.batch(stmts);
+	const approvedIds = new Set(
+		approveUpdateIdx >= 0
+			? ((results[approveUpdateIdx]?.results ?? []) as { id: string }[]).map(
+					(r) => r.id,
+				)
+			: [],
+	);
+	const resolvedSet = new Set(
+		resolveUpdateIdx >= 0
+			? (
+					(results[resolveUpdateIdx]?.results ?? []) as { comment_id: string }[]
+				).map((r) => r.comment_id)
+			: [],
+	);
+	const changed = toApprove
+		.filter((r) => approvedIds.has(r.id))
+		.map(({ id, post_slug, user_id }) => ({ id, post_slug, user_id }));
+	const resolvedReports = toResolve
+		.filter((r) => resolvedSet.has(r.id))
+		.map((r) => r.id);
+	const unchanged = rows
+		.filter((r) => !approvedIds.has(r.id) && !resolvedSet.has(r.id))
+		.map((r) => r.id);
+	return { changed, resolvedReports, unchanged };
 };
 
 // ---------------------------------------------------------------------------

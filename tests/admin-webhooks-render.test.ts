@@ -114,7 +114,7 @@ describe("renderWebhooksList", () => {
 			{ active: false, url: "" },
 		);
 		expect(html).toContain(
-			`<span class="pill" :class="enabled ? 'approved' : 'spam'" x-text="enabled ? 'enabled' : 'disabled'">disabled</span>`,
+			`<span class="pill" :class="statusClass" x-text="statusText">disabled</span>`,
 		);
 		expect(html).not.toContain(
 			'<template x-if="enabled"><span class="pill spam">disabled</span>',
@@ -126,12 +126,9 @@ describe("renderWebhookForm", () => {
 	it("uses the create action and POST when endpoint is null", () => {
 		const html = renderWebhookForm({ endpoint: null, error: null });
 		expect(html).toContain(">Add webhook endpoint<");
-		// x-data attribute is HTML-escaped, so literal quotes become &quot;, and
-		// jsLiteralRaw unicode-escapes each `/` before that.
-		expect(html).toContain(
-			"&quot;\\u002fadmin\\u002fapi\\u002fwebhooks&quot;",
-		);
-		expect(html).toContain("&quot;POST&quot;");
+		expect(html).toContain('x-data="webhookForm"');
+		expect(html).toContain("&quot;action&quot;:&quot;/admin/api/webhooks&quot;");
+		expect(html).toContain("&quot;method&quot;:&quot;POST&quot;");
 		expect(html).toContain(">Create endpoint<");
 	});
 
@@ -139,12 +136,8 @@ describe("renderWebhookForm", () => {
 		const e = makeEndpoint();
 		const html = renderWebhookForm({ endpoint: e, error: null });
 		expect(html).toContain(">Edit webhook endpoint<");
-		// The "back to webhooks" link and Edit href keep the plain path; the
-		// fetch target inside x-data is a JS literal, so its slashes are escaped.
-		expect(html).toContain(
-			`&quot;\\u002fadmin\\u002fapi\\u002fwebhooks\\u002f${e.id}&quot;`,
-		);
-		expect(html).toContain("&quot;PATCH&quot;");
+		expect(html).toContain(`&quot;action&quot;:&quot;/admin/api/webhooks/${e.id}&quot;`);
+		expect(html).toContain("&quot;method&quot;:&quot;PATCH&quot;");
 		expect(html).toContain(">Save changes<");
 	});
 
@@ -162,8 +155,8 @@ describe("renderWebhookForm", () => {
 		expect(html).toContain("HMAC secret:");
 		expect(html).toContain('name="clear_secret"');
 		expect(html).toContain('x-show="rotate"');
-		expect(html).toContain(':disabled="!rotate"');
-		expect(html).toContain("if (!rotate) { secretInput = ''; showSecret = false; }");
+		expect(html).toContain(':disabled="notRotate"');
+		expect(html).toContain('@change="onClearSecretChange"');
 	});
 
 	it("offers a plain write-only secret field with no secret stored", () => {
@@ -171,17 +164,15 @@ describe("renderWebhookForm", () => {
 			endpoint: makeEndpoint({ secret: null }),
 			error: null,
 		});
-		expect(html).toContain(":type=\"showSecret ? 'text' : 'password'\" name=\"secret\"");
-		expect(html).toContain("@click=\"genSecret()\"");
+		expect(html).toContain(':type="secretFieldType" name="secret"');
+		expect(html).toContain('@click="genSecret"');
 		expect(html).not.toContain('name="clear_secret"');
 	});
 
-	it("omits secret from the body when the field is left blank", () => {
-		// The submit handler must distinguish blank (keep) from cleared (remove);
-		// a `secret: form.get('secret') || null` would unsign on every edit.
-		const html = renderWebhookForm({ endpoint: makeEndpoint(), error: null });
-		expect(html).not.toMatch(/secret: form.get\(&#39;secret&#39;\) \|\| null/);
-		expect(html).toContain("if (form.get(&#39;clear_secret&#39;)) body.secret = null;");
+	it("uses a single unified error element and webhookForm component", () => {
+		const html = renderWebhookForm({ endpoint: makeEndpoint(), error: "bad url" });
+		expect(html.match(/x-text="error"/g)).toHaveLength(1);
+		expect(html).toContain("&quot;error&quot;:&quot;bad url&quot;");
 	});
 
 	it("renders all known events as checkboxes", () => {

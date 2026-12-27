@@ -94,7 +94,11 @@ describe("/admin/api/saved-replies", () => {
 			id,
 		]);
 
-		// Peer moderator sees shared reply but cannot edit or delete it.
+		// Peer moderator sees shared reply in the list, gets 403 on edit page and mutations.
+		const modEditPage = await request(`/admin/saved-replies/${id}`, {
+			sid: MOD2_SID,
+		});
+		expect(modEditPage.status).toBe(403);
 		const modEdit = await request(`/admin/api/saved-replies/${id}`, {
 			method: "PATCH",
 			body: { title: "Hijacked", body_md: "x", scope: "shared" },

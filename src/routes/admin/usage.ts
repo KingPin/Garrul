@@ -11,6 +11,7 @@ import {
 	peekUsageSnapshot,
 	verifyToken,
 } from "../../lib/cf-usage";
+import { log } from "../../lib/log";
 import { peekCachedLatestVersion } from "../../lib/version-check";
 import { adminRouter, renderPage, requireAdmin } from "./middleware";
 
@@ -59,8 +60,16 @@ usageRoutes.get("/usage", async (c) => {
 			renderPage(c, "Usage", renderUsageDashboard(snapshot, byHost), user, updateInfo),
 		);
 	} catch (err) {
+		const ref = Math.random().toString(36).slice(2, 10);
+		log.error("admin_usage_fetch_failed", { ref, error: String(err) });
 		return c.html(
-			renderPage(c, "Usage", renderUsageTokenError(String(err), byHost), user, updateInfo),
+			renderPage(
+				c,
+				"Usage",
+				renderUsageTokenError(`Cloudflare API request failed (ref: ${ref})`, byHost),
+				user,
+				updateInfo,
+			),
 		);
 	}
 });
@@ -92,6 +101,8 @@ usageRoutes.post("/api/usage/refresh", async (c) => {
 				503,
 			);
 		}
-		return c.json({ error: String(err) }, 502);
+		const ref = Math.random().toString(36).slice(2, 10);
+		log.error("admin_usage_refresh_failed", { ref, error: String(err) });
+		return c.json({ error: "upstream_error", message: `Cloudflare API request failed (ref: ${ref})` }, 502);
 	}
 });

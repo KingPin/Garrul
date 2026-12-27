@@ -1,5 +1,5 @@
 import type { User, UserRole } from "../../db/queries";
-import { escapeHtml, jsLiteral } from "../escape";
+import { dataConfig, escapeHtml, formatTime } from "../escape";
 
 export type UsersFilters = {
 	q: string;
@@ -33,6 +33,7 @@ const USER_PROVIDERS: ReadonlyArray<{ value: string; label: string }> = [
 	{ value: "x", label: "x" },
 	{ value: "discord", label: "discord" },
 	{ value: "anon", label: "anon" },
+	{ value: "owner", label: "owner" },
 ];
 
 export const renderUsers = (
@@ -53,36 +54,39 @@ export const renderUsers = (
 	};
 	const rowsHtml = rows.length
 		? rows
-				.map(
-					(u) => {
-						const isSelf = viewerId !== "" && u.id === viewerId;
-						const banWarn =
-							u.provider === "anon"
-								? "Ban this anonymous user? This blocks their hashed IP (the whole network egress) — behind shared IPs/CGNAT it can also block bystanders. Continue?"
-								: "Ban this user? They will no longer be able to comment. Continue?";
-						const banBtn = isSelf
-							? ""
-							: `<template x-if="!banned">
-      <button :disabled="busy" class="bad" @click="if (confirm(${jsLiteral(banWarn)})) { busy=true; setBanned(${jsLiteral(u.id)}, true).then(()=>{banned=true; $dispatch('toast',{text:'User banned'})}).catch(e=>$dispatch('toast',{text:e.message||'Action failed',kind:'bad'})).finally(()=>busy=false) }">Ban</button>
+				.map((u) => {
+					const isSelf = viewerId !== "" && u.id === viewerId;
+					const banWarn =
+						u.provider === "anon"
+							? "Ban this anonymous user? This blocks their hashed IP (the whole network egress) — behind shared IPs/CGNAT it can also block bystanders. Continue?"
+							: "Ban this user? They will no longer be able to comment. Continue?";
+					const cfg = dataConfig({
+						id: u.id,
+						banned: Boolean(u.is_banned),
+						warning: banWarn,
+					});
+					const banBtn = isSelf
+						? ""
+						: `<template x-if="notBanned">
+      <button type="button" :disabled="busy" class="bad" @click="ban">Ban</button>
     </template>`;
-						return `
-<tr x-data="{ busy: false, banned: ${u.is_banned} }">
+					return `
+<tr x-data="userRow" data-config="${cfg}">
   <td>
     <div><a href="/admin/users/${escapeHtml(u.id)}">${escapeHtml(u.name)}</a> ${rolePill(u)}
-      <span x-show="banned" class="pill banned">banned</span></div>
+      <span x-show="banned"${u.is_banned ? "" : " x-cloak"} class="pill banned">banned</span></div>
     <div class="muted">${escapeHtml(u.email ?? "—")}</div>
   </td>
   <td>${escapeHtml(u.provider)}</td>
-  <td class="muted">${new Date(u.created_at).toISOString().slice(0, 10)}</td>
+  <td class="muted">${formatTime(u.created_at)}</td>
   <td class="actions">
     ${banBtn}
     <template x-if="banned">
-      <button :disabled="busy" @click="busy=true; setBanned(${jsLiteral(u.id)}, false).then(()=>{banned=false; $dispatch('toast',{text:'User unbanned'})}).catch(e=>$dispatch('toast',{text:e.message||'Action failed',kind:'bad'})).finally(()=>busy=false)">Unban</button>
+      <button type="button" :disabled="busy" @click="unban">Unban</button>
     </template>
   </td>
 </tr>`;
-					},
-				)
+				})
 				.join("")
 		: `<tr><td colspan="4" class="muted">No users match.</td></tr>`;
 
@@ -116,24 +120,16 @@ export const renderUsers = (
 	const hasFilters = Boolean(f.q || f.role || f.banned || f.provider);
 
 	return `
-<div class="card" x-data="{
-  setBanned(id, banned) {
-    return fetch('/admin/api/users/' + id, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ banned }),
-    }).then(async r => {
-      this.checkAuth(r);
-      const j = await r.json().catch(() => ({}));
-      if (!r.ok) throw new Error(j.error || ('action failed: ' + r.status));
-    });
-  }
-}">
-  <form class="filter-bar" method="get" action="/admin/users">
-    <input type="text" name="q" placeholder="search name or email" value="${escapeHtml(f.q)}">
-    <select name="role">${roleOptions}</select>
-    <select name="banned">${bannedOptions}</select>
-    <select name="provider">${providerOptions}</select>
+<div class="card">
+  <form class="filter-bar queue-filters" method="get" action="/admin/users">
+    <label class="filter-search">Search name or email
+      <input type="text" name="q" placeholder="search name or email" value="${escapeHtml(f.q)}"></label>
+    <label>Role
+      <select name="role">${roleOptions}</select></label>
+    <label>Ban status
+      <select name="banned">${bannedOptions}</select></label>
+    <label>Provider
+      <select name="provider">${providerOptions}</select></label>
     <button type="submit">Search</button>
     ${hasFilters ? '<a href="/admin/users">clear</a>' : ""}
   </form>

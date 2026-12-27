@@ -26,6 +26,7 @@ import { runCusdisImport } from "../../lib/import/cusdis";
 import { runDisqusImport } from "../../lib/import/disqus";
 import { runIssoImport } from "../../lib/import/isso";
 import { runRemark42Import } from "../../lib/import/remark42";
+import { log } from "../../lib/log";
 import { loadNumbers } from "../../lib/settings";
 import { bustSiteFeeds, bustTreeCache } from "../../lib/tree-cache";
 import { imageOriginFor } from "../../lib/uploads";
@@ -250,6 +251,19 @@ type ImportSpec = {
 	) => Promise<ImportPlan>;
 };
 
+const SAFE_IMPORT_ERR_RE =
+	/^(?:could not gunzip import:|(?:isso|comentario|commento|disqus|cusdis|remark42)\b)/i;
+
+const sanitizeImportError = (err: unknown, action: string): string => {
+	const msg = err instanceof Error ? err.message : String(err);
+	if (SAFE_IMPORT_ERR_RE.test(msg) && !/D1_ERROR|SQLITE/i.test(msg)) {
+		return msg;
+	}
+	const ref = Math.random().toString(36).slice(2, 10);
+	log.error("admin_import_failed", { action, ref, error: msg });
+	return `internal_error (ref: ${ref})`;
+};
+
 const handleImport = async (c: Ctx, spec: ImportSpec): Promise<Response> => {
 	const user = await requireAdmin(c);
 	if (user instanceof Response) return user;
@@ -312,7 +326,7 @@ const handleImport = async (c: Ctx, spec: ImportSpec): Promise<Response> => {
 		});
 		return c.json({ ok: true, dry_run: dryRun, plan });
 	} catch (err) {
-		return c.json({ error: `import_failed:${(err as Error).message}` }, 400);
+		return c.json({ error: `import_failed:${sanitizeImportError(err, spec.action)}` }, 400);
 	}
 };
 

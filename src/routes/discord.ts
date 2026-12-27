@@ -9,6 +9,7 @@
  */
 import { Hono } from "hono";
 import {
+	adminInsertAudit,
 	countOpenReportsByComment,
 	getComment,
 	getUser,
@@ -16,6 +17,7 @@ import {
 	type SavedReply,
 	upsertDiscordLink,
 } from "../db/queries";
+import { isActiveUser } from "../lib/active-user";
 import type { Bindings } from "../index";
 import {
 	buttonRows,
@@ -534,7 +536,16 @@ const handleLink = async (ctx: Ctx, i: DiscordInteraction, guildId: string, uid:
 	const userId = await consumeLinkToken(ctx.env.OAUTH_STATE, "dc", code.trim());
 	const user = userId ? await getUser(ctx.env.DB, userId) : null;
 	if (!user) return ephemeral(MSG.badCode);
+	if (!isActiveUser(user) || (user.role !== "mod" && user.role !== "admin")) {
+		return ephemeral(MSG.noAccess);
+	}
 	await upsertDiscordLink(ctx.env.DB, { discord_user_id: uid, user_id: user.id });
+	await adminInsertAudit(ctx.env.DB, {
+		admin_id: user.id,
+		action: "discord.link",
+		target_kind: "user",
+		target_id: user.id,
+	});
 	return ephemeral(`Linked to ${escapeDiscordMentions(user.name)}.`);
 };
 
@@ -603,6 +614,7 @@ const handleCommand = async (ctx: Ctx, i: DiscordInteraction, actor: OpActor): P
 			);
 		}
 		case "user": {
+			if (actor.role !== "admin") return ephemeral(MSG.noAccess);
 			if (!arg) return ephemeral("Usage: /user <id>");
 			const r = await readUser(env, arg);
 			if (!r) return ephemeral("No such user.");

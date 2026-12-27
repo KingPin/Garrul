@@ -17,7 +17,7 @@ import type {
 import { identiconSvg } from "../../lib/identicon";
 import { publicBaseUrl } from "../../lib/public-base";
 import { barChartSvg } from "../charts";
-import { escapeHtml } from "../escape";
+import { escapeHtml, isHttpsUrl } from "../escape";
 
 export type DashboardData = {
 	stats: AdminStats;
@@ -62,13 +62,13 @@ const topCommentersList = (
 		return '<li class="muted">No approved comments yet.</li>';
 	return commenters
 		.map((u) => {
-			const avatar = u.avatar_url
+			const avatar = isHttpsUrl(u.avatar_url)
 				? `<img class="author-avatar" src="${escapeHtml(u.avatar_url)}" alt="" width="20" height="20">`
-				: `<span class="author-avatar" style="width:20px;height:20px">${identiconSvg(u.user_id, 20)}</span>`;
+				: `<span class="author-avatar avatar-20">${identiconSvg(u.user_id, 20)}</span>`;
 			const inner = `${avatar}${escapeHtml(u.name)}`;
 			const author = isAdmin
-				? `<a href="/admin/users/${escapeHtml(u.user_id)}" style="display:inline-flex;gap:0.4rem;align-items:center">${inner}</a>`
-				: `<span style="display:inline-flex;gap:0.4rem;align-items:center">${inner}</span>`;
+				? `<a class="inline-check-gap" href="/admin/users/${escapeHtml(u.user_id)}">${inner}</a>`
+				: `<span class="inline-check-gap">${inner}</span>`;
 			return `<li>${author} <span class="muted">· ${u.count}</span></li>`;
 		})
 		.join("");
@@ -110,7 +110,7 @@ const byHostPanel = (rows: CommentsByHostRow[]): string => {
 		})
 		.join("");
 	const more = overflow > 0
-		? `<div class="muted" style="font-size:0.85em;margin-top:0.4rem">…and ${overflow} more domain${overflow === 1 ? "" : "s"}</div>`
+		? `<div class="muted fs-md mt-2">…and ${overflow} more domain${overflow === 1 ? "" : "s"}</div>`
 		: "";
 	return `
 <div class="card">
@@ -125,41 +125,29 @@ const byHostPanel = (rows: CommentsByHostRow[]): string => {
 </div>`;
 };
 
-// Best-effort public origin for the embed snippet. PUBLIC_BASE_URL is the
-// operator-configured canonical URL of this Worker; if it's unset (e.g. a
-// fresh dev instance) we fall back to a clearly-placeholder host so the
-// snippet still reads correctly and the operator knows what to replace.
-const embedOrigin = (env: Bindings): string => {
-	return publicBaseUrl(env) ?? "https://comments.example.com";
-};
+const embedOrigin = (env: Bindings): string =>
+	publicBaseUrl(env) ?? "https://comments.example.com";
 
 const embedCard = (env: Bindings, collapsed = false): string => {
 	const origin = escapeHtml(embedOrigin(env));
-	// The snippet is shown verbatim AND copied from $refs.embed.textContent,
-	// so it must be valid host markup with entities the browser decodes back
-	// to real characters on copy. data-slug is a placeholder the operator
-	// swaps per page.
 	const snippet = `&lt;div id="garrul" data-slug="YOUR_PAGE_SLUG" data-api="${origin}"&gt;&lt;/div&gt;
 &lt;script src="${origin}/embed.js" defer&gt;&lt;/script&gt;`;
 	const inner = `
   <div class="card-head">
     ${collapsed ? "" : "<h3>Embed on your site</h3>"}
-    <button class="btn btn-secondary"
-            @click="navigator.clipboard && navigator.clipboard.writeText($refs.embed.textContent).then(
-              () => $dispatch('toast', { text: 'Embed code copied' }),
-              () => $dispatch('toast', { text: 'Copy failed', kind: 'bad' }))">Copy</button>
+    <button type="button" class="btn btn-secondary" @click="copy">Copy</button>
   </div>
   <p class="muted">Paste this where comments should appear. Set <code>data-slug</code> to a stable per-page id.</p>
   <pre class="embed-snippet" x-ref="embed"><code>${snippet}</code></pre>
   <p class="muted">Want a different look? The <a href="https://garrul.com/theme" target="_blank" rel="noopener">theme builder</a> previews presets and colors on the real widget and hands you the snippet to paste next to this one.</p>`;
 	if (collapsed) {
 		return `
-<details class="card" x-data>
-  <summary style="cursor:pointer;font-weight:600">Embed on your site</summary>
-  <div style="margin-top:0.75rem">${inner}</div>
+<details class="card" x-data="embedCopy">
+  <summary class="cursor-pointer fw-bold">Embed on your site</summary>
+  <div class="mt-3">${inner}</div>
 </details>`;
 	}
-	return `<div class="card" x-data>${inner}</div>`;
+	return `<div class="card" x-data="embedCopy">${inner}</div>`;
 };
 
 export const renderDashboard = (
@@ -193,7 +181,7 @@ export const renderDashboard = (
     ${usersTile}
     ${bannedTile}
     <div class="stat">
-      <div class="v" style="font-size:1.1rem">${oldestPendingCell(oldest_pending)}</div>
+      <div class="v fs-lg">${oldestPendingCell(oldest_pending)}</div>
       <div class="l">oldest pending</div>
     </div>
     <div class="stat">
@@ -208,7 +196,7 @@ ${hasComments ? "" : embedCard(env, false)}
 
 <div class="card">
   <h3>Comments per day (last 30 days)</h3>
-  <p class="muted" style="margin:-0.4rem 0 0.6rem;font-size:0.8rem">Comments received each day. Hover a bar for the exact date and count.</p>
+  <p class="muted chart-lead">Comments received each day. Hover a bar for the exact date and count.</p>
   ${barChartSvg(timeline)}
 </div>
 

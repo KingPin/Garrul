@@ -12,7 +12,7 @@
  * keeps the admin bundle thin and the page renderable without
  * client-side execution.
  */
-import { escapeHtml } from "../escape";
+import { escapeHtml, formatTime } from "../escape";
 import type { Panel, UsageSnapshot } from "../../lib/cf-usage";
 import type { CommentsByHostRow } from "../../db/queries";
 
@@ -32,14 +32,14 @@ const fmt = (n: number): string => n.toLocaleString("en-US");
 const pct = (used: number, ceiling: number): number =>
 	ceiling === 0 ? 0 : Math.min(100, (used / ceiling) * 100);
 
-const barColor = (p: number): string =>
-	p >= 90 ? "var(--bad)" : p >= 75 ? "var(--warn)" : "var(--ok)";
+const barClass = (p: number): string =>
+	p >= 90 ? "bar-bad" : p >= 75 ? "bar-warn" : "bar-ok";
 
 // Single-bar SVG with the ceiling tick. Width is fluid via viewBox so
 // it scales inside the card.
 const usageBar = (used: number, ceiling: number, label: string): string => {
 	const p = pct(used, ceiling);
-	const c = barColor(p);
+	const c = barClass(p);
 	return `
 <div class="usage-row">
   <div class="usage-label">
@@ -47,17 +47,17 @@ const usageBar = (used: number, ceiling: number, label: string): string => {
     <span class="muted">${fmt(used)} / ${fmt(ceiling)}</span>
   </div>
   <svg viewBox="0 0 200 14" preserveAspectRatio="none"
-       style="width:100%;height:14px;background:var(--surface-2);border-radius:3px"
+       class="usage-bar-svg"
        role="img" aria-label="${escapeHtml(`${label}: ${p.toFixed(1)}%`)}">
-    <rect x="0" y="0" width="${p * 2}" height="14" fill="${c}"/>
+    <rect x="0" y="0" width="${p * 2}" height="14" class="${c}"/>
   </svg>
-  <div class="muted" style="font-size:0.75rem">${p.toFixed(1)}% of free-tier ceiling</div>
+  <div class="muted fs-xs">${p.toFixed(1)}% of free-tier ceiling</div>
 </div>`;
 };
 
 const panelError = (label: string, err: string): string => `
 <div class="card">
-  <h3 style="margin-top:0">${escapeHtml(label)}</h3>
+  <h3 class="mt-0">${escapeHtml(label)}</h3>
   <p class="muted">Couldn't fetch this metric: <code>${escapeHtml(err)}</code></p>
 </div>`;
 
@@ -67,9 +67,9 @@ const workersPanel = (
 	if (!w.ok) return panelError("Workers", w.error);
 	return `
 <div class="card">
-  <h3 style="margin-top:0">Workers requests</h3>
+  <h3 class="mt-0">Workers requests</h3>
   ${usageBar(w.data.today, LIMITS.workers_requests_per_day, "Today")}
-  <p class="muted" style="margin-top:0.6rem">
+  <p class="muted mt-2">
     Last 30 days: <strong>${fmt(w.data.last30d)}</strong> total requests.
   </p>
 </div>`;
@@ -85,10 +85,10 @@ const d1Panel = (
 	if (!d.ok) return panelError("D1", d.error);
 	return `
 <div class="card">
-  <h3 style="margin-top:0">D1 database</h3>
+  <h3 class="mt-0">D1 database</h3>
   ${usageBar(d.data.reads_today, LIMITS.d1_reads_per_day, "Row reads (today)")}
   ${usageBar(d.data.writes_today, LIMITS.d1_writes_per_day, "Row writes (today)")}
-  <p class="muted" style="font-size:0.8rem;margin-top:0.6rem">
+  <p class="muted fs-sm mt-2">
     Storage size is not exposed via the analytics API — check the
     <a href="https://dash.cloudflare.com" target="_blank" rel="noopener">Cloudflare dashboard</a>
     for current consumption (free-tier ceiling: ${fmt(LIMITS.d1_storage_bytes / 1024 / 1024 / 1024)} GB).
@@ -106,10 +106,10 @@ const kvPanel = (
 	if (!k.ok) return panelError("KV", k.error);
 	return `
 <div class="card">
-  <h3 style="margin-top:0">KV namespaces</h3>
+  <h3 class="mt-0">KV namespaces</h3>
   ${usageBar(k.data.reads_today, LIMITS.kv_reads_per_day, "Reads (today)")}
   ${usageBar(k.data.writes_today, LIMITS.kv_writes_per_day, "Writes (today)")}
-  <p class="muted" style="font-size:0.8rem;margin-top:0.6rem">
+  <p class="muted fs-sm mt-2">
     Includes every KV namespace on the account. Garrul uses three:
     <code>SESSIONS</code>, <code>OAUTH_STATE</code>, <code>TREE_CACHE</code>.
   </p>
@@ -127,10 +127,10 @@ const aiPanel = (
 		: "No Workers AI calls today.";
 	return `
 <div class="card">
-  <h3 style="margin-top:0">Workers AI</h3>
+  <h3 class="mt-0">Workers AI</h3>
   ${usageBar(Math.round(neurons), LIMITS.ai_neurons_per_day, "Neurons (today)")}
-  <p class="muted" style="margin-top:0.6rem">${avg}</p>
-  <p class="muted" style="font-size:0.8rem;margin-top:0.6rem">
+  <p class="muted mt-2">${avg}</p>
+  <p class="muted fs-sm mt-2">
     Includes every Worker on the account. Garrul calls Workers AI once per
     new comment when <code>SPAM_PROVIDER</code> is <code>workers-ai</code>.
     Both Workers plans include 10,000 neurons a day (reset 00:00 UTC). On the
@@ -158,15 +158,15 @@ const byHostPanel = (rows: CommentsByHostRow[]): string => {
 		})
 		.join("");
 	const more = overflow > 0
-		? `<div class="muted" style="font-size:0.85em;margin-top:0.4rem">…and ${overflow} more domain${overflow === 1 ? "" : "s"}</div>`
+		? `<div class="muted fs-md mt-2">…and ${overflow} more domain${overflow === 1 ? "" : "s"}</div>`
 		: "";
 	return `
 <div class="card">
-  <h3 style="margin-top:0">Comments by domain</h3>
-  <table>
+  <h3 class="mt-0">Comments by domain</h3>
+  <div class="table-wrap"><table>
     <thead><tr><th>Host</th><th>Total</th><th>Spam %</th></tr></thead>
     <tbody>${trs}</tbody>
-  </table>
+  </table></div>
   ${more}
 </div>`;
 };
@@ -175,43 +175,20 @@ export const renderUsageDashboard = (
 	snapshot: UsageSnapshot,
 	byHost: CommentsByHostRow[] = [],
 ): string => {
-	const asOf = new Date(snapshot.asOf).toISOString().replace("T", " ").slice(0, 16);
 	// A snapshot cached before the AI panel shipped has no `ai` for up to 5 minutes.
 	const ai = snapshot.ai ? aiPanel(snapshot.ai) : "";
 	return `
 <div class="card">
-  <div class="card-head" x-data="{
-    busy: false,
-    async refresh() {
-      if (this.busy) return;
-      this.busy = true;
-      try {
-        const r = await fetch('/admin/api/usage/refresh', {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: '{}',
-        });
-        this.checkAuth(r);
-        if (!r.ok) {
-          const j = await r.json().catch(() => ({}));
-          throw new Error(j.message || j.error || ('Refresh failed: ' + r.status));
-        }
-        location.reload();
-      } catch (e) {
-        this.$dispatch('toast', { text: e.message || 'Refresh failed', kind: 'bad' });
-        this.busy = false;
-      }
-    }
-  }">
-    <h2 style="margin-top:0">Cloudflare usage</h2>
-    <button type="button" class="btn" :disabled="busy" @click="refresh()">
+  <div class="card-head" x-data="usageRefresh">
+    <h2 class="mt-0">Cloudflare usage</h2>
+    <button type="button" class="btn" :disabled="busy" @click="refresh">
       <span x-show="!busy">Refresh</span>
-      <span x-show="busy">Refreshing…</span>
+      <span x-show="busy" x-cloak>Refreshing…</span>
     </button>
   </div>
   <p class="muted">
     Live counters from Cloudflare's GraphQL Analytics API.
-    Cached for 5 minutes (snapshot: <code>${escapeHtml(asOf)} UTC</code>).
+    Cached for 5 minutes (snapshot: ${formatTime(snapshot.asOf)}).
     Free-tier ceilings shown next to each bar; bars turn yellow at 75%
     and red at 90%.
   </p>
@@ -225,7 +202,7 @@ ${byHostPanel(byHost)}`;
 
 export const renderUsageSetup = (byHost: CommentsByHostRow[] = []): string => `
 <div class="card">
-  <h2 style="margin-top:0">Cloudflare usage — not configured</h2>
+  <h2 class="mt-0">Cloudflare usage — not configured</h2>
   <p>
     This page surfaces today's Workers, D1, KV and Workers AI usage against the
     free-tier ceilings so you can see headroom before you hit a limit.
@@ -271,7 +248,7 @@ export const renderUsageTokenError = (
 	byHost: CommentsByHostRow[] = [],
 ): string => `
 <div class="card">
-  <h2 style="margin-top:0">Cloudflare usage — token error</h2>
+  <h2 class="mt-0">Cloudflare usage — token error</h2>
   <p>
     The <code>CF_API_TOKEN</code> currently configured did not validate.
     Cloudflare's verify endpoint returned: <code>${escapeHtml(error)}</code>.

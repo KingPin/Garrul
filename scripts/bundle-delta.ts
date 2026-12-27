@@ -63,6 +63,9 @@ const measure = (checkout: string): number => {
 	if (existsSync(join(checkout, "scripts/build-styles.ts"))) {
 		run("scripts/build-styles.ts");
 	}
+	if (existsSync(join(checkout, "scripts/build-alpine.ts"))) {
+		run("scripts/build-alpine.ts");
+	}
 	run("scripts/build-embed.ts");
 	return gzipSync(readFileSync(join(checkout, "dist/embed.js")), {
 		level: 9,

@@ -669,9 +669,8 @@ describe("POST /admin/api/comments/:id/reply — as_staff", () => {
 	});
 
 	it("composer starts with the staff box checked and sends it", () => {
-		const html = replyComposer({ commentIdExpr: "'c1'", modName: "Mod" });
-		expect(html).toContain("asStaff: true");
+		const html = replyComposer({ commentId: "c1", modName: "Mod" });
+		expect(html).toContain('x-data="replyComposer"');
 		expect(html).toContain('x-model="asStaff"');
-		expect(html).toContain("as_staff: this.asStaff");
 	});
 });

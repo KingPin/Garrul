@@ -58,11 +58,33 @@ describe("admin telegram link", () => {
 			ok: true,
 			removed: true,
 		});
-		expect(audits().map((a) => a.action)).toEqual(["telegram.unlink"]);
+		expect(audits().map((a) => a.action)).toEqual([
+			"telegram.digest",
+			"telegram.digest",
+			"telegram.unlink",
+		]);
 	});
 
-	it("is admin-only", async () => {
-		const { request } = setup();
-		expect((await request("/admin/api/telegram/link", { method: "POST", sid: MOD_SID })).status).toBe(403);
+	it("lets mods self-link their own Telegram account while keeping Discord admin-only", async () => {
+		const { request, env, sqlite, kv } = setup();
+		await upsertTelegramLink(env.DB, { tg_user_id: "99", tg_chat_id: "888", user_id: ADMIN_ID });
+		const modRow = sqlite.prepare("SELECT id FROM users WHERE role = 'mod'").get() as { id: string };
+		const res = await request("/admin/api/telegram/link", { method: "POST", sid: MOD_SID });
+		expect(res.status).toBe(200);
+		const { code } = (await res.json()) as { code: string };
+		expect(code).toMatch(/^[0-9a-f]{48}$/);
+		const stored = JSON.parse([...kv.store.values()][0] ?? "{}");
+		expect(stored.user_id).toBe(modRow.id);
+		expect(stored.user_id).not.toBe(ADMIN_ID);
+		expect((await request("/admin/telegram", { sid: MOD_SID })).status).toBe(200);
+		// Mod unlinking only targets their own session user_id, never the admin's link.
+		expect(await (await request("/admin/api/telegram/link", { method: "DELETE", sid: MOD_SID })).json()).toEqual({
+			ok: true,
+			removed: false,
+		});
+		expect(sqlite.prepare("SELECT user_id FROM telegram_links WHERE user_id = ?").get(ADMIN_ID)).toEqual({
+			user_id: ADMIN_ID,
+		});
+		expect((await request("/admin/api/discord/link", { method: "POST", sid: MOD_SID })).status).toBe(403);
 	});
 });

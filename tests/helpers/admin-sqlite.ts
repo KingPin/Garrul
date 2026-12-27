@@ -32,8 +32,12 @@ export const makeD1 = (db: DatabaseSync): any => ({
 				return this;
 			},
 			async run() {
+				if (/\bRETURNING\b/i.test(sql) || /^\s*(SELECT|WITH|PRAGMA|EXPLAIN)\b/i.test(sql)) {
+					const results = stmt.all(...(bound as never[]));
+					return { success: true, results, meta: { changes: results.length } };
+				}
 				const r = stmt.run(...(bound as never[]));
-				return { success: true, meta: { changes: r.changes } };
+				return { success: true, results: [], meta: { changes: r.changes } };
 			},
 			async first() {
 				return stmt.get(...(bound as never[])) ?? null;

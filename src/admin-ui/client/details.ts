@@ -1,0 +1,338 @@
+/**
+ * Comment-detail and user-detail Alpine components (`@alpinejs/csp`).
+ *
+ * Each page owns a single self-contained scope — zero detached cross-scope
+ * callbacks (prevents `this === undefined` in strict mode).
+ */
+import {
+	apiFetch,
+	apiFetchBlob,
+	confirmAction,
+	dispatchToast,
+	downloadBlob,
+	errMessage,
+	parseConfig,
+} from "./http";
+
+const COMMENT_ACTION_TOASTS: Record<string, string> = {
+	approve: "Approved",
+	approve_and_dismiss: "Kept & reports dismissed",
+	spam: "Marked as spam",
+	delete: "Deleted",
+	pin: "Pinned",
+	unpin: "Unpinned",
+	spam_thread: "Thread marked spam",
+};
+
+export const commentDetail = () => ({
+	$root: null as unknown as HTMLElement,
+	$dispatch: (_e: string, _d?: unknown) => {},
+	id: "",
+	authorId: "",
+	banWarning: "Ban this author? Continue?",
+	reason: "",
+	busy: false,
+	reportsBusy: false,
+	banBusy: false,
+	init() {
+		const cfg = parseConfig<{
+			id?: string;
+			authorId?: string;
+			banWarning?: string;
+		}>(this.$root);
+		this.id = cfg.id ?? "";
+		this.authorId = cfg.authorId ?? "";
+		if (cfg.banWarning) this.banWarning = cfg.banWarning;
+	},
+	async act(action: string) {
+		if (this.busy || !this.id || !action) return;
+		if (
+			action === "spam_thread" &&
+			!confirmAction("Mark this comment and every reply below it as spam?")
+		) {
+			return;
+		}
+		if (action === "delete" && !confirmAction("Delete this comment?")) {
+			return;
+		}
+		this.busy = true;
+		const trimmed = this.reason.trim();
+		const payload = trimmed ? { action, reason: trimmed } : { action };
+		try {
+			await apiFetch(
+				this,
+				`/admin/api/comments/${encodeURIComponent(this.id)}`,
+				{ method: "POST", body: JSON.stringify(payload) },
+			);
+			dispatchToast(this, COMMENT_ACTION_TOASTS[action] ?? `${action}d`);
+			setTimeout(() => location.reload(), 600);
+		} catch (e) {
+			const msg =
+				e instanceof Error && e.message === "too_many"
+					? "Thread too large (over 100 comments). Use bulk spam."
+					: errMessage(e);
+			dispatchToast(this, msg, "bad");
+		} finally {
+			this.busy = false;
+		}
+	},
+	actFromEl(e: Event) {
+		const btn = e.currentTarget as HTMLElement | null;
+		return this.act(btn?.dataset?.action ?? "");
+	},
+	async resolveReports() {
+		if (this.reportsBusy || !this.id) return;
+		this.reportsBusy = true;
+		const trimmed = this.reason.trim();
+		const payload = trimmed ? { reason: trimmed } : {};
+		try {
+			await apiFetch(
+				this,
+				`/admin/api/comments/${encodeURIComponent(this.id)}/reports/resolve`,
+				{ method: "POST", body: JSON.stringify(payload) },
+			);
+			dispatchToast(this, "Reports dismissed");
+			setTimeout(() => location.reload(), 600);
+		} catch (e) {
+			dispatchToast(this, errMessage(e), "bad");
+		} finally {
+			this.reportsBusy = false;
+		}
+	},
+	async banAuthor() {
+		if (this.banBusy || !this.authorId) return;
+		if (!confirmAction(this.banWarning)) return;
+		this.banBusy = true;
+		const trimmed = this.reason.trim();
+		try {
+			await apiFetch(
+				this,
+				`/admin/api/users/${encodeURIComponent(this.authorId)}`,
+				{
+					method: "POST",
+					body: JSON.stringify({
+						banned: true,
+						from_comment: this.id,
+						...(trimmed ? { reason: trimmed } : {}),
+					}),
+				},
+			);
+			dispatchToast(this, "Author banned");
+			setTimeout(() => location.reload(), 600);
+		} catch (e) {
+			dispatchToast(this, errMessage(e, "Ban failed"), "bad");
+		} finally {
+			this.banBusy = false;
+		}
+	},
+});
+
+export const ipSiblings = () => ({
+	open: false,
+	get chevron() {
+		return this.open ? "▼" : "▶";
+	},
+	toggle() {
+		this.open = !this.open;
+	},
+});
+
+export const userDetail = () => ({
+	$root: null as unknown as HTMLElement,
+	$dispatch: (_e: string, _d?: unknown) => {},
+	userId: "",
+	banned: false,
+	role: "user",
+	savedRole: "user",
+	viewerCanErase: false,
+	roleBusy: false,
+	banBusy: false,
+	banReason: "",
+	banWarning: "Ban this user? They will no longer be able to comment. Continue?",
+	eraseBusy: false,
+	eraseTyped: "",
+	eraseBodies: false,
+	eraseDone: false,
+	init() {
+		const cfg = parseConfig<{
+			userId?: string;
+			banned?: boolean;
+			role?: string;
+			viewerCanErase?: boolean;
+			banWarning?: string;
+		}>(this.$root);
+		this.userId = cfg.userId ?? "";
+		this.banned = Boolean(cfg.banned);
+		this.role = cfg.role ?? "user";
+		this.savedRole = this.role;
+		this.viewerCanErase = Boolean(cfg.viewerCanErase);
+		if (cfg.banWarning) this.banWarning = cfg.banWarning;
+	},
+	// Reactive to the server-persisted role (savedRole), not an unsaved choice.
+	get canErase() {
+		return this.viewerCanErase && this.savedRole !== "admin";
+	},
+	get isAdmin() {
+		return this.role === "admin";
+	},
+	get isMod() {
+		return this.role === "mod";
+	},
+	get isUser() {
+		return this.role === "user";
+	},
+	get notAdmin() {
+		return this.role !== "admin";
+	},
+	get notMod() {
+		return this.role !== "mod";
+	},
+	get notUser() {
+		return this.role !== "user";
+	},
+	get notBanned() {
+		return !this.banned;
+	},
+	get eraseInputDisabled() {
+		return this.eraseBusy || this.eraseDone;
+	},
+	get eraseConfirmDisabled() {
+		return this.eraseBusy || this.eraseDone || this.eraseTyped !== "ERASE";
+	},
+	async setBanned(banned: boolean, reason = "") {
+		if (this.banBusy || !this.userId) return;
+		this.banBusy = true;
+		try {
+			const j = await apiFetch<{ banned?: boolean }>(
+				this,
+				`/admin/api/users/${encodeURIComponent(this.userId)}`,
+				{
+					method: "POST",
+					body: JSON.stringify(reason ? { banned, reason } : { banned }),
+				},
+			);
+			this.banned = j.banned ?? banned;
+			if (this.banned) this.banReason = "";
+			dispatchToast(this, this.banned ? "User banned" : "User unbanned");
+		} catch (e) {
+			dispatchToast(this, errMessage(e), "bad");
+		} finally {
+			this.banBusy = false;
+		}
+	},
+	ban() {
+		if (!confirmAction(this.banWarning)) return;
+		return this.setBanned(true, this.banReason.trim());
+	},
+	unban() {
+		return this.setBanned(false, "");
+	},
+	async revokeSessions() {
+		if (this.banBusy || !this.userId) return;
+		this.banBusy = true;
+		try {
+			const j = await apiFetch<{ self?: boolean }>(
+				this,
+				`/admin/api/users/${encodeURIComponent(this.userId)}/revoke-sessions`,
+				{ method: "POST", body: "{}" },
+			);
+			dispatchToast(
+				this,
+				j.self
+					? "Signed out everywhere else — this session stays"
+					: "Signed out on every device",
+			);
+		} catch (e) {
+			dispatchToast(this, errMessage(e), "bad");
+		} finally {
+			this.banBusy = false;
+		}
+	},
+	async setRole(nextRole: string) {
+		if (this.roleBusy || !this.userId) return;
+		this.roleBusy = true;
+		try {
+			const j = await apiFetch<{ role?: string }>(
+				this,
+				`/admin/api/users/${encodeURIComponent(this.userId)}/role`,
+				{ method: "POST", body: JSON.stringify({ role: nextRole }) },
+			);
+			const persisted = j.role ?? nextRole;
+			this.role = persisted;
+			this.savedRole = persisted;
+			dispatchToast(this, `Role updated to ${persisted}`);
+		} catch (e) {
+			dispatchToast(this, errMessage(e), "bad");
+		} finally {
+			this.roleBusy = false;
+		}
+	},
+	demote() {
+		return this.setRole("user");
+	},
+	makeMod() {
+		return this.setRole("mod");
+	},
+	makeAdmin() {
+		if (
+			!confirmAction(
+				"Grant full admin role to this user? They will have access to settings, users, and erasure.",
+			)
+		) {
+			return;
+		}
+		return this.setRole("admin");
+	},
+	async runErase() {
+		if (this.eraseConfirmDisabled || !this.userId) return;
+		this.eraseBusy = true;
+		try {
+			await apiFetch(
+				this,
+				`/admin/api/users/${encodeURIComponent(this.userId)}/erase`,
+				{
+					method: "POST",
+					body: JSON.stringify({
+						confirm: "ERASE",
+						redact_bodies: this.eraseBodies,
+					}),
+				},
+			);
+			this.eraseDone = true;
+			dispatchToast(this, "Personal data erased");
+		} catch (e) {
+			dispatchToast(this, errMessage(e), "bad");
+		} finally {
+			this.eraseBusy = false;
+		}
+	},
+});
+
+export const userExport = () => ({
+	$root: null as unknown as HTMLElement,
+	$dispatch: (_e: string, _d?: unknown) => {},
+	userId: "",
+	filename: "garrul-export-user.json",
+	busy: false,
+	init() {
+		const cfg = parseConfig<{ userId?: string; filename?: string }>(this.$root);
+		this.userId = cfg.userId ?? "";
+		this.filename = cfg.filename ?? "garrul-export-user.json";
+	},
+	async download() {
+		if (this.busy || !this.userId) return;
+		this.busy = true;
+		try {
+			const blob = await apiFetchBlob(
+				this,
+				`/admin/api/users/${encodeURIComponent(this.userId)}/export`,
+				{ method: "POST", body: "{}" },
+			);
+			downloadBlob(blob, this.filename);
+		} catch (e) {
+			dispatchToast(this, errMessage(e, "Export failed"), "bad");
+		} finally {
+			this.busy = false;
+		}
+	},
+});

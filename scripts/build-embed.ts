@@ -218,9 +218,21 @@ if (frameEnv) {
 	);
 }
 
-const alpineVersion = JSON.parse(
-	readFileSync(join(ROOT, "node_modules/alpinejs/package.json"), "utf8"),
-).version;
+const adminAssetsSource = readFileSync(
+	join(ROOT, "src/admin-ui/alpine.bundled.ts"),
+	"utf8",
+);
+const adminJsPath =
+	/export const ADMIN_JS_PATH = ("[^"]+");/.exec(adminAssetsSource)?.[1];
+const adminCssPath =
+	/export const ADMIN_CSS_PATH = ("[^"]+");/.exec(adminAssetsSource)?.[1];
+if (!adminJsPath || !adminCssPath) {
+	throw new Error(
+		"[build-embed] missing ADMIN_JS_PATH/ADMIN_CSS_PATH in src/admin-ui/alpine.bundled.ts (run build:alpine first)",
+	);
+}
+const adminJsUrl = JSON.parse(adminJsPath) as string;
+const adminCssUrl = JSON.parse(adminCssPath) as string;
 
 writeFileSync(
 	join(PUBLIC_DIR, "_headers"),
@@ -241,7 +253,11 @@ writeFileSync(
 		"  Cache-Control: public, max-age=3600, s-maxage=86400",
 		"  X-Content-Type-Options: nosniff",
 		"",
-		`/admin/assets/alpine-${alpineVersion}.min.js`,
+		adminJsUrl,
+		"  Cache-Control: public, max-age=31536000, immutable",
+		"  X-Content-Type-Options: nosniff",
+		"",
+		adminCssUrl,
 		"  Cache-Control: public, max-age=31536000, immutable",
 		"  X-Content-Type-Options: nosniff",
 		"",

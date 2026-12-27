@@ -5,20 +5,15 @@ import {
 	REPO_NAME,
 	REPO_OWNER,
 } from "../../lib/version.gen";
-import { escapeHtml } from "../escape";
+import { escapeHtml, formatTime } from "../escape";
 
 const REPO_URL = `https://github.com/${REPO_OWNER}/${REPO_NAME}`;
 
-const formatDate = (iso: string): string => {
-	if (!iso) return "";
-	const d = new Date(iso);
-	if (Number.isNaN(d.getTime())) return "";
-	return d.toISOString().slice(0, 10);
-};
-
 const renderRelease = (r: ReleaseSummary): string => {
-	const date = formatDate(r.publishedAt);
-	const dateHtml = date ? `<span class="muted"> · ${escapeHtml(date)}</span>` : "";
+	const parsed = r.publishedAt ? Date.parse(r.publishedAt) : Number.NaN;
+	const dateHtml = Number.isFinite(parsed)
+		? `<span class="muted"> · ${formatTime(parsed)}</span>`
+		: "";
 	// Re-sanitize on read as well as cache-write so any stale/unexpected KV
 	// content cannot inject attributes into the admin DOM, and wrap with
 	// x-ignore so Alpine never walks release-note HTML.
