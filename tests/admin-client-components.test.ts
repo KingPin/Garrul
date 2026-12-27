@@ -523,3 +523,24 @@ describe("adminShell", () => {
 		expect(shell.theme).toBe("dark");
 	});
 });
+
+describe("replyComposer", () => {
+	it("ignores a DOM click Event passed by @click='send' and posts to commentId", async () => {
+		const calls: string[] = [];
+		globalThis.fetch = vi.fn(async (url: string | URL | Request) => {
+			calls.push(String(url));
+			return okJson({ ok: true });
+		}) as typeof fetch;
+
+		const rc = replyComposer();
+		rc.$root = makeRoot({ commentId: "01HCOMMENT123", presets: {} });
+		rc.$dispatch = () => {};
+		rc.init();
+		rc.body = "Moderator reply";
+		await (rc.send as unknown as (e: unknown) => Promise<void>)({
+			type: "click",
+			toString: () => "[object PointerEvent]",
+		});
+		expect(calls).toEqual(["/admin/api/comments/01HCOMMENT123/reply"]);
+	});
+});

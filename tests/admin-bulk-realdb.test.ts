@@ -234,22 +234,50 @@ describe("POST /admin/api/comments/bulk — delete keeps a hidden parent masked"
 		).toEqual({ status: "deleted", deleted_by: "author" });
 	});
 
-	it("approve_and_dismiss approves pending comments and resolves reports even on already-approved rows", async () => {
+	it("bulk restore revives legacy tombstones with deleted_by IS NULL while skipping author deletions", async () => {
+		const { h, bulk } = seeded(0);
+		h.sqlite.exec(
+			`INSERT INTO comments (id, post_slug, parent_id, user_id, body_md, body_html, status, deleted_by, created_at, depth)
+			 VALUES ('legacy-del', 'p', NULL, 'u1', 'old', '<p>old</p>', 'deleted', NULL, 1, 1),
+			        ('auth-del', 'p', NULL, 'u1', '', '', 'deleted', 'author', 2, 1)`,
+		);
+		const res = await bulk({ ids: ["legacy-del", "auth-del"], action: "restore" });
+		expect(res.status).toBe(200);
+		expect(await res.json()).toEqual({
+			ok: true,
+			status: "approved",
+			touched: ["legacy-del"],
+			unchanged: ["auth-del"],
+			resolved_reports: [],
+		});
+		expect(
+			h.sqlite.prepare("SELECT status, deleted_by FROM comments WHERE id = 'legacy-del'").get(),
+		).toEqual({ status: "approved", deleted_by: null });
+		expect(
+			h.sqlite.prepare("SELECT status, deleted_by FROM comments WHERE id = 'auth-del'").get(),
+		).toEqual({ status: "deleted", deleted_by: "author" });
+	});
+
+	it("approve_and_dismiss approves only pending comments and leaves spam/deleted rows untouched", async () => {
 		const { h, bulk } = seeded(0);
 		h.sqlite.exec(
 			`INSERT INTO comments (id, post_slug, parent_id, user_id, body_md, body_html, status, deleted_by, created_at, depth)
 			 VALUES ('rep-app', 'p', NULL, 'u1', 'ok', '<p>ok</p>', 'approved', NULL, 1, 1),
 			        ('rep-pen', 'p', NULL, 'u1', 'ok', '<p>ok</p>', 'pending', NULL, 2, 1),
-			        ('auth-del', 'p', NULL, 'u1', '', '', 'deleted', 'author', 3, 1)`,
+			        ('auth-del', 'p', NULL, 'u1', '', '', 'deleted', 'author', 3, 1),
+			        ('mod-del', 'p', NULL, 'u1', '', '', 'deleted', 'moderator', 4, 1),
+			        ('spam-row', 'p', NULL, 'u1', 'buy', '<p>buy</p>', 'spam', NULL, 5, 1)`,
 		);
 		h.sqlite.exec(
 			`INSERT INTO reports (id, comment_id, reporter_ip_hash, reason, status, created_at)
 			 VALUES ('r1', 'rep-app', 'h1', 'rude', 'open', 1),
 			        ('r2', 'rep-pen', 'h2', 'spam', 'open', 2),
-			        ('r3', 'auth-del', 'h3', 'old', 'open', 3)`,
+			        ('r3', 'auth-del', 'h3', 'old', 'open', 3),
+			        ('r4', 'mod-del', 'h4', 'old', 'open', 4),
+			        ('r5', 'spam-row', 'h5', 'spam', 'open', 5)`,
 		);
 		const res = await bulk({
-			ids: ["rep-app", "rep-pen", "auth-del"],
+			ids: ["rep-app", "rep-pen", "auth-del", "mod-del", "spam-row"],
 			action: "approve_and_dismiss",
 		});
 		expect(res.status).toBe(200);
@@ -262,9 +290,10 @@ describe("POST /admin/api/comments/bulk — delete keeps a hidden parent masked"
 		};
 		expect(body.ok).toBe(true);
 		expect(body.status).toBe("approved");
-		expect(body.touched.sort()).toEqual(["auth-del", "rep-app", "rep-pen"]);
-		expect(body.resolved_reports.sort()).toEqual(["auth-del", "rep-app", "rep-pen"]);
-		// rep-pen flipped to approved; auth-del stayed deleted by author.
+		expect(body.touched.sort()).toEqual(["rep-app", "rep-pen"]);
+		expect(body.resolved_reports.sort()).toEqual(["rep-app", "rep-pen"]);
+		expect(body.unchanged.sort()).toEqual(["auth-del", "mod-del", "spam-row"]);
+		// rep-pen flipped to approved; spam/deleted rows stayed untouched.
 		expect(h.sqlite.prepare("SELECT status, deleted_by FROM comments WHERE id = 'rep-pen'").get()).toEqual({
 			status: "approved",
 			deleted_by: null,
@@ -273,18 +302,67 @@ describe("POST /admin/api/comments/bulk — delete keeps a hidden parent masked"
 			status: "deleted",
 			deleted_by: "author",
 		});
+		expect(h.sqlite.prepare("SELECT status, deleted_by FROM comments WHERE id = 'mod-del'").get()).toEqual({
+			status: "deleted",
+			deleted_by: "moderator",
+		});
+		expect(h.sqlite.prepare("SELECT status FROM comments WHERE id = 'spam-row'").get()).toEqual({
+			status: "spam",
+		});
 		expect(
-			h.sqlite.prepare("SELECT COUNT(*) AS n FROM reports WHERE status = 'open'").get(),
-		).toEqual({ n: 0 });
+			h.sqlite
+				.prepare("SELECT comment_id FROM reports WHERE status = 'open' ORDER BY comment_id")
+				.all(),
+		).toEqual([
+			{ comment_id: "auth-del" },
+			{ comment_id: "mod-del" },
+			{ comment_id: "spam-row" },
+		]);
 		const audits = h.sqlite
 			.prepare("SELECT target_id, action FROM audit_log ORDER BY action, target_id")
 			.all();
 		expect(audits).toEqual([
 			{ target_id: "rep-pen", action: "bulk.approve" },
-			{ target_id: "auth-del", action: "report.resolve" },
 			{ target_id: "rep-app", action: "report.resolve" },
 			{ target_id: "rep-pen", action: "report.resolve" },
 		]);
+	});
+
+	it("approve_and_dismiss derives changed and audits from rows updated inside the batch", async () => {
+		const { h } = seeded(0);
+		h.sqlite.exec(
+			`INSERT INTO comments (id, post_slug, parent_id, user_id, body_md, body_html, status, deleted_by, created_at, depth)
+			 VALUES ('pen-mod', 'p', NULL, 'u1', 'a', '<p>a</p>', 'pending', NULL, 1, 1),
+			        ('pen-auth', 'p', NULL, 'u1', 'b', '<p>b</p>', 'pending', NULL, 2, 1)`,
+		);
+		h.sqlite.exec(
+			`INSERT INTO reports (id, comment_id, reporter_ip_hash, reason, status, created_at)
+			 VALUES ('r1', 'pen-mod', 'h1', 'spam', 'open', 1),
+			        ('r2', 'pen-auth', 'h2', 'spam', 'open', 2)`,
+		);
+		const origBatch = h.env.DB.batch.bind(h.env.DB);
+		h.env.DB.batch = (stmts) => {
+			h.sqlite.exec(
+				`UPDATE comments SET status = 'deleted', deleted_by = 'moderator' WHERE id = 'pen-mod';
+				 UPDATE comments SET status = 'deleted', deleted_by = 'author' WHERE id = 'pen-auth';`,
+			);
+			return origBatch(stmts);
+		};
+		const { adminBulkApproveAndDismiss } = await import("../src/db/queries");
+		const res = await adminBulkApproveAndDismiss(h.env.DB, ["pen-mod", "pen-auth"], {
+			adminId: "01HADMIN000000000000000000",
+		});
+		expect(res.changed).toEqual([]);
+		expect(res.resolvedReports).toEqual([]);
+		expect(res.unchanged.sort()).toEqual(["pen-auth", "pen-mod"]);
+		expect(h.sqlite.prepare("SELECT id, status FROM comments ORDER BY id").all()).toEqual([
+			{ id: "pen-auth", status: "deleted" },
+			{ id: "pen-mod", status: "deleted" },
+		]);
+		expect(h.sqlite.prepare("SELECT COUNT(*) AS n FROM reports WHERE status = 'open'").get()).toEqual({
+			n: 2,
+		});
+		expect(h.sqlite.prepare("SELECT COUNT(*) AS n FROM audit_log").get()).toEqual({ n: 0 });
 	});
 });
 

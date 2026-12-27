@@ -70,12 +70,16 @@ describe("POST /admin/api/subscriptions/:id", () => {
 		expect(sent.html).toContain(`https://comments.example.com/api/v1/subscribe/confirm/${token}`);
 	});
 
-	it("keeps the old token when the provider rejects the send", async () => {
+	it("keeps the old token and refunds confirmation budgets when the provider rejects the send", async () => {
 		vi.stubGlobal("fetch", vi.fn(async () => new Response("no", { status: 500 })));
-		const { act, row } = setup();
+		const { act, row, sqlite } = setup();
 		const res = await act("resend");
 		expect(res.status).toBe(502);
 		expect(row().confirm_token).toBe("old-token");
+		const total = sqlite
+			.prepare("SELECT COALESCE(SUM(sent), 0) AS total FROM email_send_budget WHERE scope LIKE 'confirm:%'")
+			.get() as { total: number };
+		expect(total.total).toBe(0);
 	});
 
 	it("refuses resend without mail config, for a confirmed row, and bad input", async () => {

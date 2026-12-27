@@ -712,8 +712,8 @@ export const replyComposer = () => ({
 			this.busy = false;
 		}
 	},
-	async send(overrideId?: string) {
-		const id = overrideId || this.commentId;
+	async send() {
+		const id = this.commentId;
 		if (this.busy || !this.body.trim() || !id) return;
 		this.busy = true;
 		try {

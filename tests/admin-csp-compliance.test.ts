@@ -484,15 +484,36 @@ describe("every rendered admin page complies with strict CSP and @alpinejs/csp",
 			expect(rawOnHandlers, `${name}: inline event handlers`).toEqual([]);
 
 			// Every <script> must be an external self-hosted asset or non-executable JSON
-			for (const m of html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)) {
-				const attrs = m[1] ?? "";
-				const body = (m[2] ?? "").trim();
+			const lowerHtml = html.toLowerCase();
+			let scan = 0;
+			while (scan < lowerHtml.length) {
+				const openStart = lowerHtml.indexOf("<script", scan);
+				if (openStart === -1) break;
+				const nextChar = lowerHtml[openStart + 7] ?? "";
+				if (nextChar !== ">" && !/\s/.test(nextChar)) {
+					scan = openStart + 7;
+					continue;
+				}
+				const openEnd = lowerHtml.indexOf(">", openStart + 7);
+				if (openEnd === -1) throw new Error(`${name}: unterminated <script> open tag`);
+				let closeStart = lowerHtml.indexOf("</script", openEnd + 1);
+				while (closeStart !== -1) {
+					const afterClose = lowerHtml[closeStart + 8] ?? "";
+					if (afterClose === ">" || /\s/.test(afterClose)) break;
+					closeStart = lowerHtml.indexOf("</script", closeStart + 8);
+				}
+				if (closeStart === -1) throw new Error(`${name}: missing </script> closing tag`);
+				const closeEnd = lowerHtml.indexOf(">", closeStart + 8);
+				if (closeEnd === -1) throw new Error(`${name}: unterminated </script> closing tag`);
+				const attrs = html.slice(openStart + 7, openEnd);
+				const body = html.slice(openEnd + 1, closeStart).trim();
 				const isJson = /type="application\/json"/i.test(attrs);
 				const hasAllowedSrc = /src="(?:\/admin\/assets\/admin-[a-f0-9]+\.js|\/admin\/owner\/app\.js)"/.test(attrs);
 				expect(isJson || hasAllowedSrc, `${name}: disallowed <script${attrs}>`).toBe(true);
 				if (hasAllowedSrc) {
 					expect(body, `${name}: external script must have empty body`).toBe("");
 				}
+				scan = closeEnd + 1;
 			}
 
 			// Every x-data must be a bare registered identifier
@@ -505,14 +526,19 @@ describe("every rendered admin page complies with strict CSP and @alpinejs/csp",
 			}
 
 			// Scan Alpine directive expressions for CSP-incompatible JS constructs
+			const htmlEntities: Record<string, string> = {
+				"&amp;": "&",
+				"&lt;": "<",
+				"&gt;": ">",
+				"&quot;": '"',
+				"&#39;": "'",
+			};
 			for (const m of html.matchAll(ALPINE_EXPR_ATTR_RE)) {
 				const attr = m[1] ?? "";
-				const expr = (m[2] ?? "")
-					.replace(/&amp;/g, "&")
-					.replace(/&lt;/g, "<")
-					.replace(/&gt;/g, ">")
-					.replace(/&quot;/g, '"')
-					.replace(/&#39;/g, "'");
+				const expr = (m[2] ?? "").replace(
+					/&(?:amp|lt|gt|quot|#39);/g,
+					(entity) => htmlEntities[entity] ?? entity,
+				);
 				for (const { label, re } of FORBIDDEN_EXPR_PATTERNS) {
 					expect(
 						re.test(expr),

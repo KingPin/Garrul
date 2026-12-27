@@ -562,13 +562,20 @@ usersRoutes.post("/api/subscriptions/:id", async (c) => {
 		confirmUrl,
 		t: subT,
 	});
-	const sent = await sendEmail(c.env, {
-		to: sub.email,
-		from,
-		subject: fillSubject(subT("email.confirm.subject"), title),
-		html,
-	});
+	let sent = false;
+	try {
+		sent = await sendEmail(c.env, {
+			to: sub.email,
+			from,
+			subject: fillSubject(subT("email.confirm.subject"), title),
+			html,
+		});
+	} catch (err) {
+		await budget.release();
+		throw err;
+	}
 	if (!sent) {
+		await budget.release();
 		return c.json({ error: "email_send_failed" }, 502);
 	}
 	await adminRotateSubscriptionConfirmToken(c.env.DB, id, newToken);

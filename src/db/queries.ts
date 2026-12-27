@@ -4406,7 +4406,7 @@ export const adminBulkUpdateCommentStatus = async (
 				`UPDATE comments SET status = ?1, deleted_at = ?2, deleted_by = ?3
 				  WHERE id IN (SELECT value ->> 'id' FROM json_each(?4))
 				    AND status != ?1
-				    AND (?5 = 1 OR NOT (status = 'deleted' AND deleted_by = 'author'))`,
+				    AND (?5 = 1 OR NOT (status = 'deleted' AND deleted_by IS 'author'))`,
 			)
 			.bind(
 				status,
@@ -4443,10 +4443,11 @@ export type BulkApproveAndDismissResult = {
 };
 
 /**
- * Bulk "Keep & dismiss" for the Reported tab: approves any eligible
- * non-approved comments (never reviving author-deleted comments) AND resolves
- * open reports on every matching comment — including those already approved.
- * Fixed D1 query count at any batch size (1–2 reads + 1 db.batch).
+ * Bulk "Keep & dismiss" for the Reported tab: matches single-item
+ * `keepAndResolveReports` semantics — approves only `pending` comments (never
+ * republishing spam or deleted comments) AND resolves open reports on
+ * `pending`/`approved` comments whose final status inside the batch is
+ * `approved`. Fixed D1 query count at any batch size (1 read + 1 db.batch).
  */
 export const adminBulkApproveAndDismiss = async (
 	db: D1Database,
@@ -4481,33 +4482,32 @@ export const adminBulkApproveAndDismiss = async (
 	}
 	const toApprove: typeof rows = [];
 	const toResolve: typeof rows = [];
-	const unchanged: string[] = [];
 	for (const r of rows) {
-		const isAuthorDeleted = r.status === "deleted" && r.deleted_by === "author";
-		const willApprove = r.status !== "approved" && !isAuthorDeleted;
-		const willResolve = r.has_open_reports === 1;
+		const willApprove = r.status === "pending";
+		const willResolve =
+			r.has_open_reports === 1 &&
+			(r.status === "pending" || r.status === "approved");
 		if (willApprove) toApprove.push(r);
 		if (willResolve) toResolve.push(r);
-		if (!willApprove && !willResolve) unchanged.push(r.id);
 	}
 	if (toApprove.length === 0 && toResolve.length === 0) {
-		return { changed: [], resolvedReports: [], unchanged };
+		return {
+			changed: [],
+			resolvedReports: [],
+			unchanged: rows.map((r) => r.id),
+		};
 	}
 	const now = Date.now();
 	const stmts: D1PreparedStatement[] = [];
+	let approveUpdateIdx = -1;
+	let resolveUpdateIdx = -1;
 	if (toApprove.length > 0) {
 		const approveTargets = JSON.stringify(
 			toApprove.map((r) => ({ id: r.id, audit_id: ulid() })),
 		);
 		stmts.push(
-			db
-				.prepare(
-					`UPDATE comments SET status = 'approved', deleted_at = NULL, deleted_by = NULL
-					  WHERE id IN (SELECT value ->> 'id' FROM json_each(?1))
-					    AND status != 'approved'
-					    AND NOT (status = 'deleted' AND deleted_by = 'author')`,
-				)
-				.bind(approveTargets),
+			// Audit FIRST while comments are still 'pending' so a concurrent
+			// delete/spam transition never leaves a phantom approve audit row.
 			db
 				.prepare(
 					`INSERT INTO audit_log
@@ -4515,44 +4515,81 @@ export const adminBulkApproveAndDismiss = async (
 					 SELECT t.value ->> 'audit_id', ?1, 'bulk.approve', 'comment', c.id, NULL,
 					        json_object('batch_size', CAST(?2 AS INTEGER), 'new_status', 'approved'), ?3
 					   FROM json_each(?4) t JOIN comments c ON c.id = t.value ->> 'id'
-					  WHERE c.status = 'approved'`,
+					  WHERE c.status = 'pending'`,
 				)
 				.bind(audit.adminId, toApprove.length, now, approveTargets),
+			db
+				.prepare(
+					`UPDATE comments SET status = 'approved', deleted_at = NULL, deleted_by = NULL
+					  WHERE id IN (SELECT value ->> 'id' FROM json_each(?1))
+					    AND status = 'pending'
+					RETURNING id`,
+				)
+				.bind(approveTargets),
 		);
+		approveUpdateIdx = stmts.length - 1;
 	}
 	if (toResolve.length > 0) {
 		const resolveTargets = JSON.stringify(
 			toResolve.map((r) => ({ id: r.id, audit_id: ulid() })),
 		);
 		stmts.push(
-			db
-				.prepare(
-					`UPDATE reports SET status = 'resolved'
-					  WHERE comment_id IN (SELECT value ->> 'id' FROM json_each(?1))
-					    AND status = 'open'`,
-				)
-				.bind(resolveTargets),
+			// Runs after the approval UPDATE, so newly approved rows now have
+			// status = 'approved' while concurrently deleted/spammed rows do not.
 			db
 				.prepare(
 					`INSERT INTO audit_log
 					   (id, admin_id, action, target_kind, target_id, reason, meta, created_at)
 					 SELECT t.value ->> 'audit_id', ?1, 'report.resolve', 'comment', c.id, NULL,
 					        json_object('batch', 1), ?2
-					   FROM json_each(?3) t JOIN comments c ON c.id = t.value ->> 'id'`,
+					   FROM json_each(?3) t JOIN comments c ON c.id = t.value ->> 'id'
+					  WHERE c.status = 'approved'
+					    AND EXISTS (
+					      SELECT 1 FROM reports r
+					       WHERE r.comment_id = c.id AND r.status = 'open'
+					    )`,
 				)
 				.bind(audit.adminId, now, resolveTargets),
+			db
+				.prepare(
+					`UPDATE reports SET status = 'resolved'
+					  WHERE comment_id IN (SELECT value ->> 'id' FROM json_each(?1))
+					    AND status = 'open'
+					    AND EXISTS (
+					      SELECT 1 FROM comments c
+					       WHERE c.id = reports.comment_id AND c.status = 'approved'
+					    )
+					RETURNING comment_id`,
+				)
+				.bind(resolveTargets),
 		);
+		resolveUpdateIdx = stmts.length - 1;
 	}
-	await db.batch(stmts);
-	return {
-		changed: toApprove.map(({ id, post_slug, user_id }) => ({
-			id,
-			post_slug,
-			user_id,
-		})),
-		resolvedReports: toResolve.map((r) => r.id),
-		unchanged,
-	};
+	const results = await db.batch(stmts);
+	const approvedIds = new Set(
+		approveUpdateIdx >= 0
+			? ((results[approveUpdateIdx]?.results ?? []) as { id: string }[]).map(
+					(r) => r.id,
+				)
+			: [],
+	);
+	const resolvedSet = new Set(
+		resolveUpdateIdx >= 0
+			? (
+					(results[resolveUpdateIdx]?.results ?? []) as { comment_id: string }[]
+				).map((r) => r.comment_id)
+			: [],
+	);
+	const changed = toApprove
+		.filter((r) => approvedIds.has(r.id))
+		.map(({ id, post_slug, user_id }) => ({ id, post_slug, user_id }));
+	const resolvedReports = toResolve
+		.filter((r) => resolvedSet.has(r.id))
+		.map((r) => r.id);
+	const unchanged = rows
+		.filter((r) => !approvedIds.has(r.id) && !resolvedSet.has(r.id))
+		.map((r) => r.id);
+	return { changed, resolvedReports, unchanged };
 };
 
 // ---------------------------------------------------------------------------
