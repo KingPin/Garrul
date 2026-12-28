@@ -6,18 +6,47 @@
 [![Ko-fi](https://img.shields.io/badge/Ko--fi-Buy_me_a_coffee-FF5E5B?logo=ko-fi&logoColor=white)](https://ko-fi.com/kingpinx)
 [![License: Apache 2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 
-Self-hosted comments for static sites and blogs. Runs on Cloudflare
-Workers + D1 + KV + Turnstile. One Worker per site, no per-comment
-billing, your data stays in your account.
+Most comment options force a bad trade-off: ad- and tracker-heavy SaaS
+(Disqus), GitHub-account-only widgets that lock out non-developer readers
+(Giscus), or engines that need a VPS, container, and database server to
+patch and monitor (Remark42, Isso). **Garrul** is self-hosted comments
+for static sites and blogs running as a single Cloudflare Worker (D1 + KV
++ Turnstile) — no server to maintain, no per-comment billing, and your
+data stays in your Cloudflare account. Two Turnstile credentials get you
+started; every other integration is optional.
 
-**[Try the live demo →](https://garrul.com/#comments)**
+**[Try the live demo →](https://garrul.com/#comments)** · **[Install guide →](INSTALL.md)** · **[All docs →](docs/README.md)**
 
-Self-hosted, but not the hard kind: **there is no container, no VPS, and
-no database server**. Nothing to patch, no uptime to monitor, no TLS to
-renew, and Cloudflare keeps point-in-time backups of D1 for you. It is
-one Worker, and keeping it current is a single dry-runnable command per
-release. Two credentials to get started (a Turnstile key pair, from one
-dashboard page); every other integration is optional.
+- **Drop-in widget, <30 KB gzipped**: Shadow-DOM isolated so host CSS
+  never collides, light/dark/custom themes
+  ([visual theme builder](https://garrul.com/theme)), iframe fallback,
+  and a reactions-only mode (`data-mode="reactions"`).
+- **Threaded comments & flexible sign-in**: Markdown, emoji reactions,
+  votes, edit/delete window, pinned comments, staff badges, and OAuth
+  (GitHub, Google, Facebook, X, Discord) plus Turnstile-gated anonymous
+  posting.
+- **Layered anti-spam that never silently drops**: Turnstile, edge rate
+  limiting, strict markdown sanitizer, tunable heuristics (fill time,
+  link count, first-comment hold, muted words), and optional Akismet /
+  Workers AI classifier — all routed to your moderation queue
+  ([`docs/ANTISPAM.md`](docs/ANTISPAM.md)).
+- **Built-in moderation & notifications**: Web admin UI, email reply and
+  moderator digests (Resend or Brevo,
+  [`docs/notifications.md`](docs/notifications.md)), outbound webhooks
+  (generic, Slack, Discord, Telegram), and interactive Telegram &
+  Discord moderation bots ([`docs/discord.md`](docs/discord.md)).
+- **Migrate in, export out**: Idempotent importers for Disqus, Remark42,
+  Comentario/Commento, isso, and Cusdis
+  ([`docs/importing.md`](docs/importing.md)), optional R2 image uploads
+  ([`docs/images.md`](docs/images.md)), Atom/JSON feeds, and full
+  JSON/CSV site export.
+- **Low-friction ops**: `npm run setup` provisions resources, secrets,
+  and hostname with two Turnstile credentials (everything else
+  optional); `npm run upgrade` keeps releases current with `--dry-run`
+  planning and Cloudflare point-in-time D1 backups.
+
+<details>
+<summary>Full feature list &amp; importer commands</summary>
 
 - **Threaded comments**: markdown, reactions, an edit/delete window, and
   a newest/oldest/top sort readers can switch
@@ -79,6 +108,8 @@ dashboard page); every other integration is optional.
 - **One-command install** — `npm run setup` asks two questions, then creates
   resources, secrets and the hostname, migrates, deploys and checks health
 
+</details>
+
 Every doc in the repo, grouped by task:
 [`docs/README.md`](docs/README.md).
 
@@ -87,7 +118,10 @@ Every doc in the repo, grouped by task:
 What your readers see, rendered inside a Shadow DOM so the host page's CSS
 can't collide with it:
 
-![Garrul comment widget on a host page, showing the page reaction bar, the markdown composer, and a threaded discussion](docs/screenshots/widget-light.png)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/widget-dark.png">
+  <img alt="Garrul comment widget on a host page, showing the page reaction bar, the markdown composer, and a threaded discussion" src="docs/screenshots/widget-light.png">
+</picture>
 
 The admin dashboard, with counts at a glance, your embed snippet ready to
 copy, and 30-day comment volume:
