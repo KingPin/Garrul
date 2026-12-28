@@ -148,14 +148,15 @@ describe("getSubscriptionByToken shape guard", () => {
 		// The guard must not become the access control. A random 64-hex token is
 		// indistinguishable from a real one until D1 answers, which is why the
 		// index exists.
-		let asked = "";
+		const asked: string[] = [];
 		const db = {
 			prepare: (sql: string) => {
-				asked = sql;
+				asked.push(sql);
 				return { bind: () => ({ first: async () => null }) };
 			},
 		} as unknown as D1Database;
 		await expect(getSubscriptionByToken(db, good)).resolves.toBeNull();
-		expect(asked).toContain("FROM subscriptions WHERE token = ?");
+		expect(asked[0]).toContain("FROM subscriptions WHERE token = ?");
+		expect(asked[1]).toContain("FROM subscription_aliases a");
 	});
 });

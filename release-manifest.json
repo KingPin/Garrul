@@ -454,7 +454,8 @@
     "0036_cron_indexes.sql",
     "0037_scale_indexes.sql",
     "0038_posts_list_index.sql",
-    "0039_comment_edited_by.sql"
+    "0039_comment_edited_by.sql",
+    "0040_subscription_aliases.sql"
   ],
   "breakingChanges": [
     {

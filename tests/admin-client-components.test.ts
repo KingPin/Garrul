@@ -1075,6 +1075,180 @@ describe("postsPage bulk open/close + postRow", () => {
 		row.onBulkClosed({ detail: updatedEv!.detail } as CustomEvent);
 		expect(row.closed).toBe(true);
 	});
+
+	it("previews post migration, gates execute on typed destination slug, invalidates on edit, and keeps busy on success", async () => {
+		const bodies: Array<Record<string, unknown>> = [];
+		globalThis.fetch = vi.fn(async (_u: string | URL | Request, init?: RequestInit) => {
+			const b = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+			bodies.push(b);
+			if (b.dry_run) {
+				return okJson({
+					ok: true,
+					dry_run: true,
+					impact: {
+						mode: b.mode,
+						from_slug: b.from_slug,
+						to_slug: b.to_slug,
+						source_closed: false,
+						target_closed: true,
+						comments: 3,
+						unpinned_source: true,
+						subscriptions: 2,
+						colliding_subscriptions: 1,
+						colliding_notifications: 1,
+						page_reactions: 4,
+						colliding_page_reactions: 1,
+						page_votes: 2,
+						colliding_page_votes: 0,
+						estimated_writes: 55,
+						max_writes: 20000,
+						exceeds_write_budget: false,
+					},
+				});
+			}
+			return okJson({ ok: true, dry_run: false });
+		}) as typeof fetch;
+
+		const page = postsPage();
+		const dlg = { open: false, showModal() { this.open = true; }, close() { this.open = false; } };
+		page.$refs = { migrateDialog: dlg as unknown as HTMLElement };
+		page.openMigrate("old-post", "https://blog.example.com/old");
+		expect(dlg.open).toBe(true);
+		expect(page.migratePreviewDisabled).toBe(true);
+		expect(page.migrateExecuteDisabled).toBe(true);
+
+		page.migrate.mode = "merge";
+		page.migrate.to_slug = "new-post";
+		await page.previewMigrate();
+		expect(page.hasMigratePreview).toBe(true);
+		expect(page.migrateUnpinsSource).toBe(true);
+		expect(page.migrateHasSubCollisions).toBe(true);
+		expect(page.migrateExecuteDisabled).toBe(true);
+
+		// Typing wrong slug keeps Execute disabled.
+		page.migrate.confirmText = "wrong";
+		expect(page.migrateExecuteDisabled).toBe(true);
+
+		// Exact slug enables Execute.
+		page.migrate.confirmText = "new-post";
+		expect(page.migrateExecuteDisabled).toBe(false);
+		await page.executeMigrate();
+		expect(bodies).toEqual([
+			{ mode: "merge", from_slug: "old-post", to_slug: "new-post", dry_run: true },
+			{ mode: "merge", from_slug: "old-post", to_slug: "new-post", dry_run: false },
+		]);
+		expect(page.migrateBusy).toBe(true);
+		expect(dlg.open).toBe(false);
+
+		// Clearing invalidates preview.
+		page.clearMigratePreview();
+		expect(page.hasMigratePreview).toBe(false);
+		expect(page.migrate.confirmText).toBe("");
+	});
+
+	it("ignores stale preview responses and blocks closing while busy", async () => {
+		let resolveFirst!: (res: Response) => void;
+		let resolveSecond!: (res: Response) => void;
+		let n = 0;
+		globalThis.fetch = vi.fn(() => {
+			n++;
+			return new Promise<Response>((r) => {
+				if (n === 1) resolveFirst = r;
+				else resolveSecond = r;
+			});
+		}) as typeof fetch;
+
+		const page = postsPage();
+		const dlg = { open: false, showModal() { this.open = true; }, close() { this.open = false; } };
+		page.$refs = { migrateDialog: dlg as unknown as HTMLElement };
+
+		// Start preview X -> C
+		page.openMigrate("post-x", "");
+		page.migrate.mode = "merge";
+		page.migrate.to_slug = "post-c";
+		const p1 = page.previewMigrate();
+		expect(page.migrateBusy).toBe(true);
+		// Closing while busy is blocked — including when Escape/cancel passes a truthy Event.
+		const seqBefore = page.migrateReqSeq;
+		page.closeMigrate();
+		expect(dlg.open).toBe(true);
+		expect(page.migrateReqSeq).toBe(seqBefore);
+		page.closeMigrate(new Event("cancel"));
+		expect(dlg.open).toBe(true);
+		expect(page.migrateReqSeq).toBe(seqBefore);
+
+		// Open Y -> C (invalidates X -> C sequence)
+		page.openMigrate("post-y", "");
+		page.migrate.mode = "merge";
+		page.migrate.to_slug = "post-c";
+		const p2 = page.previewMigrate();
+
+		// Resolve stale X -> C first: must be ignored!
+		resolveFirst(
+			okJson({
+				ok: true,
+				dry_run: true,
+				impact: {
+					mode: "merge",
+					from_slug: "post-x",
+					to_slug: "post-c",
+					source_closed: false,
+					target_closed: false,
+					comments: 99,
+					unpinned_source: false,
+					subscriptions: 0,
+					colliding_subscriptions: 0,
+					colliding_notifications: 0,
+					page_reactions: 0,
+					colliding_page_reactions: 0,
+					page_votes: 0,
+					colliding_page_votes: 0,
+					estimated_writes: 700,
+					max_writes: 20000,
+					exceeds_write_budget: false,
+				},
+			}),
+		);
+		await p1;
+		expect(page.migratePreview).toBeNull();
+		expect(page.migrateBusy).toBe(true);
+
+		// Resolve current Y -> C: populates dialog.
+		resolveSecond(
+			okJson({
+				ok: true,
+				dry_run: true,
+				impact: {
+					mode: "merge",
+					from_slug: "post-y",
+					to_slug: "post-c",
+					source_closed: false,
+					target_closed: false,
+					comments: 2,
+					unpinned_source: false,
+					subscriptions: 0,
+					colliding_subscriptions: 0,
+					colliding_notifications: 0,
+					page_reactions: 0,
+					colliding_page_reactions: 0,
+					page_votes: 0,
+					colliding_page_votes: 0,
+					estimated_writes: 24,
+					max_writes: 20000,
+					exceeds_write_budget: false,
+				},
+			}),
+		);
+		await p2;
+		expect(page.migratePreview?.from_slug).toBe("post-y");
+		expect(page.migratePreview?.comments).toBe(2);
+		expect(page.migrateBusy).toBe(false);
+		page.migrate.confirmText = "post-c";
+		expect(page.migrateExecuteDisabled).toBe(false);
+		// Editing to_slug mismatches preview and disables execute.
+		page.migrate.to_slug = "post-d";
+		expect(page.migrateExecuteDisabled).toBe(true);
+	});
 });
 
 describe("subscriptionRow + subscriptionsPrune", () => {
