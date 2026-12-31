@@ -10,12 +10,25 @@ prints says so in numbers: `new_comments` is what this run added,
 `existing_comments` is what an earlier run already had and this one left
 alone, and `skipped_deleted` / `skipped_spam` are what the flags held back.
 
-Disqus, Remark42 and Comentario/Commento are **single-step**: each product
-writes an export file, and you hand that file straight to the CLI or the
-`/admin/operator` upload. They're documented in
-[`AGENTS-OPERATE.md`](../AGENTS-OPERATE.md), under "Comment import" in
-section 10, alongside the rest of day-to-day operation — this page doesn't
-repeat that.
+## Single-step imports (Disqus, Remark42, Comentario)
+
+Disqus (`.xml` or `.xml.gz`), Remark42 (`userbackup-<site>-<ts>.gz`), and
+Comentario (JSON or gzipped JSON; also reads legacy Commento exports) are
+**single-step**: upload the file directly on `/admin/operator` (no unzipping
+needed; 50 MB limit on both compressed and decompressed size), or run the CLI
+with `--dry-run` first:
+
+```bash
+IP_HASH_SECRET=... npm run import-disqus -- ./export.xml.gz --dry-run
+IP_HASH_SECRET=... npm run import-remark42 -- ./userbackup.gz --dry-run
+IP_HASH_SECRET=... npm run import-comentario -- ./export.json --dry-run
+```
+
+Re-run without `--dry-run` to commit. Closed threads remain closed,
+spam/deleted entries are skipped unless `--include-spam` / `--include-deleted`
+is passed, and re-runs are idempotent. See **Comment import** in section 10 of
+[`AGENTS-OPERATE.md`](../AGENTS-OPERATE.md#10-operating-the-instance) for the
+full flag reference and per-source details.
 
 isso and Cusdis are different, and get this page because of it: neither
 ships an export command at all. isso's `comments.db` and Cusdis' `db.sqlite`
