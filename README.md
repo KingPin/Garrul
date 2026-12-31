@@ -10,8 +10,8 @@ Most comment options force a bad trade-off: ad- and tracker-heavy SaaS
 (Disqus), GitHub-account-only widgets that lock out non-developer readers
 (Giscus), or engines that need a VPS, container, and database server to
 patch and monitor (Remark42, Isso). **Garrul** is self-hosted comments
-for static sites and blogs running as a single Cloudflare Worker (D1 + KV
-+ Turnstile) — no server to maintain, no per-comment billing, and your
+for static sites and blogs running as a single Cloudflare Worker (D1 + KV + 
+Turnstile) — no server to maintain, no per-comment billing, and your
 data stays in your Cloudflare account. Two Turnstile credentials get you
 started; every other integration is optional.
 
