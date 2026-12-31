@@ -31,7 +31,7 @@ tag's docs rather than `main`.
 | Doc | Covers |
 | --- | --- |
 | [`../AGENTS-OPERATE.md`](../AGENTS-OPERATE.md) | The operator manual: vars vs. secrets, `ALLOWED_ORIGINS`, Turnstile, OAuth providers, email, day-to-day operation, backups, upgrades. |
-| [`importing.md`](importing.md) | isso's two-step import: dump `comments.db` to JSON, then run the CLI or admin upload. The intermediate format, the round-trip caveats, and the operator procedure. Disqus, Remark42 and Comentario/Commento are single-step and stay documented in `AGENTS-OPERATE.md`. |
+| [`importing.md`](importing.md) | Single-step CLI and admin imports for Disqus, Remark42 and Comentario/Commento, plus the two-step SQLite dump-and-import manuals for isso and Cusdis (intermediate format, round-trip caveats, operator procedure). |
 | [`owner-access.md`](owner-access.md) | `npm run owner-link`: the single-use admin sign-in link for installs with no OAuth provider and no `ADMIN_EMAILS`, and how to recover a disabled owner. |
 | [`troubleshooting.md`](troubleshooting.md) | Symptom-by-symptom fixes across setup, embedding, OAuth, cookies/sessions, notification email, and performance. |
 | [`ANTISPAM.md`](ANTISPAM.md) | What's always on, which optional layers to enable, and how to work the moderation queue. |
