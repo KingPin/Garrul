@@ -162,7 +162,7 @@ const emailDiagnosticCard = (info: EmailDiagnosticInfo | undefined): string => {
 		return `
 <div class="card">
   <h3>Email diagnostics</h3>
-  <p class="muted">Email is not configured. Set <code>EMAIL_PROVIDER</code> (<code>resend</code> or <code>brevo</code>), its API key, and <code>EMAIL_FROM</code> to enable delivery checks.</p>
+  <p class="muted">Email is not configured. Set <code>EMAIL_PROVIDER</code> (<code>resend</code>, <code>brevo</code> or <code>cloudflare</code>), its API key or binding, and <code>EMAIL_FROM</code> to enable delivery checks.</p>
 </div>`;
 	}
 	if (!info.admin_email || !info.admin_email.includes("@")) {

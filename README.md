@@ -40,7 +40,7 @@ D1, and KV limits.
   ([`docs/ANTISPAM.md`](docs/ANTISPAM.md)).
 - **Built-in moderation & notifications**: Web admin UI (queue, moderator
   edit/redaction, post slug rename/thread merge, dry-run spam tester),
-  email reply and moderator digests (Resend or Brevo,
+  email reply and moderator digests (Resend, Brevo or Cloudflare,
   [`docs/notifications.md`](docs/notifications.md)), outbound webhooks
   (generic, Slack, Discord, Telegram), and interactive Telegram &
   Discord moderation bots ([`docs/discord.md`](docs/discord.md)).

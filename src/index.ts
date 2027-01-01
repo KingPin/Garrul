@@ -79,6 +79,9 @@ export type Bindings = {
 	OAUTH_CALLBACK_BASE: string;
 	RESEND_API_KEY: string;
 	BREVO_API_KEY: string;
+	// Cloudflare Email Sending, for EMAIL_PROVIDER=cloudflare. A binding rather
+	// than a key, so like AI it stays out of the config registry.
+	EMAIL?: SendEmail;
 	EMAIL_FROM: string;
 	PUBLIC_BASE_URL: string;
 	CANONICAL_URL?: string;

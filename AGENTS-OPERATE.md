@@ -21,7 +21,7 @@ a deployed instance. This file is the operator side and is **repo-only**.
 
 Self-host when the user wants **first-party data ownership** (comments
 in their own D1, not a vendor); is fine with **Cloudflare's free tier**
-plus an optional Resend or Brevo account for digests; runs a **static blog /
+plus an optional Resend or Brevo account (or Cloudflare Email Sending) for digests; runs a **static blog /
 docs / marketing site** and is comfortable on the command line; and
 wants a **tracker-free** embed (no analytics pixels, one HttpOnly
 session cookie).
@@ -221,7 +221,7 @@ between the two is a build error, not a silent misclassification.
 | `TWITTER_CLIENT_SECRET` | secret | Optional. X (Twitter) OAuth 2.0 client secret. Note X returns no email — those users get a null email and no digest notifications. | `...` | `wrangler secret put` / `.dev.vars` |
 | `DISCORD_CLIENT_ID` | secret | Optional. Discord OAuth client ID from discord.com/developers → OAuth2. Required for Discord sign-in. Added v1.13.0. | `...` | `wrangler secret put` / `.dev.vars` |
 | `DISCORD_CLIENT_SECRET` | secret | Optional. Discord OAuth client secret. | `...` | `wrangler secret put` / `.dev.vars` |
-| `EMAIL_PROVIDER` | var | Adapter selector: `resend` or `brevo`. Unset disables sends. | `resend` | `wrangler.toml` |
+| `EMAIL_PROVIDER` | var | Adapter selector: `resend`, `brevo` or `cloudflare`. Unset disables sends. `cloudflare` needs no key but a `[[send_email]]` binding named `EMAIL`, and on the Workers Free plan reaches only verified destination addresses. See `docs/notifications.md`. | `resend` | `wrangler.toml` |
 | `EMAIL_FROM` | var | `From:` header for digest emails. Domain must be verified in the provider. | `Garrul <comments@example.com>` | `wrangler.toml` |
 | `RESEND_API_KEY` | secret | Resend API key. Required when `EMAIL_PROVIDER=resend`. | `re_...` | `wrangler secret put` / `.dev.vars` |
 | `BREVO_API_KEY` | secret | Brevo API key. Required when `EMAIL_PROVIDER=brevo`. Turn off Authorised IPs in Brevo: Workers send from changing addresses. | `xkeysib-...` | `wrangler secret put` / `.dev.vars` |
@@ -253,7 +253,7 @@ between the two is a build error, not a silent misclassification.
 | `REACTIONS_ENABLED` | var | Comment emoji reactions. Defaults **on**; same falsy-spelling semantics. Disabling hides the reaction bar and 403s `POST /api/v1/reactions`. | `true` | `wrangler.toml` |
 | `VOTING_ENABLED` | var | Comment voting (up/down buttons in the widget). Defaults **on** when unset; set `0`/`false`/`no`/`off` to disable instance-wide. | `true` | `wrangler.toml` |
 | `DOWNVOTES_ENABLED` | var | Downvote button. Same defaults-on semantics. Applies to **both** comment votes and page votes (a brigading-mitigation switch); independent of `VOTING_ENABLED`. | `true` | `wrangler.toml` |
-| `MODERATOR_EMAIL_ENABLED` | var | Email `ADMIN_EMAILS` (or `MODERATOR_NOTIFY_EMAILS`) a digest when comments land in the moderation queue or get reported. Defaults **off** — outbound mail is not something an upgrade should start doing unasked. Needs `EMAIL_PROVIDER`, a provider API key (`RESEND_API_KEY` or `BREVO_API_KEY`), `EMAIL_FROM` and `PUBLIC_BASE_URL`; without them the pass is a silent no-op. Also settable from `/admin/settings`. | `false` | `wrangler.toml` |
+| `MODERATOR_EMAIL_ENABLED` | var | Email `ADMIN_EMAILS` (or `MODERATOR_NOTIFY_EMAILS`) a digest when comments land in the moderation queue or get reported. Defaults **off** — outbound mail is not something an upgrade should start doing unasked. Needs `EMAIL_PROVIDER`, a provider API key (`RESEND_API_KEY` or `BREVO_API_KEY`) or the `EMAIL` binding, `EMAIL_FROM` and `PUBLIC_BASE_URL`; without them the pass is a silent no-op. Also settable from `/admin/settings`. | `false` | `wrangler.toml` |
 | `MODERATOR_NOTIFY_EMAILS` | var | Comma-separated recipients for moderation-queue email. Unset falls back to `ADMIN_EMAILS`, which is already the set of people who can act on the queue — set this only when the alerts belong somewhere else, such as a shared `moderation@` alias. | `moderation@example.com` | `wrangler.toml` |
 | `PAGE_REACTIONS_ENABLED` | var | Article-level emoji reaction bar (react to the page itself, no comment). Defaults **off** so an upgrade never surfaces new UI unasked. Enables `POST /api/v1/page-engagement/reactions` and the widget bar. | `false` | `wrangler.toml` |
 | `PAGE_VOTES_ENABLED` | var | Article-level "was this helpful?" up/down vote tally. Defaults **off**. Enables `POST /api/v1/page-engagement/votes`; downvotes here still honor `DOWNVOTES_ENABLED`. | `false` | `wrangler.toml` |
@@ -768,10 +768,11 @@ server log, and the page clears it before anything else runs.
 
 ## 9. Email
 
-Garrul ships two adapters in `src/lib/email.ts`: Resend and Brevo. Callers
-use a single `sendEmail(env, input)` call; `EMAIL_PROVIDER` (`resend` or
-`brevo`) selects, and `emailConfigured(env)` is the one gate (provider
-plus its key).
+Garrul ships three adapters in `src/lib/email.ts`: Resend, Brevo and
+Cloudflare Email Sending. Callers use a single `sendEmail(env, input)` call;
+`EMAIL_PROVIDER` (`resend`, `brevo` or `cloudflare`) selects, and
+`emailConfigured(env)` is the one gate (provider plus its key, or the `EMAIL`
+binding for Cloudflare).
 
 For the operator-facing overview — which channel notifies whom, and what
 a reader actually experiences — see `docs/notifications.md`. This section
@@ -779,17 +780,22 @@ is the mechanism and the limits.
 
 To enable outbound email:
 
-1. Set `EMAIL_PROVIDER = "resend"` or `"brevo"` in `wrangler.toml`.
+1. Set `EMAIL_PROVIDER = "resend"`, `"brevo"` or `"cloudflare"` in
+   `wrangler.toml`.
 2. Set `EMAIL_FROM` to a sender on a domain verified in that provider.
 3. `wrangler secret put RESEND_API_KEY` or `wrangler secret put BREVO_API_KEY`.
    On Brevo, turn off *Authorised IPs* (Workers egress IPs vary) and
    turn on *Anonymous email tracking* (Brevo tracks opens and clicks by
    default).
+   Cloudflare has no key: add `[[send_email]]` with `name = "EMAIL"` instead,
+   and run `npx wrangler email sending enable <domain>`. On Workers Free it
+   delivers only to verified destination addresses, which covers moderator
+   email but not reader subscriptions.
 4. The cron in `wrangler.example.toml` (`*/15 * * * *`) auto-registers
    on deploy. Comments newer than ~5 minutes are debounced so reply
    bursts coalesce into a single email per subscriber.
 
-If `EMAIL_PROVIDER` or its API key is unset, `sendEmail` returns
+If `EMAIL_PROVIDER` or its API key (or binding) is unset, `sendEmail` returns
 `false`, the caller logs a warning, and the request continues.
 Operators who don't want Garrul sending mail at all can leave both unset
 and remove the `[triggers]` block to avoid registering the cron.
@@ -2561,8 +2567,8 @@ substitutes the wrong host into embed snippets. Set `CANONICAL_URL`
 in `wrangler.toml` (section 5).
 
 **Email digests never arrive.** Check, in order: `EMAIL_PROVIDER` is
-`resend` or `brevo`; the matching `RESEND_API_KEY` / `BREVO_API_KEY` is
-set; `EMAIL_FROM` uses a domain verified in that provider; `wrangler.toml`
+`resend`, `brevo` or `cloudflare`; the matching `RESEND_API_KEY` /
+`BREVO_API_KEY`, or the `EMAIL` binding, is set; `EMAIL_FROM` uses a domain verified in that provider; `wrangler.toml`
 has the `[triggers]` block; `wrangler tail` shows `email.send_failed`
 with the HTTP status and Resend's error *code* (`validation_error`,
 `rate_limit_exceeded`, …).
@@ -2574,7 +2580,9 @@ recipients are your subscribers. Log lines are not a safe place for
 that. If the code alone isn't enough to diagnose a delivery problem, the
 Resend dashboard has the full message against the specific send. Brevo
 lines carry `provider: "brevo"` and Brevo's `code`; `unauthorized` there
-means a bad key **or** Authorised IPs still on.
+means a bad key **or** Authorised IPs still on. Cloudflare lines carry
+`provider: "cloudflare"`, no status, and a code such as
+`E_RECIPIENT_PLAN_RESTRICTED` (Workers Free, unverified recipient).
 
 **Moderator email never arrives.** Everything above applies first — it
 uses the same provider and the same cron. Then check the switch: it is
