@@ -408,9 +408,10 @@ now.
 
 Check, in order:
 
-1. `EMAIL_PROVIDER` is `resend` or `brevo` in `wrangler.toml`.
+1. `EMAIL_PROVIDER` is `resend`, `brevo` or `cloudflare` in `wrangler.toml`.
 2. The matching key, `RESEND_API_KEY` or `BREVO_API_KEY`, is set as a
-   secret (`wrangler secret list`).
+   secret (`wrangler secret list`). For `cloudflare`, the `[[send_email]]`
+   binding named `EMAIL` is in `wrangler.toml`.
 3. `EMAIL_FROM` is set, and the from-address domain is verified in
    the provider's dashboard.
 4. `PUBLIC_BASE_URL` is set — the email needs it for permalinks and for
@@ -423,6 +424,16 @@ On Brevo, `wrangler tail` showing `email.send_failed` with
 `BREVO_API_KEY` **or** Brevo's Authorised IPs setting still on. Brevo
 returns the same code for both. Turn Authorised IPs off (*Security →
 Authorised IPs*): Workers send from changing addresses.
+
+On Cloudflare, the `code` in `email.send_failed` says what to fix:
+
+- `E_RECIPIENT_PLAN_RESTRICTED`: the account is on Workers Free, which only
+  delivers to verified destination addresses. Readers need Workers Paid, or
+  Resend or Brevo.
+- `E_RECIPIENT_NOT_ALLOWED`: the binding's own `destination_address` list
+  leaves that recipient out, or the domain isn't set up for sending.
+- `E_SENDER_DOMAIN_NOT_AVAILABLE` or `E_SENDER_DOMAIN_NOT_CONFIGURED`: turn on
+  Email Sending for the `EMAIL_FROM` domain.
 
 ### Notification emails arrive but links go to the wrong URL
 

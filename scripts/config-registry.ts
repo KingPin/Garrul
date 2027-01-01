@@ -449,9 +449,9 @@ export const CONFIG_REGISTRY: ConfigEntry[] = [
 		kind: "var",
 		required: false,
 		group: "Email",
-		hint: '"resend" or "brevo"; unset disables sends',
+		hint: '"resend", "brevo" or "cloudflare"; unset disables sends',
 		description:
-			"Adapter selector: `resend` or `brevo`. Unset disables sends.",
+			"Adapter selector: `resend`, `brevo` or `cloudflare`. Unset disables sends. `cloudflare` needs no key but a `[[send_email]]` binding named `EMAIL`, and on the Workers Free plan reaches only verified destination addresses. See `docs/notifications.md`.",
 		example: "resend",
 		addedIn: "1.0.0",
 	},
@@ -828,7 +828,7 @@ export const CONFIG_REGISTRY: ConfigEntry[] = [
 		group: "Feature flags",
 		hint: "email the operator about the moderation queue; defaults OFF",
 		description:
-			"Email `ADMIN_EMAILS` (or `MODERATOR_NOTIFY_EMAILS`) a digest when comments land in the moderation queue or get reported. Defaults **off** — outbound mail is not something an upgrade should start doing unasked. Needs `EMAIL_PROVIDER`, a provider API key (`RESEND_API_KEY` or `BREVO_API_KEY`), `EMAIL_FROM` and `PUBLIC_BASE_URL`; without them the pass is a silent no-op. Also settable from `/admin/settings`.",
+			"Email `ADMIN_EMAILS` (or `MODERATOR_NOTIFY_EMAILS`) a digest when comments land in the moderation queue or get reported. Defaults **off** — outbound mail is not something an upgrade should start doing unasked. Needs `EMAIL_PROVIDER`, a provider API key (`RESEND_API_KEY` or `BREVO_API_KEY`) or the `EMAIL` binding, `EMAIL_FROM` and `PUBLIC_BASE_URL`; without them the pass is a silent no-op. Also settable from `/admin/settings`.",
 		example: "false",
 		addedIn: "2.9.0",
 	},

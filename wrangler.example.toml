@@ -64,6 +64,7 @@ EDIT_WINDOW_MINUTES = "15"
 ALLOWED_ORIGINS = "https://yourblog.example.com"
 ADMIN_EMAILS = ""
 # "resend" or "brevo"; set the matching RESEND_API_KEY / BREVO_API_KEY secret.
+# Or "cloudflare": no key, but uncomment the [[send_email]] block below.
 EMAIL_PROVIDER = "resend"
 # From address for digest emails. Must be on a domain verified in your provider.
 # Empty keeps email off: the widget hides the subscribe button until this and
@@ -360,6 +361,13 @@ id = "PASTE_FROM_WRANGLER_KV_CREATE"
 # [[r2_buckets]]
 # binding = "IMAGES"
 # bucket_name = "garrul-images"
+
+# Optional: the binding for EMAIL_PROVIDER = "cloudflare". Turn on Email Sending
+# for the EMAIL_FROM domain first (`npx wrangler email sending enable <domain>`).
+# The Workers Free plan only delivers to addresses you have verified in
+# Cloudflare: enough for moderator email, not for reader notifications.
+# [[send_email]]
+# name = "EMAIL"
 
 # Workers Analytics Engine — optional write-side metrics (comment-posted,
 # rate-limit-hit, etc.). Off by default: a new account must enable the product

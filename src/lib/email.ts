@@ -1,14 +1,15 @@
 /**
- * Minimal transactional-mail client. Two providers, one fetch each:
- * Resend (POST /emails) and Brevo (POST /v3/smtp/email).
+ * Minimal transactional-mail client. Three providers, one call each:
+ * Resend (POST /emails), Brevo (POST /v3/smtp/email) and Cloudflare Email
+ * Sending (the `EMAIL` send_email binding, so no key and no outbound fetch).
  *
- * We deliberately don't bring in either SDK — each API is one fetch call
- * and we keep the bundle lean.
+ * We deliberately don't bring in an SDK — each API is one call and we keep
+ * the bundle lean.
  *
- * EMAIL_PROVIDER must be "resend" or "brevo", with that provider's key
- * (RESEND_API_KEY / BREVO_API_KEY). Without both, the helper returns false
- * and the caller logs + continues. This way self-hosters who don't want
- * notifications can leave the env vars unset.
+ * EMAIL_PROVIDER must be "resend", "brevo" or "cloudflare", with what that
+ * provider needs (RESEND_API_KEY / BREVO_API_KEY / the EMAIL binding). Without
+ * both, the helper returns false and the caller logs + continues. This way
+ * self-hosters who don't want notifications can leave the env vars unset.
  */
 
 import { log } from "./log";
@@ -21,8 +22,8 @@ export type SendEmailInput = {
 	text?: string;
 	/**
 	 * Extra headers to set on the *outgoing message* — not on the request to
-	 * the provider. Both providers take these as a `headers` field in the POST
-	 * body; the `headers` on the fetch call below are a different thing
+	 * the provider. Every provider takes these as a `headers` field beside the
+	 * subject; the `headers` on the fetch call below are a different thing
 	 * entirely and the two must not be conflated.
 	 *
 	 * Only used for `List-Unsubscribe` / `List-Unsubscribe-Post` today. Header
@@ -37,14 +38,16 @@ export type EmailEnv = {
 	EMAIL_PROVIDER?: string;
 	RESEND_API_KEY?: string;
 	BREVO_API_KEY?: string;
+	EMAIL?: SendEmail;
 };
 
-/** The one "can this install send mail" gate: the provider *and* its key. */
+/** The one "can this install send mail" gate: the provider *and* its key or binding. */
 export const emailConfigured = (env: EmailEnv): boolean =>
 	(env.EMAIL_PROVIDER === "resend" && !!env.RESEND_API_KEY) ||
-	(env.EMAIL_PROVIDER === "brevo" && !!env.BREVO_API_KEY);
+	(env.EMAIL_PROVIDER === "brevo" && !!env.BREVO_API_KEY) ||
+	(env.EMAIL_PROVIDER === "cloudflare" && !!env.EMAIL);
 
-// Both providers' error codes are snake_case enums (`validation_error`,
+// Resend's and Brevo's error codes are snake_case enums (`validation_error`,
 // `unauthorized`, …). Clamping to that shape keeps an unexpected body from
 // putting arbitrary remote text into a log line.
 const ERROR_CODE_RE = /^[a-z][a-z0-9_]{0,63}$/;
@@ -52,6 +55,8 @@ const ERROR_CODE_RE = /^[a-z][a-z0-9_]{0,63}$/;
 // wider regex: a character class that allows spaces would also pass
 // "Invalid recipient Alice Smith".
 const BREVO_SPACED_CODES = new Set(["api-key not found", "DNS records not properly configured"]);
+// Cloudflare's are `E_RECIPIENT_NOT_ALLOWED` and the like.
+const CLOUDFLARE_CODE_RE = /^E_[A-Z_]{1,62}$/;
 
 /**
  * The error *code* from a provider failure, and nothing else.
@@ -81,11 +86,11 @@ const providerErrorCode = async (res: Response, field: "name" | "code"): Promise
 };
 
 /**
- * Brevo wants `sender: {name?, email}` where Resend takes the raw `From`
- * string. The last `<…>` is the address, so a quoted name may itself hold
- * `<`; surrounding quotes go and `\"` unescapes. Brevo caps names at 70.
+ * Brevo and Cloudflare want the name and address apart where Resend takes the
+ * raw `From` string. The last `<…>` is the address, so a quoted name may itself
+ * hold `<`; surrounding quotes go and `\"` unescapes. Brevo caps names at 70.
  */
-const brevoSender = (from: string): { name?: string; email: string } => {
+const parseSender = (from: string): { name?: string; email: string } => {
 	// String slicing, not a regex: `^(.*?)\s*<…` backtracks quadratically on
 	// runs of spaces (CodeQL js/polynomial-redos).
 	const s = from.trim();
@@ -108,7 +113,7 @@ const request = (env: EmailEnv, input: SendEmailInput) => {
 			url: "https://api.brevo.com/v3/smtp/email",
 			headers: { "api-key": env.BREVO_API_KEY ?? "", "content-type": "application/json" },
 			body: {
-				sender: brevoSender(input.from),
+				sender: parseSender(input.from),
 				to: [{ email: input.to }],
 				subject: input.subject,
 				htmlContent: input.html,
@@ -142,11 +147,55 @@ export type SendEmailResult =
 	| { ok: true }
 	| { ok: false; code: string; status?: number };
 
+/**
+ * Cloudflare Email Sending, through the binding.
+ *
+ * `send()` rejects instead of answering with a status, and its `message` can
+ * quote the recipient, so only a `code` of the documented shape is logged. It
+ * takes no abort signal, hence the race: a send that loses it may still go out,
+ * which is equally true of an aborted fetch.
+ */
+const sendViaBinding = async (
+	binding: SendEmail,
+	input: SendEmailInput,
+): Promise<SendEmailResult> => {
+	const sender = parseSender(input.from);
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	try {
+		await Promise.race([
+			binding.send({
+				// The object form requires a name; a bare address goes as a string.
+				from: sender.name ? { name: sender.name, email: sender.email } : sender.email,
+				to: input.to,
+				subject: input.subject,
+				html: input.html,
+				...(input.text ? { text: input.text } : {}),
+				...(input.headers ? { headers: input.headers } : {}),
+			}),
+			new Promise<never>((_, reject) => {
+				timer = setTimeout(
+					() => reject(Object.assign(new Error("timeout"), { code: "E_TIMEOUT" })),
+					EMAIL_TIMEOUT_MS,
+				);
+			}),
+		]);
+		return { ok: true };
+	} catch (err) {
+		const raw = (err as { code?: unknown } | null)?.code;
+		const code = typeof raw === "string" && CLOUDFLARE_CODE_RE.test(raw) ? raw : "unknown";
+		log.warn("email.send_failed", { provider: "cloudflare", code });
+		return { ok: false, code };
+	} finally {
+		clearTimeout(timer);
+	}
+};
+
 export const sendEmailDetailed = async (
 	env: EmailEnv,
 	input: SendEmailInput,
 ): Promise<SendEmailResult> => {
 	if (!emailConfigured(env)) return { ok: false, code: "not_configured" };
+	if (env.EMAIL_PROVIDER === "cloudflare" && env.EMAIL) return sendViaBinding(env.EMAIL, input);
 	const req = request(env, input);
 	try {
 		const res = await fetch(req.url, {

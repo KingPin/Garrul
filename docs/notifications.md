@@ -12,7 +12,7 @@ the alerts somewhere other than an inbox.
 
 | Channel | Reaches | Fires when | To turn on |
 | --- | --- | --- | --- |
-| **Reply notifications** (email) | readers who opted in on your site | a new comment is approved on a thread they subscribed to | a Resend or Brevo API key, a verified sender address, and the cron that already ships in `wrangler.example.toml` |
+| **Reply notifications** (email) | readers who opted in on your site | a new comment is approved on a thread they subscribed to | a Resend or Brevo API key (or Cloudflare Email Sending on Workers Paid), a verified sender address, and the cron that already ships in `wrangler.example.toml` |
 | **Moderator email** | you, at `ADMIN_EMAILS` (or a shared alias) | a comment lands in the moderation queue, or a reader reports one | the same email setup, plus one switch in *Settings → Moderation* |
 | **Webhook out** | any HTTPS endpoint you control — including Slack, Discord and Telegram adapters | every comment event: `comment.posted`, `.edited`, `.deleted`, `.approved`, `.spam`, `.reported` | a URL and a shared secret in the admin UI — see [`webhooks.md`](webhooks.md) |
 | **Telegram operator bot** | you, on your phone, with approve/spam/delete buttons inline | a comment needs moderation; plus `/queue`, `/stats` on demand | a bot token and a webhook secret — see [`telegram.md`](telegram.md) |
@@ -105,8 +105,9 @@ D1 `notifications` queue and returns; the cron flushes them:
 
 ### Turning it on
 
-Three things, then deploy. Pick one provider: Resend (100 emails/day free) or
-Brevo (300 emails/day free).
+Three things, then deploy. Pick one provider: Resend (100 emails/day free),
+Brevo (300 emails/day free), or [Cloudflare](#cloudflare-email-sending) (no
+second account or key, but reaching readers needs the Workers Paid plan).
 
 1. `EMAIL_PROVIDER = "resend"` or `"brevo"` in `wrangler.toml`.
 2. `EMAIL_FROM` set to a sender on a domain verified in that provider.
@@ -123,11 +124,43 @@ On **Brevo**, two account settings matter:
   Anonymous mode still counts opens and clicks, but stops tying them to the
   recipient. Resend doesn't track by default.
 
+#### Cloudflare Email Sending
+
+Sends through a Worker binding instead of an API key. Which plan you are on
+decides who it can reach:
+
+| Plan | Reaches | Good for |
+| --- | --- | --- |
+| Workers Free | only [destination addresses](https://developers.cloudflare.com/email-service/configuration/destination-addresses/) you have verified in Cloudflare, free | moderator email |
+| Workers Paid | anyone; 3,000 emails a month included | reader notifications too |
+
+**On the Free plan, don't rely on it for readers.** Garrul can't see your plan,
+so the widget still offers the subscribe button, but the confirmation email is
+refused and the reader waits for a message that never comes. Use Resend or
+Brevo if you want reader notifications without Workers Paid.
+
+1. Turn on Email Sending for the `EMAIL_FROM` domain: `npx wrangler email
+   sending enable example.com`. It adds its own records on a `cf-bounce`
+   subdomain, so the domain's existing mail keeps working.
+2. On the Free plan, verify each `ADMIN_EMAILS` (or `MODERATOR_NOTIFY_EMAILS`)
+   address as a destination address in the Cloudflare dashboard.
+3. In `wrangler.toml`, set `EMAIL_PROVIDER = "cloudflare"` and `EMAIL_FROM`, and
+   add the binding:
+
+   ```toml
+   [[send_email]]
+   name = "EMAIL"
+   ```
+
+4. Deploy, then press *Send test email* on the admin *Operator* page. That mails
+   the address on your own account, so on the Free plan it has to be a verified
+   one.
+
 `PUBLIC_BASE_URL` must also be correct — it builds the confirm, unsubscribe and
 permalink URLs in the mail.
 
 **If you skip this, nothing breaks.** With `EMAIL_PROVIDER` or
-the provider's API key unset, `sendEmail` returns `false`, the caller logs a warning,
+the provider's API key (or binding) unset, `sendEmail` returns `false`, the caller logs a warning,
 and the request continues. Readers still comment; they just can't subscribe
 usefully. Remove the `[triggers]` block too if you'd rather not register the
 cron at all.
@@ -176,7 +209,7 @@ install without being asked would spend your provider quota and your sending
 domain's reputation.
 
 1. Configure email exactly as above (`EMAIL_PROVIDER`, `EMAIL_FROM`,
-   the provider's API key, `PUBLIC_BASE_URL`). Without it this is a silent no-op —
+   the provider's API key or binding, `PUBLIC_BASE_URL`). Without it this is a silent no-op —
    nothing errors, nothing queues.
 2. Flip **Email me about the queue** in *Settings → Moderation*, or set
    `MODERATOR_EMAIL_ENABLED = "true"` in `wrangler.toml`. The setting wins over
