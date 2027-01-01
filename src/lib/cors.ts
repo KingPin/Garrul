@@ -22,6 +22,7 @@
  *   - NO_ORIGIN_POST_PATHS POST with no Origin at all (RFC 8058 one-click,
  *                          which arrives from a mail provider's servers)
  */
+import { GUEST_EDIT_HEADER } from "./guest-edit";
 import type { MiddlewareHandler } from "hono";
 
 // Anchored at both ends — an optional trailing slash is allowed for
@@ -212,7 +213,7 @@ export const corsAndCsrf = (): MiddlewareHandler => {
 				);
 				c.header(
 					"Access-Control-Allow-Headers",
-					"content-type, x-requested-with",
+					`content-type, x-requested-with, ${GUEST_EDIT_HEADER}`,
 				);
 				c.header("Access-Control-Max-Age", "86400");
 				c.header("Vary", "Origin");

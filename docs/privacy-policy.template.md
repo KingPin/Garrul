@@ -154,6 +154,8 @@ you submit or cancel the comment.
 After you post without signing in, the name you used is saved there too,
 along with the email address if you asked to be notified of replies, so
 the form is filled in on your next visit. This also stays on your device.
+A key that lets you edit or delete that comment for the next **[15] minutes**
+is saved with it, and is sent to us only if you do.
 Use the "Not you? Clear saved details" link under your name, or clear this
 site's data in your browser settings, to remove it.
 <!-- Delete the paragraph above if your embed sets data-remember="off". -->
@@ -238,7 +240,8 @@ personal information, not yours.
 
 Your display name and avatar come from your OAuth provider and refresh
 every time you sign in — change them there and sign in again. You can edit
-your own comment for **[15] minutes** after posting; after that, email us.
+your own comment for **[15] minutes** after posting; after that, email us. If
+you posted without signing in, do it from the same browser.
 
 We cannot change the email address on an existing account. If it is wrong,
 email us and we will either correct it by hand or erase the account so you

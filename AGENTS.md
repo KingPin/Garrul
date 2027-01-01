@@ -353,7 +353,7 @@ Every attribute the widget reads from the `#garrul` host element
 | `data-url`   | no       | Canonical permalink; sent on every comment create (top-level and reply). The first non-null value wins and later values are ignored. Used in RSS and notification emails. |
 | `data-published` | no   | Article publish time (epoch ms or ISO 8601). On the iframe variant pass it as `?published=` (§6). The widget sends it as `post_published` on every comment create (top-level and reply); the server records it only on the request that creates the post row and never changes it after that — it arrives on an unauthenticated POST, and an old enough value closes the thread for good, so a later request cannot supply or move it. Anchors age-based auto-close (`AUTO_CLOSE_DAYS`). Omit it and Garrul anchors on first-engagement time, which closes a bit later than intended. If a reaction, page vote or admin action created the row before the first comment, the slug keeps that first-engagement anchor. Admins can repair `posts.published_at`, `title`, or `url` from `/admin/posts`. |
 | `data-lang`  | no       | BCP-47 tag pinning the widget's interface language (see "Language" below). Unrecognized tags fall back to English rather than erroring. |
-| `data-remember` | no    | `off` stops the widget saving an anonymous reader's name and notify email in `localStorage`, and deletes any saved entry on mount. Any other value (or absent) keeps it on. Script embed only. |
+| `data-remember` | no    | `off` stops the widget saving an anonymous reader's name and notify email, and the edit tokens for their recent comments, in `localStorage`, and deletes any saved entry on mount. Any other value (or absent) keeps it on. Script embed only. |
 | `data-mode`  | no       | `reactions` mounts only the page-level reactions/votes bar (no thread, no composer) in one request (`/api/v1/bootstrap?…&view=engagement`). Needs `PAGE_REACTIONS_ENABLED` and/or `PAGE_VOTES_ENABLED`; with both off it renders nothing and logs one console warning. Any other value is the normal thread. |
 
 The host element MUST have `id="garrul"`; the widget looks it up by ID
@@ -794,7 +794,8 @@ with the draft kept and shows the sign-in-again notice. No other `400`
 reserved) carries a `code`.
 
 `PATCH` and `DELETE /api/v1/comments/:id` and `GET
-/api/v1/comments/:id/source` answer a caller with **no session** `401`
+/api/v1/comments/:id/source` answer a caller with **no session** (and no
+guest edit token, see *Editing without signing in*) `401`
 (`"Your session expired…"`), checked before any rate limit or D1 read. A
 signed-in caller who is not the author still gets `403`. So an editor or
 a Delete from a session lost in another tab reloads with the sign-in-again
@@ -885,6 +886,40 @@ the reader saw (a spam re-check sent the edit to the queue), or a comment no
 longer on screen, falls back to the old reload. So does a reply to that comment
 that is still posting. A reply form left open on the comment reopens after the
 redraw with its text, restored from the saved draft.
+
+### Editing without signing in
+
+An anonymous author can edit **and** delete their comment for
+`edit_window_minutes`, from the browser that posted it. There is nothing to
+configure; `0` switches it off along with signed-in editing.
+
+The `201` from an anonymous `POST /api/v1/comments` carries an `edit_token`
+beside `comment`:
+
+```json
+{ "comment": { "id": "01H…", "…": "…" }, "edit_token": "9f2c…" }
+```
+
+Send it back as `X-Garrul-Edit-Token` on `PATCH`, `DELETE` or `GET …/source`
+for that comment. It is never in the comment list, and a signed-in `POST`
+does not return one.
+
+- **Why not the IP and name?** Anonymous comments belong to a ghost user keyed
+  on exactly those, and neither is a secret: everyone behind one NAT shares the
+  first and the page prints the second. Only the token proves authorship.
+- It is an HMAC of the comment id under `JWT_SECRET` (`src/lib/guest-edit.ts`).
+  Nothing is stored server-side, so a forged one is refused without a D1 read.
+  Rotating `JWT_SECRET` retires every token still out.
+- **Delete stops with the window too.** A signed-in author can delete at any
+  age; a token can't be revoked, so it gets the shorter life. A wrong token is
+  `403`, an expired window `403`, and a ban on the caller's IP applies as it
+  does to posting.
+- An edit re-runs the spam pass and spends the same budget as a signed-in one,
+  counted per IP.
+- The widget keeps tokens in `localStorage` under `garrul:edit:<worker origin>`
+  so the buttons survive a reload. With `data-remember="off"`, or storage
+  blocked, they live in memory and go with the page. "Not you? Clear saved
+  details" drops them.
 
 ### Deleting your own comment (since v2.9.0)
 

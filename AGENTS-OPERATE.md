@@ -410,7 +410,8 @@ ignores them behaves exactly as before.
 The last three integers to join the hybrid chain (DB settings row > env var >
 default, server-side clamped), edited from **Settings → Moderation**.
 
-- `EDIT_WINDOW_MINUTES` — minutes an author may revise their own comment.
+- `EDIT_WINDOW_MINUTES` — minutes an author may revise their own comment. For
+  someone who posted without signing in, also how long they can delete it.
   Clamped to `0`–`10080` (a week); `0` disables editing entirely (the widget
   hides the Edit affordance and `PATCH`/`GET :id/source` both 403). **Two
   behavior changes in v1.22.0:** the resolved default is now the documented

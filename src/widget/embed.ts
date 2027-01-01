@@ -62,6 +62,7 @@ import {
 } from "./drafts";
 import { fireAllPending, type Pending, pendingFor, schedulePending } from "./pending-action";
 import { authorKey, readAuthor, rememberAuthor } from "./author";
+import { forgetGuestTokens, guestKeysKey, guestToken, rememberGuestToken } from "./guest-keys";
 import { createTurnstileGate, type TurnstileGate } from "./turnstile-gate";
 import {
 	type ReactionCount,
@@ -207,10 +208,16 @@ const apiUrl = (base: string, path: string): string =>
 const apiFetch = (base: string, path: string, init?: RequestInit): Promise<Response> =>
 	fetch(apiUrl(base, path), { credentials: "include", ...init });
 
-const apiJson = (base: string, path: string, body: unknown, method = "POST"): Promise<Response> =>
+const apiJson = (
+	base: string,
+	path: string,
+	body: unknown,
+	method = "POST",
+	headers?: Record<string, string>,
+): Promise<Response> =>
 	apiFetch(base, path, {
 		method,
-		headers: { "content-type": "application/json" },
+		headers: { "content-type": "application/json", ...headers },
 		body: JSON.stringify(body),
 	});
 
@@ -1394,6 +1401,43 @@ const reactionsByKind = (rs: ReactionCount[]): Map<string, ReactionCount> => {
 	return m;
 };
 
+/**
+ * The header that lets this browser edit or delete `n` without a session, or
+ * nothing when it didn't post it, or posted it too long ago. Read when the
+ * control is drawn, not when it is used: a window that closes in between then
+ * gets the server's "edit window has expired", where a request with no
+ * credential at all would read as a lost session.
+ */
+const guestAuth = (n: TreeNode, ctx: WidgetCtx): Record<string, string> | null => {
+	const token = guestToken(
+		authorStore(ctx.host),
+		ctx.apiOrigin,
+		n.id,
+		Date.now() - ctx.editWindowMs,
+	);
+	return token ? { "x-garrul-edit-token": token } : null;
+};
+
+/** Keep the token an anonymous post came back with. Before its node is drawn. */
+const keepGuestToken = (
+	ctx: Pick<WidgetCtx, "host" | "apiOrigin" | "editWindowMs">,
+	json: { edit_token?: string; comment?: { id?: string; created_at?: number } } | null,
+): void => {
+	const { id, created_at: at } = json?.comment ?? {};
+	if (!json?.edit_token || !id || !at) return;
+	rememberGuestToken(
+		authorStore(ctx.host),
+		ctx.apiOrigin,
+		id,
+		[json.edit_token, at],
+		Date.now() - ctx.editWindowMs,
+	);
+};
+
+/** The viewer wrote this comment, as far as this browser can prove. */
+const isMine = (n: TreeNode, ctx: WidgetCtx): boolean =>
+	(ctx.me != null && n.author.id === ctx.me.id) || guestAuth(n, ctx) != null;
+
 // Vote up/down buttons. Anonymous viewers can vote — the server hashes
 // their IP into a ghost user (same identity rules as anonymous comments
 // and reactions). On click we POST and patch the local TreeNode + DOM
@@ -2384,8 +2428,8 @@ const buildActions = (
 		row.appendChild(replyBtn);
 	}
 
-	const isOwn =
-		ctx.me != null && n.author.id === ctx.me.id && n.status !== "deleted";
+	const isOwnComment = isMine(n, ctx);
+	const isOwn = isOwnComment && n.status !== "deleted";
 	if (isOwn && ctx.acceptingComments && n.edited_by !== "moderator") {
 		const editControl = buildEditControl(n, ctx, main);
 		if (editControl) row.appendChild(editControl);
@@ -2394,6 +2438,7 @@ const buildActions = (
 		const delBtn = el("button", undefined, s("w.delete"));
 		delBtn.type = "button";
 		const key = `delete:${n.id}`;
+		const guest = guestAuth(n, ctx);
 		// Delete is delayed REPORT_UNDO_MS, like Report: one click shows
 		// "Comment deleted · Undo" and nothing is sent until the window closes, so
 		// a misclick costs nothing. That window replaces the old in-place "Delete
@@ -2418,7 +2463,7 @@ const buildActions = (
 					res = await apiFetch(
 						ctx.apiBase,
 						`/api/v1/comments/${encodeURIComponent(n.id)}`,
-						{ method: "DELETE", keepalive: true },
+						{ method: "DELETE", keepalive: true, ...(guest ? { headers: guest } : {}) },
 					);
 				} finally {
 					inFlightActions.delete(key);
@@ -2516,6 +2561,18 @@ const buildActions = (
 		if (pending) row.appendChild(showDeleting(pending));
 		else if (inFlightActions.has(key)) row.appendChild(showDeleting(null));
 		else row.appendChild(delBtn);
+		// A session can delete at any age; a guest's token stops with the edit
+		// window, so Delete leaves the row when Edit does.
+		if (guest) {
+			registerCountdown(() => {
+				if (!row.isConnected) return false;
+				if (guestAuth(n, ctx)) return true;
+				const hadFocus = ctx.root.activeElement === delBtn;
+				delBtn.remove();
+				if (hadFocus) row.querySelector<HTMLElement>("button, a[href]")?.focus();
+				return false;
+			}, countdownStartsIn(n.created_at, ctx.editWindowMs, Date.now()));
+		}
 	}
 
 	// Report: any reader can flag a visible comment they didn't write. It's
@@ -2523,7 +2580,6 @@ const buildActions = (
 	// report on a closed thread) and of sign-in (the endpoint allows anon,
 	// rate-limited + deduped server-side). Hidden on deleted comments and on
 	// the viewer's own (reporting yourself is meaningless).
-	const isOwnComment = ctx.me != null && n.author.id === ctx.me.id;
 	if (n.status !== "deleted" && !isOwnComment) {
 		const reportBtn = el("button", "gr-report", s("w.report"));
 		reportBtn.type = "button";
@@ -2669,10 +2725,8 @@ const openEditor = (n: TreeNode, ctx: WidgetCtx, main: HTMLElement): void => {
 	save.disabled = true;
 	let loaded = false;
 	let lockedErr = "";
-	fetch(
-		`${ctx.apiBase}/api/v1/comments/${encodeURIComponent(n.id)}/source`,
-		{ credentials: "include" },
-	)
+	const guest = guestAuth(n, ctx) ?? {};
+	apiFetch(ctx.apiBase, `/api/v1/comments/${encodeURIComponent(n.id)}/source`, { headers: guest })
 		.then((res) => {
 			// The session ended elsewhere: the editor would only fail on Save.
 			if (sessionLost(res, null, true)) {
@@ -2763,6 +2817,7 @@ const openEditor = (n: TreeNode, ctx: WidgetCtx, main: HTMLElement): void => {
 				`/api/v1/comments/${encodeURIComponent(n.id)}`,
 				{ body: sent },
 				"PATCH",
+				guest,
 			);
 			if (res.ok) {
 				bumpMutation(ctx.root);
@@ -3059,7 +3114,8 @@ const buildReplyForm = (parent: TreeNode, ctx: WidgetCtx): HTMLElement => {
 			const json = (await res.json().catch(() => null)) as {
 				error?: string;
 				code?: string;
-				comment?: { id?: string; status?: string };
+				comment?: { id?: string; status?: string; created_at?: number };
+				edit_token?: string;
 			} | null;
 			if (!res.ok) {
 				if (tsGate?.failed) return;
@@ -3086,6 +3142,7 @@ const buildReplyForm = (parent: TreeNode, ctx: WidgetCtx): HTMLElement => {
 			// GET to read it back (see insertPostedNode). Pending replies take the
 			// same path as approved ones: `status` comes from the echo, so the
 			// "Pending approval" badge is drawn from the server's verdict either way.
+			keepGuestToken(ctx, json);
 			const posted = readPostedEcho(json?.comment);
 			if (posted && insertPostedNode(ctx, posted, parent)) {
 				// The reload used to take this form down with the rest of the tree,
@@ -4987,7 +5044,10 @@ const loadOnce = async (
 		if (composer)
 			attachDraft(composer, draftKey(apiOrigin, slug, null), legacyDraftKey(slug, null));
 		const akey = authorKey(apiOrigin);
-		if (host.dataset.remember === "off") clearDraft(akey);
+		if (host.dataset.remember === "off") {
+			clearDraft(akey);
+			clearDraft(guestKeysKey(apiOrigin));
+		}
 		const savedAuthor = readAuthor(authorStore(host), akey);
 		const nameField = form.querySelector<HTMLInputElement>(".gr-name-input");
 		const emailField = form.querySelector<HTMLInputElement>(".gr-email-input");
@@ -4998,6 +5058,7 @@ const loadOnce = async (
 			forget.type = "button";
 			forget.addEventListener("click", () => {
 				clearDraft(akey);
+				forgetGuestTokens(authorStore(host), apiOrigin);
 				nameField.value = "";
 				if (emailField) emailField.value = "";
 				nameField.focus();
@@ -5395,7 +5456,8 @@ const submit = async (
 		const json = (await res.json().catch(() => null)) as {
 			error?: string;
 			code?: string;
-			comment?: { id?: string; status?: string };
+			comment?: { id?: string; status?: string; created_at?: number };
+			edit_token?: string;
 		} | null;
 		if (!res.ok) {
 			// A Turnstile error can arrive while this request is in flight.
@@ -5480,6 +5542,7 @@ const submit = async (
 		// transient notice.
 		const posted = readPostedEcho(json?.comment);
 		const ctx = mountCtx.get(root);
+		if (ctx) keepGuestToken(ctx, json);
 		// What the post consumed: the text, the disabled button, and the Turnstile
 		// token — single-use once siteverify has seen it, so a composer holding a
 		// spent one can only produce a rejected post.

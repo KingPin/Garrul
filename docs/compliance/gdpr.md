@@ -90,7 +90,8 @@ containing an `ip_hash` is more sensitive than it looks.
   in again; nothing is needed from you.
 - **Comment text**: the author edits their own comment within
   `EDIT_WINDOW_MINUTES` (default 15, configurable to 7 days, 0 disables). Past
-  that window it is a manual correction by an admin.
+  that window it is a manual correction by an admin. Someone who posted without
+  signing in can do the same, and delete it, from the browser they posted with.
 - **Email address**: see *Known limitations*. There is no in-product path.
 
 ### Art. 17 — Erasure
