@@ -122,7 +122,8 @@ those exceptions don't cover it.
 ### Right to correct (§ 1798.106, CPRA)
 
 Display name and avatar refresh from the OAuth provider on the consumer's next
-sign-in. Comment text is editable by its author inside `EDIT_WINDOW_MINUTES`.
+sign-in. Comment text is editable by its author inside `EDIT_WINDOW_MINUTES`; for someone
+who posted without signing in, only from the browser they posted with.
 **Email cannot be corrected in place** — see *Known limitations*.
 
 ### Right to opt out of sale/sharing (§ 1798.120)

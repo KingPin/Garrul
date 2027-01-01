@@ -8,18 +8,20 @@
  *   POST   /api/v1/comments              create
  *   GET    /api/v1/comments?slug=<slug>  list (flat; tree assembled M4)
  *   PATCH  /api/v1/comments/:id          edit (within edit_window_minutes)
- *   DELETE /api/v1/comments/:id          soft-delete
+ *   DELETE /api/v1/comments/:id          soft-delete (anonymous: same window)
  *
  * Auth:
  *   - Anonymous identity = ghost user keyed on hashed-IP (lib/db/queries.ts).
  *   - Session cookie holds user_id; cookie ⇒ KV-resolved ⇒ user_id check.
+ *   - An anonymous author edits or deletes with the token their POST returned
+ *     (lib/guest-edit.ts), never on the strength of the ghost's IP hash.
  *   - Anonymous POST requires Turnstile; rate-limited per-IP-hash. A signed-in
  *     POST is challenged too when the operator sets `turnstile_always`.
  *
  * Body is sanitized to HTML and stored alongside the raw markdown so the
  * sanitizer can be re-run via scripts/rerender.ts (renderer_version bump).
  */
-import { Hono } from "hono";
+import { type Context, Hono } from "hono";
 import type { Bindings } from "../index";
 import {
 	adminInsertSpamVerdict,
@@ -66,6 +68,7 @@ import {
 } from "../db/uploads";
 import { allowedPostUrl } from "../lib/cors";
 import { isReservedName, MAX_NAME, nameKey, sanitizeDisplayName } from "../lib/display-name";
+import { GUEST_EDIT_HEADER, signGuestEdit, verifyGuestEdit } from "../lib/guest-edit";
 import { identiconSvg } from "../lib/identicon";
 import { sanitizePostTitle } from "../lib/post-title";
 import { clientIp, requireIpHash } from "../lib/ip-hash";
@@ -112,7 +115,7 @@ import {
 	type TreeAuthor,
 	type TreeNode,
 } from "../lib/tree";
-import { FALLBACK_LOCALE, tFor } from "../i18n";
+import { FALLBACK_LOCALE, type Translator, tFor } from "../i18n";
 import type { LocaleVars } from "../lib/locale";
 
 type SessionVars = {
@@ -139,10 +142,12 @@ const rowToUser = (row: UserRow): User => ({
 	role: isUserRole(row.role) ? row.role : "user",
 });
 
-const comments = new Hono<{
+type Env = {
 	Bindings: Bindings;
 	Variables: SessionVars & LocaleVars;
-}>();
+};
+
+const comments = new Hono<Env>();
 
 /**
  * Exported for `GET /api/v1/bootstrap`, which embeds this route's tree and so
@@ -173,6 +178,64 @@ const MUTATE_COMMENT_LIMITS = {
 	short: { max: 5, windowSec: 10 },
 	long: { max: 100, windowSec: 600 },
 };
+
+/**
+ * Who is asking to change comment `id`: a session, or the holder of the token
+ * its anonymous POST returned. Returns the refusal when it is neither.
+ *
+ * Costs no D1 read, so an unauthenticated caller can't spend one and can't
+ * probe which ids exist. No credential at all answers 401, not 403: a widget
+ * that still shows the reader signed in reads it as a session lost elsewhere
+ * and reloads, where a 403 reads as "not the author".
+ *
+ * A valid token wins over a session. Tokens are only ever minted for ghosts, so
+ * the two can't both own the comment, and a reader who signs in a minute after
+ * posting should still be able to fix what they posted before.
+ */
+type Editor = { guest: true } | { guest: false; userId: string };
+
+const resolveEditor = async (
+	c: Context<Env>,
+	id: string,
+	t: Translator,
+): Promise<Editor | Response> => {
+	const token = c.req.header(GUEST_EDIT_HEADER);
+	if (token && (await verifyGuestEdit(c.env.JWT_SECRET, id, token))) return { guest: true };
+	const session = await readSession(c);
+	if (session) return { guest: false, userId: session.user_id };
+	return token
+		? c.json({ error: t("err.edit.not_author") }, 403)
+		: c.json({ error: t("err.session.expired") }, 401);
+};
+
+/** Spend the shared edit/delete budget, per user or per ip_hash; refuse a banned guest. */
+const mutateBudget = async (
+	c: Context<Env>,
+	editor: Editor,
+	t: Translator,
+): Promise<Response | null> => {
+	let key = "";
+	if (editor.guest) {
+		const ipHash = await requireIpHash(c);
+		if (ipHash instanceof Response) return ipHash;
+		key = ipHash;
+	}
+	const rl = await checkRateLimit(c.req.url, editor.guest ? key : `user:${editor.userId}`, {
+		scope: "comment-mutate",
+		config: MUTATE_COMMENT_LIMITS,
+		env: c.env,
+	});
+	if (!rl.ok) return c.json({ error: t("err.ratelimit") }, 429);
+	// A ban covers the whole ip_hash, so it has to hold here as it does on POST.
+	if (editor.guest && (await isIpHashBarred(c.env.DB, key))) {
+		return c.json({ error: t("err.banned") }, 403);
+	}
+	return null;
+};
+
+/** The user an editor acts as on `comment`: a guest is the ghost that wrote it. */
+const editorId = (editor: Editor, comment: Comment): string =>
+	editor.guest ? comment.user_id : editor.userId;
 
 type CreateBody = {
 	slug?: string;
@@ -891,7 +954,13 @@ comments.post("/", async (c) => {
 		else await notify;
 	}
 
-	return c.json({ comment: serializeComment(inserted, author) }, 201);
+	// Beside the comment, not inside it: `comment` is the public shape every
+	// reader gets, and this is for the browser that posted alone.
+	const editToken =
+		!session && numbers.edit_window_minutes > 0 && c.env.JWT_SECRET
+			? { edit_token: await signGuestEdit(c.env.JWT_SECRET, inserted.id) }
+			: {};
+	return c.json({ comment: serializeComment(inserted, author), ...editToken }, 201);
 });
 
 /**
@@ -1409,15 +1478,12 @@ comments.get("/:id/source", async (c) => {
 	// "someone else's comment" (403) from "no such comment" (404), which is the
 	// same shape PATCH has and a far weaker signal: it costs a session and a
 	// guess at a 128-bit ULID.
-	const session = await readSession(c);
-	const sessionUserId = session?.user_id;
-	// 401, not 403: a widget that still shows the reader signed in reads it as a
-	// session lost elsewhere and reloads, where a 403 reads as "not the author".
-	if (!sessionUserId) return c.json({ error: t("err.session.expired") }, 401);
+	const editor = await resolveEditor(c, id, t);
+	if (editor instanceof Response) return editor;
 
 	const existing = await getComment(c.env.DB, id);
 	if (!existing) return c.json({ error: t("err.not_found") }, 404);
-	if (sessionUserId !== existing.user_id) {
+	if (editorId(editor, existing) !== existing.user_id) {
 		return c.json({ error: t("err.edit.not_author") }, 403);
 	}
 
@@ -1449,34 +1515,29 @@ comments.patch("/:id", async (c) => {
 	const t = c.get("t") ?? tFor(FALLBACK_LOCALE);
 	const id = c.req.param("id");
 
-	// Session and rate limit before the comment lookup, so an unauthenticated
-	// or over-budget caller can't spend a D1 read per request. (This also stops
-	// the handler answering 404-vs-403 to callers who aren't signed in at all,
-	// which leaked whether a given comment id exists.)
-	const session = await readSession(c);
-	const sessionUserId = session?.user_id;
-	// 401, not 403: a widget that still shows the reader signed in reads it as a
-	// session lost elsewhere and reloads, where a 403 reads as "not the author".
-	if (!sessionUserId) return c.json({ error: t("err.session.expired") }, 401);
-
-	const rl = await checkRateLimit(c.req.url, `user:${sessionUserId}`, {
-		scope: "comment-mutate",
-		config: MUTATE_COMMENT_LIMITS,
-		env: c.env,
-	});
-	if (!rl.ok) return c.json({ error: t("err.ratelimit") }, 429);
+	// Credential and rate limit before the comment lookup, so an
+	// unauthenticated or over-budget caller can't spend a D1 read per request.
+	// (This also stops the handler answering 404-vs-403 to callers who aren't
+	// signed in at all, which leaked whether a given comment id exists.)
+	const editor = await resolveEditor(c, id, t);
+	if (editor instanceof Response) return editor;
+	const denied = await mutateBudget(c, editor, t);
+	if (denied) return denied;
 
 	// Editing was the one write path a banned user kept: POST checks is_banned,
 	// this didn't, so anything already inside the edit window could be rewritten
 	// into whatever they liked. The row doubles as the author for the spam pass
 	// and the response below — same user, since only the author may edit.
-	const author = await requireActiveUser(c.env.DB, sessionUserId);
-	if (!author) return c.json({ error: t("err.banned") }, 403);
+	// A guest's row is the comment's own, so it can only be read after it.
+	let author = editor.guest ? null : await requireActiveUser(c.env.DB, editor.userId);
+	if (!editor.guest && !author) return c.json({ error: t("err.banned") }, 403);
 
 	const existing = await getComment(c.env.DB, id);
 	if (!existing) return c.json({ error: t("err.not_found") }, 404);
 
-	if (sessionUserId !== existing.user_id) {
+	if (editor.guest) author = await requireActiveUser(c.env.DB, existing.user_id);
+	if (!author) return c.json({ error: t("err.banned") }, 403);
+	if (author.id !== existing.user_id) {
 		return c.json({ error: t("err.edit.not_author") }, 403);
 	}
 
@@ -1684,39 +1745,43 @@ comments.delete("/:id", async (c) => {
 	const t = c.get("t") ?? tFor(FALLBACK_LOCALE);
 	const id = c.req.param("id");
 
-	// Same ordering as PATCH above: session, then budget, then the D1 read.
-	const session = await readSession(c);
-	const sessionUserId = session?.user_id;
-	if (!sessionUserId) return c.json({ error: t("err.session.expired") }, 401);
-
-	const rl = await checkRateLimit(c.req.url, `user:${sessionUserId}`, {
-		scope: "comment-mutate",
-		config: MUTATE_COMMENT_LIMITS,
-		env: c.env,
-	});
-	if (!rl.ok) return c.json({ error: t("err.ratelimit") }, 429);
+	// Same ordering as PATCH above: credential, then budget, then the D1 read.
+	const editor = await resolveEditor(c, id, t);
+	if (editor instanceof Response) return editor;
+	const denied = await mutateBudget(c, editor, t);
+	if (denied) return denied;
 
 	// Also the caller row for the admin-override branch below, which used to run
 	// its own `SELECT is_admin` — a second D1 read that saw neither `is_banned`
 	// nor `role`. `is_admin` is a legacy mirror of `role` (migration 0005 says
 	// the column is going away), so authorize on `role` and keep the two in one
 	// place.
-	const caller = await requireActiveUser(c.env.DB, sessionUserId);
-	if (!caller) return c.json({ error: t("err.banned") }, 403);
+	const caller = editor.guest ? null : await requireActiveUser(c.env.DB, editor.userId);
+	if (!editor.guest && !caller) return c.json({ error: t("err.banned") }, 403);
 
 	const existing = await getComment(c.env.DB, id);
 	if (!existing) return c.json({ error: t("err.not_found") }, 404);
 
 	// Authorization BEFORE status: returning 404 before 403 would let
 	// non-authors distinguish live vs moderated/deleted comment IDs.
-	if (sessionUserId !== existing.user_id) {
+	const isAuthor = editorId(editor, existing) === existing.user_id;
+	if (!isAuthor) {
 		// Admin override: allow admins to delete any comment via the public
 		// API, mirroring the moderation queue's delete action. Editing
 		// other users' comments is intentionally still author-only. Mods are
 		// deliberately not included — this stays exactly as narrow as the
 		// is_admin check it replaces.
-		if (caller.role !== "admin") {
+		if (caller?.role !== "admin") {
 			return c.json({ error: t("err.delete.not_author") }, 403);
+		}
+	}
+
+	// A session can delete at any age. A token can't be revoked the way a session
+	// can, so it stops working when the edit window does.
+	if (editor.guest) {
+		const numbers = await loadNumbers(c.env);
+		if (Date.now() - existing.created_at > editWindowMs(numbers)) {
+			return c.json({ error: t("err.edit.window_expired") }, 403);
 		}
 	}
 
@@ -1726,7 +1791,7 @@ comments.delete("/:id", async (c) => {
 
 	let didDelete = false;
 	if (existing.status === "approved" || existing.status === "pending") {
-		const deletedBy = sessionUserId === existing.user_id ? "author" : "moderator";
+		const deletedBy = isAuthor ? "author" : "moderator";
 		didDelete = await softDeleteComment(c.env.DB, id, deletedBy);
 		if (!didDelete) {
 			// Lost a race: succeed idempotently only if another delete won;
@@ -1774,7 +1839,7 @@ comments.delete("/:id", async (c) => {
 		const { threads } = await renderThreads(
 			c.env,
 			[rootId],
-			sessionUserId,
+			editor.guest ? null : editor.userId,
 			flags.show_deleted_placeholders,
 		);
 		return c.json({ ok: true, root_id: rootId, thread: threads[0] ?? null });

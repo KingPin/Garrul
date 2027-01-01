@@ -238,6 +238,10 @@ page's `localStorage` and fills it in on their next visit. If they ticked
 "notify me", it saves that address too. Nothing is sent to the server for this.
 A "Not you? Clear saved details" link under the prefilled name deletes it.
 
+It also keeps a short-lived key for each comment they posted, so they can edit
+or delete it until the edit window closes, even after a reload. The key is sent
+back only when they do, and only works for that one comment.
+
 If your privacy policy can't cover that, turn it off:
 
 ```html
@@ -245,6 +249,7 @@ If your privacy policy can't cover that, turn it off:
 ```
 
 With `off`, the widget saves nothing and deletes any details it saved before.
+Editing still works until the reader leaves or reloads the page.
 The iframe variant has no equivalent setting.
 
 ## Lazy-loading

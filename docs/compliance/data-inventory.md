@@ -124,6 +124,10 @@ Worth stating explicitly, because a privacy policy is stronger for it:
   is set for a reader who only reads.
 - **Comment drafts** live in the visitor's own `localStorage` and are never
   transmitted.
+- **Edit tokens** for comments posted without signing in live there too, unless
+  the embed sets `data-remember="off"`. Each is a signature of one comment id. It
+  holds no personal data, is not stored server-side, and stops working when the
+  edit window closes.
 
 ---
 

@@ -104,7 +104,7 @@ the data.
 | Field | What to do |
 | --- | --- |
 | **Display name, avatar** | Nothing. Tell them to fix it at their OAuth provider and sign in again — both refresh on every login. |
-| **Comment text** | The author can edit their own comment inside `EDIT_WINDOW_MINUTES` (default 15). Past that, you edit it for them. |
+| **Comment text** | The author can edit their own comment inside `EDIT_WINDOW_MINUTES` (default 15). Past that, you edit it for them. If they posted without signing in, this only works in the browser they posted from. |
 | **Email address** | **No in-product path.** See below. |
 
 **The email limitation, and what to tell them.** `users.email` is written once at
